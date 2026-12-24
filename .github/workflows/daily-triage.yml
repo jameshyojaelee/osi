@@ -1,0 +1,35 @@
+name: Daily OSI Triage Digest
+
+on:
+  schedule:
+    # 14:00 UTC = 9:00 AM EST / 10:00 AM EDT daily
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: 'Post a digest even if all 10 repos are clear'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: daily-osi-triage
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run triage digest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_NOTIFY: ${{ github.event.inputs.force_notify || 'false' }}
+        run: node scripts/triage/triage-digest.mjs

@@ -1,0 +1,17 @@
+{
+  "owner": "jameshyojaelee",
+  "maintainer": "jameshyojaelee",
+  "includeCiFailures": true,
+  "repos": [
+    "osi",
+    "OpenScienceInfra-iOS",
+    "pStash",
+    "FlowCyto",
+    "Pixelogy",
+    "CytoCount",
+    "BondSmith",
+    "SigCurve",
+    "FigSmith",
+    "lab-skills"
+  ]
+}
