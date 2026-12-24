@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fluorescence gating</title>
+<style>
+:root {
+  --bg: var(--color-background-primary, #ffffff);
+  --panel: var(--color-background-secondary, #f5f5f4);
+  --ink: var(--color-text-primary, #1c1917);
+  --muted: var(--color-text-secondary, #57534e);
+  --line: var(--color-border-primary, #d6d3d1);
+  --accent: #0072B2;
+  --warn-bg: #FFF4D6;
+  --warn-ink: #5c3d00;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: var(--color-background-primary, #1c1b1a);
+  --panel: var(--color-background-secondary, #292725);
+  --ink: var(--color-text-primary, #f5f5f4);
+  --muted: var(--color-text-secondary, #b8b2ac);
+  --line: var(--color-border-primary, #4a4642);
+  --accent: #56B4E9;
+  --warn-bg: #3d2e08;
+  --warn-ink: #ffe2a3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font-sans, system-ui, sans-serif); }
+main { padding: 14px; max-width: 1000px; margin: 0 auto; }
+h1 { font-size: 17px; margin: 0; }
+h2 { font-size: 14px; margin: 14px 0 6px; }
+p { margin: 6px 0; }
+.head, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.head { justify-content: space-between; margin-bottom: 8px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.badge { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.badge.warn { background: var(--warn-bg); color: var(--warn-ink); border-color: #E69F00; font-weight: 600; }
+.badge.outlier { border-color: #CC79A7; border-style: dashed; }
+.notice { background: var(--warn-bg); color: var(--warn-ink); border-left: 4px solid #E69F00; padding: 6px 10px; margin: 8px 0; }
+.empty { border: 1px dashed var(--line); border-radius: 8px; padding: 20px; margin: 10px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 8px 0; }
+.tile { background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+.tile b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); gap: 14px; }
+@media (max-width: 620px) { .split { grid-template-columns: minmax(0, 1fr); } }
+canvas { display: block; width: 100%; border: 1px solid var(--line); border-radius: 6px; touch-action: manipulation; }
+label.slider { display: block; margin: 8px 0; }
+label.slider input { width: 100%; }
+button, select, input[type="text"], input[type="number"] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; min-height: 32px; }
+button { cursor: pointer; }
+button.primary { background: #0072B2; border-color: #0072B2; color: #ffffff; }
+button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.scroll { max-height: 260px; overflow: auto; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 1px solid var(--muted); border-radius: 50%; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin: 10px 0; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--panel); }
+.card[aria-current="true"] { outline: 3px solid var(--accent); }
+.card .shade { height: 62px; display: grid; place-items: center; text-align: center; border: 1px dashed var(--line); border-radius: 6px; margin: 6px 0; }
+.foot { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(() => {
+'use strict';
+// Shared by every widget. build.mjs inlines this file ahead of the widget's own script.
+
+const PROTOCOL_VERSION = '2026-01-26';
+const OKABE_ITO = Object.freeze({
+  orange: '#E69F00', sky: '#56B4E9', green: '#009E73', yellow: '#F0E442',
+  blue: '#0072B2', vermillion: '#D55E00', purple: '#CC79A7', black: '#000000',
+});
+const DEEP_LINK = /^openscienceinfra:\/\/open\/([a-z][a-z0-9-]{1,63})(\?[A-Za-z0-9._~%=&-]*)?$/;
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function fmt(value, digits = 3) {
+  if (num(value) === null) return 'n/a';
+  if (value !== 0 && (Math.abs(value) >= 1e6 || Math.abs(value) < 1e-3)) return value.toExponential(digits - 1);
+  return String(Number(value.toPrecision(Math.max(digits, Math.ceil(Math.log10(Math.abs(value) + 1))))));
+}
+
+// ---- DOM. Text only ever reaches the page through textContent. ----
+
+const TAGS = new Set(['main', 'section', 'header', 'footer', 'div', 'span', 'p', 'h1', 'h2', 'b', 'code', 'button',
+  'label', 'input', 'select', 'option', 'canvas', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+const ATTRS = new Set(['class', 'type', 'min', 'max', 'step', 'value', 'role', 'tabindex', 'scope', 'maxlength',
+  'placeholder', 'disabled', 'selected', 'width', 'height', 'name']);
+
+function el(tag, props, ...children) {
+  if (!TAGS.has(tag)) throw new Error('Element is not allowed');
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'on') {
+      for (const [type, handler] of Object.entries(value)) node.addEventListener(type, handler);
+    } else if (key === 'color') {
+      node.style.backgroundColor = value;
+    } else if (ATTRS.has(key) || /^aria-[a-z]+$/.test(key) || /^data-[a-z]+$/.test(key)) {
+      node.setAttribute(key, value === true ? '' : String(value));
+    } else {
+      throw new Error('Attribute is not allowed');
+    }
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false).map((c) =>
+    typeof c === 'object' ? c : document.createTextNode(String(c))));
+  return node;
+}
+
+const tile = (label, value, note) => el('div', { class: 'tile' }, el('span', { class: 'small muted' }, label),
+  el('b', null, value), note ? el('span', { class: 'small muted' }, note) : null);
+
+// ---- Payload ----
+
+/** Only a measured, positive scale counts. A missing scale never becomes 1.0. */
+function readCalibration(cal) {
+  const um = isObject(cal) ? num(cal.umPerPx) : null;
+  return isObject(cal) && cal.status === 'measured' && um !== null && um > 0 ? um : null;
+}
+
+function calibrationBadge(umPerPx) {
+  return umPerPx === null
+    ? el('span', { class: 'badge warn' }, 'UNCALIBRATED')
+    : el('span', { class: 'badge' }, `${fmt(umPerPx, 4)} um_per_px`);
+}
+
+/** Rows of finite numbers, or null if any row is malformed: a partial data set would bias counts. */
+function numericRows(value, minWidth, maxWidth = minWidth) {
+  if (!Array.isArray(value)) return null;
+  const ok = value.every((r) => Array.isArray(r) && r.length >= minWidth && r.length <= maxWidth
+    && r.every((c) => num(c) !== null));
+  return ok ? value : null;
+}
+
+/** Whole numbers from zero up, for counts saved without their rows. */
+const countList = (value, length) => (Array.isArray(value) && value.length === length && value.every((n) => Number.isSafeInteger(n) && n >= 0) ? value : null);
+
+const kindOf = (uri) => uri.slice(uri.lastIndexOf('/') + 1);
+
+/**
+ * The view for a payload, or null. The payload can name it by `kind`, by the result's
+ * `_meta.ui.widgetKind` and by `uri`. All names that are given must mean the same view.
+ */
+function pickView(widget, meta, views) {
+  const names = [widget.kind, isObject(meta) && isObject(meta.ui) ? meta.ui.widgetKind : undefined].filter((n) => n !== undefined && n !== null);
+  if (widget.uri !== undefined) names.push(Object.keys(views).find((k) => views[k].uri === widget.uri));
+  const [name] = names;
+  return typeof name === 'string' && names.every((n) => n === name) && Object.hasOwn(views, name) ? views[name] : null;
+}
+
+/** The `osi_open_gui` result, from structuredContent or from its text copy, and the view for it. */
+function readPayload(result, views) {
+  if (!isObject(result)) return { error: 'The host sent no result.' };
+  let body = result.structuredContent;
+  if (!isObject(body)) {
+    const text = Array.isArray(result.content) ? result.content.find((c) => isObject(c) && c.type === 'text') : null;
+    try { body = JSON.parse(text.text); } catch { body = null; }
+  }
+  if (result.isError === true) {
+    return { error: isObject(body) && /^[A-Z_]{2,64}$/.test(body.code) ? `The request was refused: ${body.code}` : 'The request failed.' };
+  }
+  if (!isObject(body)) return { error: 'This result has no data for this view.' };
+  const widget = isObject(body.widget) ? body.widget : isObject(body.data) ? body.data.widget : undefined;
+  if (widget === undefined) return { error: 'This result has no data for this view.', body };
+  if (!isObject(widget) || widget.schema !== 'osi.widget/1') return { error: 'This result has no data for this view.' };
+  const view = pickView(widget, result._meta, views);
+  return view ? { body, widget, view } : { error: 'This result belongs to another view.' };
+}
+
+/** A link is opened only if it is an OpenScienceInfra link for the expected app. */
+function safeDeepLink(uri, app) {
+  const match = typeof uri === 'string' ? DEEP_LINK.exec(uri) : null;
+  if (match && (app === null || match[1] === app)) return uri;
+  return app === null ? null : `openscienceinfra://open/${app}?studio=${app}`;
+}
+
+// ---- MCP Apps bridge: JSON-RPC 2.0 over postMessage ----
+
+function createBridge({ name, onToolInput, onToolResult, onToolCancelled, onContext }) {
+  const pending = new Map();
+  const host = { connected: false, capabilities: {}, context: {} };
+  let nextId = 1;
+  const post = (message) => window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+  const notify = (method, params) => post({ method, params });
+
+  function request(method, params, timeoutMs = 60000) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('The host did not answer.'));
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      post({ id, method, params });
+    });
+  }
+
+  function mergeContext(context) {
+    if (!isObject(context)) return;
+    Object.assign(host.context, context);
+    if (context.theme === 'dark' || context.theme === 'light') {
+      document.documentElement.setAttribute('data-theme', context.theme);
+    }
+    const variables = isObject(context.styles) && isObject(context.styles.variables) ? context.styles.variables : {};
+    for (const [key, value] of Object.entries(variables)) {
+      // Colors and font names only: url() would be a request, even if the CSP blocks it.
+      if (/^--(color|font|border)-[a-z0-9-]+$/.test(key) && typeof value === 'string' && !/url\s*\(|[;{}\\]/i.test(value)) {
+        document.documentElement.style.setProperty(key, value);
+      }
+    }
+    onContext();
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!isObject(message) || message.jsonrpc !== '2.0') return;
+    if (typeof message.method !== 'string') {
+      const entry = pending.get(message.id);
+      if (!entry) return;
+      pending.delete(message.id);
+      clearTimeout(entry.timer);
+      if (message.error !== undefined) entry.reject(new Error('The host refused the request.'));
+      else entry.resolve(message.result);
+      return;
+    }
+    const params = isObject(message.params) ? message.params : {};
+    if (message.id !== undefined) {
+      if (message.method === 'ping' || message.method === 'ui/resource-teardown') post({ id: message.id, result: {} });
+      else post({ id: message.id, error: { code: -32601, message: 'Method not found' } });
+    } else if (message.method === 'ui/notifications/tool-input') onToolInput(params.arguments);
+    else if (message.method === 'ui/notifications/tool-result') onToolResult(params);
+    else if (message.method === 'ui/notifications/tool-cancelled') onToolCancelled();
+    else if (message.method === 'ui/notifications/host-context-changed') mergeContext(params);
+  });
+
+  async function connect() {
+    if (window.parent === window) throw new Error('Open this view from an MCP Apps host.');
+    const result = await request('ui/initialize', {
+      protocolVersion: PROTOCOL_VERSION,
+      appInfo: { name, version: '1.0.0' },
+      appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+    });
+    host.connected = true;
+    if (isObject(result)) {
+      if (isObject(result.hostCapabilities)) host.capabilities = result.hostCapabilities;
+      mergeContext(result.hostContext);
+    }
+    notify('ui/notifications/initialized', {});
+    if (typeof ResizeObserver === 'function') {
+      let last = '';
+      new ResizeObserver(() => {
+        const box = document.documentElement.getBoundingClientRect();
+        const size = { width: Math.ceil(box.width), height: Math.ceil(box.height) };
+        if (`${size.width}x${size.height}` === last) return;
+        last = `${size.width}x${size.height}`;
+        notify('ui/notifications/size-changed', size);
+      }).observe(document.documentElement);
+    }
+  }
+
+  return { host, request, connect };
+}
+
+// ---- Canvas ----
+
+const inks = () => (document.documentElement.getAttribute('data-theme') === 'dark'
+  ? { surface: '#1c1b1a', ink: '#f5f5f4', muted: '#b8b2ac', grid: '#3a3734' }
+  : { surface: '#ffffff', ink: '#1c1917', muted: '#57534e', grid: '#e7e5e4' });
+
+/** Draw at device resolution. `draw(ctx, width, height, inks)` works in CSS pixels. */
+function paint(canvas, height, draw) {
+  const width = Math.max(200, canvas.clientWidth || 600);
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  canvas.style.height = `${height}px`;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const ink = inks();
+  ctx.fillStyle = ink.surface;
+  ctx.fillRect(0, 0, width, height);
+  ctx.font = '12px system-ui, sans-serif';
+  draw(ctx, width, height, ink);
+}
+
+function ticks(lo, hi, count = 5) {
+  const raw = (hi - lo) / count;
+  if (!(raw > 0)) return [lo];
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw);
+  const out = [];
+  for (let i = Math.ceil(lo / step); i * step <= hi + step * 1e-9; i += 1) out.push(Number((i * step).toPrecision(12)));
+  return out;
+}
+
+/** Draw recessive axes in `box` and return the data-to-pixel scales. */
+function drawAxes(ctx, box, xDomain, yDomain, { xLabel, yLabel }, ink) {
+  const sx = (x) => box.x + ((x - xDomain[0]) / (xDomain[1] - xDomain[0] || 1)) * box.w;
+  const sy = (y) => box.y + box.h - ((y - yDomain[0]) / (yDomain[1] - yDomain[0] || 1)) * box.h;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = ink.grid;
+  ctx.fillStyle = ink.muted;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (const t of ticks(yDomain[0], yDomain[1], Math.max(2, Math.floor(box.h / 28)))) {
+    ctx.beginPath(); ctx.moveTo(box.x, sy(t)); ctx.lineTo(box.x + box.w, sy(t)); ctx.stroke();
+    ctx.fillText(fmt(t), box.x - 6, sy(t));
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (const t of ticks(xDomain[0], xDomain[1], Math.max(2, Math.floor(box.w / 80)))) ctx.fillText(fmt(t), sx(t), box.y + box.h + 6);
+  ctx.strokeStyle = ink.muted;
+  ctx.beginPath(); ctx.moveTo(box.x, box.y + box.h); ctx.lineTo(box.x + box.w, box.y + box.h); ctx.stroke();
+  if (xLabel) ctx.fillText(xLabel, box.x + box.w / 2, box.y + box.h + 22);
+  ctx.textAlign = 'left';
+  if (yLabel) ctx.fillText(yLabel, box.x, box.y - 16);
+  return { sx, sy };
+}
+
+const paddedDomain = (values, pad = 0.06) => {
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const room = (hi - lo || Math.abs(hi) || 1) * pad;
+  return [lo - room, hi + room];
+};
+
+// ---- Page frame ----
+
+/**
+ * Start a widget. `spec.view(payload, tools)` returns nodes for the page; `spec.app` is the studio that
+ * may be opened, or null for a view used by every studio. A page for several views has `spec.views`,
+ * by kind, in place of `spec.view`.
+ */
+function startWidget(spec) {
+  const views = spec.views || { [kindOf(spec.uri)]: spec };
+  const root = document.getElementById('app');
+  const title = el('h1', null, spec.title);
+  const status = el('p', { class: 'small muted', role: 'status', 'aria-live': 'polite' }, 'Connecting to the host…');
+  const body = el('div', null);
+  const link = el('code', { class: 'small' });
+  let args = null;
+  let payload = null;
+  let view = spec;
+  let redraw = () => {};
+  const say = (text) => { status.textContent = text; };
+
+  const refresh = el('button', { type: 'button', disabled: true, on: { click: async () => {
+    refresh.disabled = true;
+    say('Reading the result again…');
+    try {
+      show(await bridge.request('tools/call', { name: 'osi_open_gui', arguments: args }));
+    } catch (error) { say(error.message); }
+    refresh.disabled = false;
+  } } }, 'Refresh');
+
+  const open = el('button', { type: 'button', class: 'primary', disabled: true, on: { click: async () => {
+    const url = safeDeepLink(payload && payload.uri, view.app);
+    if (!url) return;
+    try {
+      const answer = await bridge.request('ui/open-link', { url });
+      if (isObject(answer) && answer.isError) throw new Error('The host refused the request.');
+      say('Asked the host to open Desktop Studio.');
+    } catch {
+      link.textContent = url;
+      say('The host did not open the link. Copy it into your browser to open Desktop Studio:');
+    }
+  } } }, spec.openLabel);
+
+  const tools = {
+    say,
+    /** Hand structured review data to the assistant. Nothing is written to the study here. */
+    async send(structuredContent, text) {
+      try {
+        await bridge.request('ui/update-model-context', { structuredContent, content: [{ type: 'text', text }] });
+        say('Sent to the assistant. Nothing has been changed in your study.');
+        return true;
+      } catch (error) { say(error.message); return false; }
+    },
+    onRedraw(fn) { redraw = fn; },
+  };
+
+  /** Clear the page of the last result, with its drawing and its shortcut keys. */
+  function empty(message) {
+    redraw = () => {};
+    document.onkeydown = null;
+    body.replaceChildren(el('div', { class: 'empty' }, message));
+  }
+
+  function show(result) {
+    const read = readPayload(result, views);
+    view = read.view || spec;
+    title.textContent = view.title;
+    open.textContent = view.openLabel;
+    link.textContent = '';
+    say('');
+    // A page for every studio also opens for studios without a view here. Their link still works.
+    payload = read.error ? (spec.views && read.body) || null : read.body;
+    open.disabled = !payload || safeDeepLink(payload.uri, view.app) === null;
+    if (read.error) { empty(payload ? spec.emptyText : read.error); return; }
+    const { widget } = read;
+    const messages = {
+      too_large: 'This result is too large to preview here. Open it in Desktop Studio.',
+      invalid: 'Some values in this result are malformed, so no numbers are shown.',
+      unsupported: view.unsupportedText,
+    };
+    if (widget.status !== 'ready' || !isObject(widget.data)) {
+      empty((Object.hasOwn(messages, widget.status) && messages[widget.status]) || view.emptyText);
+      if (isObject(widget.metrics)) body.append(...simulated(widget), metricsTable(widget.metrics));
+      return;
+    }
+    empty('');
+    const nodes = view.view({ ...widget, umPerPx: readCalibration(widget.calibration), runId: typeof payload.runId === 'string' ? payload.runId : null }, tools);
+    if (!nodes) { empty(messages.invalid); return; }
+    body.replaceChildren(...simulated(widget), ...nodes);
+    redraw();
+  }
+
+  const bridge = createBridge({
+    name: spec.name,
+    onToolInput: (value) => {
+      if (isObject(value) && typeof value.app === 'string' && typeof value.target === 'string') args = value;
+      refresh.disabled = args === null || !isObject(bridge.host.capabilities.serverTools);
+    },
+    onToolResult: show,
+    onToolCancelled: () => empty('The request was cancelled.'),
+    onContext: () => redraw(),
+  });
+
+  root.replaceChildren(
+    el('header', { class: 'head' }, title, el('div', { class: 'row' }, refresh, open)),
+    body,
+    el('footer', { class: 'foot small muted' }, status, link,
+      el('p', null, 'Research use only. This view gets no image pixels and shows no file names.')),
+  );
+  empty('Waiting for a result.');
+  window.addEventListener('resize', () => redraw());
+  bridge.connect().then(() => { if (!payload) say('Connected.'); }, (error) => say(error.message));
+}
+
+const simulated = (widget) => (widget.simulated === true
+  ? [el('p', { class: 'notice' }, 'SIMULATED: a stub made up these numbers without analyzing any data. Do not use them.')] : []);
+
+function metricsTable(metrics) {
+  const rows = Object.entries(metrics).filter(([, v]) => num(v) !== null);
+  return rows.length === 0 ? '' : el('section', null, el('h2', null, 'Run metrics'), el('table', null, el('tbody', null,
+    rows.map(([k, v]) => el('tr', null, el('th', { scope: 'row' }, k), el('td', null, fmt(v, 4)))))));
+}
+
+// Fluorescence gates with linear spillover correction. Conventions follow CytoCount:
+// raw = M · true with M[target][source], a cell is positive at or above the gate.
+
+const BINS = 32;
+const SINGULAR_DET_EPS = 1e-6;
+
+/** Gauss-Jordan inverse with partial pivoting, or null if the matrix is singular. */
+function invertMatrix(matrix) {
+  const n = matrix.length;
+  const a = matrix.map((row, i) => [...row, ...row.map((_, j) => (i === j ? 1 : 0))]);
+  let det = 1;
+  for (let c = 0; c < n; c += 1) {
+    let p = c;
+    for (let r = c + 1; r < n; r += 1) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
+    if (p !== c) { [a[p], a[c]] = [a[c], a[p]]; det = -det; }
+    det *= a[c][c];
+    if (!Number.isFinite(det) || a[c][c] === 0) return null;
+    const pivot = a[c][c];
+    for (let j = 0; j < 2 * n; j += 1) a[c][j] /= pivot;
+    for (let r = 0; r < n; r += 1) {
+      if (r === c) continue;
+      const f = a[r][c];
+      for (let j = 0; j < 2 * n; j += 1) a[r][j] -= f * a[c][j];
+    }
+  }
+  return Math.abs(det) < SINGULAR_DET_EPS ? null : a.map((row) => row.slice(n));
+}
+
+function compensate(events, matrix) {
+  if (matrix.every((row, i) => row.every((v, j) => v === (i === j ? 1 : 0)))) return events;
+  const inverse = invertMatrix(matrix);
+  return inverse && events.map((e) => inverse.map((row) => row.reduce((sum, v, j) => sum + v * e[j], 0)));
+}
+
+/** The top bin also holds the brightest ~1%. */
+function histogram32(values, gate) {
+  const sorted = [...values].sort((x, y) => x - y);
+  const at = (p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0);
+  const min = Math.min(0, at(0.005));
+  const max = Math.max(at(0.99) * 1.05, gate * 2, min + 1);
+  const counts = new Array(BINS).fill(0);
+  for (const v of sorted) counts[clamp(Math.floor(((v - min) / (max - min)) * BINS), 0, BINS - 1)] += 1;
+  return { min, max, counts };
+}
+
+/** Counts of cells positive in each channel, in every set of two or more channels, and in none. */
+function gateEvents(events, gates) {
+  const k = gates.length;
+  const combos = new Array(1 << k).fill(0);
+  for (const e of events) combos[gates.reduce((bits, g, i) => (e[i] >= g ? bits | (1 << i) : bits), 0)] += 1;
+  const share = (n) => ({ count: n, percent: events.length ? (100 * n) / events.length : null });
+  const having = (want) => share(combos.reduce((n, c, b) => ((b & want) === want ? n + c : n), 0));
+  const sets = combos.map((_, b) => b).filter((b) => (b & (b - 1)) !== 0);
+  const members = (b) => gates.map((_, i) => i).filter((i) => b & (1 << i));
+  return {
+    total: events.length,
+    channels: gates.map((_, i) => having(1 << i)),
+    coexpression: sets.map((b) => ({ members: members(b), ...having(b) })).sort((x, y) => x.members.length - y.members.length),
+    negative: share(combos[0]),
+  };
+}
+
+/** Percent positive when only bins are known. The gate moves to the lower edge of its bin. */
+function gateHistogram(histogram, gate) {
+  const size = (histogram.max - histogram.min) / BINS;
+  const bin = clamp(Math.round((gate - histogram.min) / size), 0, BINS);
+  const total = histogram.counts.reduce((a, b) => a + b, 0);
+  const count = histogram.counts.slice(bin).reduce((a, b) => a + b, 0);
+  return { gate: histogram.min + bin * size, total, count, percent: total ? (100 * count) / total : null };
+}
+
+const readHistograms = (value) => (Array.isArray(value) && value.length > 0 && value.length <= 4 && value.every((h) => isObject(h)
+  && num(h.min) !== null && num(h.max) !== null && h.max > h.min && Array.isArray(h.counts) && h.counts.length === BINS
+  && h.counts.every((c) => Number.isInteger(c) && c >= 0)) ? value : null);
+
+function gatingView(widget, tools) {
+  const { data, runId, umPerPx } = widget;
+  const binned = data.events === undefined;
+  const histograms = binned ? readHistograms(data.histograms) : null;
+  const k = binned ? (histograms || []).length : (Array.isArray(data.events) && Array.isArray(data.events[0]) ? data.events[0].length : 0);
+  const events = binned ? null : numericRows(data.events, Math.max(1, k));
+  if (k < 1 || k > 4 || (binned ? !histograms : !events)) return null;
+  const names = Array.from({ length: k }, (_, i) => (Array.isArray(data.channels) && typeof data.channels[i] === 'string' ? data.channels[i].slice(0, 16) : `Ch ${i + 1}`));
+  const column = (rows, i) => rows.map((e) => e[i]);
+  const median = (v) => [...v].sort((x, y) => x - y)[Math.floor(v.length / 2)] ?? 0;
+  const given = Array.isArray(data.thresholds) && data.thresholds.length === k && data.thresholds.every((t) => num(t) !== null);
+  const gates = names.map((_, i) => (given ? data.thresholds[i] : binned ? (histograms[i].min + histograms[i].max) / 2 : median(column(events, i))));
+  const start = [...gates];
+  const matrix = names.map((_, i) => names.map((__, j) => (i === j ? 1 : 0)));
+  const supplied = numericRows(data.spillover, k);
+  if (!binned && supplied && supplied.length === k) supplied.forEach((row, i) => row.forEach((v, j) => { if (i !== j) matrix[i][j] = clamp(v, 0, 0.95); }));
+  const domains = names.map((_, i) => (binned ? histograms[i] : histogram32(column(events, i), start[i])));
+
+  const warning = el('p', { class: 'notice' }, 'These spillover values cannot be inverted. The last valid correction is shown.');
+  const table = el('table', { 'aria-live': 'polite' });
+  const canvases = names.map((name) => el('canvas', { role: 'img', 'aria-label': `${name} histogram` }));
+  let corrected = binned ? null : compensate(events, matrix) || events;
+
+  function results() {
+    return binned ? { total: null, channels: histograms.map((h, i) => gateHistogram(h, gates[i])), coexpression: [], negative: null } : gateEvents(corrected, gates);
+  }
+  function update() {
+    if (!binned) {
+      const next = compensate(events, matrix);
+      warning.style.display = next ? 'none' : 'block';
+      if (next) corrected = next;
+    } else warning.style.display = 'none';
+    const r = results();
+    const row = (label, v) => el('tr', null, el('th', { scope: 'row' }, label), el('td', null, v.count), el('td', null, v.percent === null ? 'n/a' : `${fmt(v.percent)}%`));
+    table.replaceChildren(
+      el('thead', null, el('tr', null, ['Gate', 'Cells', '% positive'].map((h) => el('th', { scope: 'col' }, h)))),
+      el('tbody', null, r.channels.map((c, i) => row(`${names[i]}+`, c)),
+        r.coexpression.map((c) => row(c.members.map((m) => `${names[m]}+`).join(' '), c)), r.negative ? row('All negative', r.negative) : null),
+    );
+    draw();
+  }
+  function draw() {
+    canvases.forEach((canvas, i) => paint(canvas, 150, (ctx, w, h, ink) => {
+      const { min, max } = domains[i];
+      const shown = binned ? domains[i] : { min, max, counts: new Array(BINS).fill(0) };
+      if (!binned) for (const e of corrected) shown.counts[clamp(Math.floor(((e[i] - min) / (max - min)) * BINS), 0, BINS - 1)] += 1;
+      const box = { x: 44, y: 22, w: w - 56, h: h - 60 };
+      const { sx, sy } = drawAxes(ctx, box, [min, max], [0, Math.max(1, ...shown.counts)], { xLabel: `${names[i]} intensity`, yLabel: 'Cells' }, ink);
+      const size = (max - min) / BINS;
+      const gate = binned ? gateHistogram(histograms[i], gates[i]).gate : gates[i];
+      shown.counts.forEach((c, b) => {
+        ctx.fillStyle = min + (b + 0.5) * size >= gate ? OKABE_ITO.vermillion : OKABE_ITO.sky;
+        ctx.fillRect(sx(min + b * size) + 1, sy(c), Math.max(1, box.w / BINS - 2), sy(0) - sy(c));
+      });
+      ctx.strokeStyle = ink.ink;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(sx(gate), box.y); ctx.lineTo(sx(gate), box.y + box.h); ctx.stroke();
+    }));
+  }
+
+  const slider = (label, value, min, max, step, format, set) => {
+    const out = el('b', null, format(value));
+    return el('label', { class: 'slider small' }, `${label} `, out, el('input', { type: 'range', min, max, step, value, 'aria-label': label,
+      on: { input: (e) => { const v = Number(e.target.value); set(v); out.textContent = format(v); update(); } } }));
+  };
+  const spill = binned || k < 2 ? null : el('section', null, el('h2', null, 'Spillover'), names.flatMap((target, i) => names.map((source, j) => (i === j ? null
+    : slider(`${source} into ${target}`, matrix[i][j], 0, 0.95, 0.005, (v) => `${fmt(100 * v)}%`, (v) => { matrix[i][j] = v; })))));
+  const send = el('button', { type: 'button', on: { click: () => {
+    const r = results();
+    tools.send({ schema: 'osi.gate-review/1', runId, channels: names, thresholds: [...gates], spillover: binned ? null : matrix.map((row) => [...row]),
+      percentPositive: r.channels.map((c) => c.percent), coexpression: r.coexpression }, `Reviewed gates for ${names.join(', ')}.`);
+  } } }, 'Send gates');
+
+  tools.onRedraw(draw);
+  update();
+  return [
+    el('div', { class: 'row' }, calibrationBadge(umPerPx), el('span', { class: 'badge' }, binned ? 'From 32 bins' : `${events.length} cells`), send),
+    given ? null : el('p', { class: 'notice' }, 'No gates came with this result. The sliders start at an arbitrary middle value, not at a control-based gate.'),
+    binned ? el('p', { class: 'notice' }, 'Only histograms were sent, so gates move in whole bins. Spillover and co-expression need per-cell values.') : null,
+    warning,
+    el('div', { class: 'split' },
+      el('div', null, names.map((name, i) => el('section', null, canvases[i],
+        slider(`${name} gate`, gates[i], domains[i].min, domains[i].max, (domains[i].max - domains[i].min) / 400, (v) => fmt(v), (v) => { gates[i] = v; })))),
+      el('div', null, table, spill)),
+  ].filter(Boolean);
+}
+
+const LOGIC = { invertMatrix, compensate, histogram32, gateEvents, gateHistogram };
+startWidget({
+  name: 'osi-fl-gating-studio', uri: 'ui://cytocount/fl-gating-studio', app: 'cytocount', title: 'Fluorescence gating',
+  openLabel: 'Open in CytoCount', emptyText: 'This result has no fluorescence intensities. Open it in CytoCount.', view: gatingView,
+});
+
+globalThis.osiWidgetLogic = Object.freeze(LOGIC);
+})();
+</script>
+</body>
+</html>

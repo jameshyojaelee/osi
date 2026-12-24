@@ -1,0 +1,29 @@
+[package]
+name = "osi-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "openscienceinfra"
+path = "src/main.rs"
+
+[dependencies]
+osi-core.workspace = true
+osi-platform-core.workspace = true
+osi-supervisor.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+time.workspace = true
+fs2 = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true
+ed25519-dalek.workspace = true
+tar = "0.4"

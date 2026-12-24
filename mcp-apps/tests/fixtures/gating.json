@@ -1,0 +1,6 @@
+{
+ "events": [[1, 5], [9, 5], [9, 1], [1, 1]],
+ "channels": ["GFP", "JaneDoe"],
+ "gates": [5, 5],
+ "spillover_matrix": [[1, 0.02], [0.01, 1]]
+}

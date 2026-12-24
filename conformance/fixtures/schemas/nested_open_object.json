@@ -1,0 +1,17 @@
+{
+ "why": "closed at the top, open one level down",
+ "inputSchema": {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+   "options": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

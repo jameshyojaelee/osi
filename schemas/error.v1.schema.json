@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openscienceinfra.com/schemas/error.v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "error.v1"
+    },
+    "code": {
+      "enum": [
+        "UNKNOWN_ARGUMENT",
+        "MISSING_REQUIRED_ARGUMENT",
+        "INVALID_ARGUMENT",
+        "STOP_AND_ASK",
+        "CALIBRATION_REFUSED",
+        "DESIGN_UNCONFIRMED",
+        "DESIGN_CROSSED_CONFLICT",
+        "PRIVACY_DENIED",
+        "STRICT_OFFLINE_BLOCKED",
+        "PATH_TRAVERSAL",
+        "APPROVAL_REQUIRED",
+        "REPLAY_UNSUPPORTED",
+        "COUNT_MISMATCH",
+        "NO_ACTIVE_FALLBACK",
+        "JOB_TIMEOUT",
+        "JOB_CANCELLED",
+        "SIGNATURE_VERIFICATION_FAILED",
+        "SUBPROCESS_ERROR",
+        "NOT_BUILT",
+        "NOT_FOUND"
+      ]
+    },
+    "executed": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1
+    },
+    "didYouMean": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "correctedArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^.+$": {}
+      }
+    },
+    "strikeCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "code",
+    "executed",
+    "message"
+  ]
+}

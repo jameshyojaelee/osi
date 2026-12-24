@@ -1,0 +1,19 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Commands of `plugin:osi-store|*` for the Hub window. Studio windows do not get this set: the host
+grants each studio only what its signed `osi-app.json` declares. No command changes the vault root,
+the privacy tier or the strict-offline switch.
+"""
+permissions = [
+  "allow-store-list-installed",
+  "allow-store-preview-permission-diff",
+  "allow-store-install-verified",
+  "allow-store-rollback-app",
+  "allow-store-get-window-isolation-policy",
+  "allow-proxy-eln-request",
+  "allow-proxy-ollama-request",
+  "allow-connect-inspect-clients",
+  "allow-connect-run",
+]

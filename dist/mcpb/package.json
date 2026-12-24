@@ -1,0 +1,19 @@
+{
+  "name": "@openscienceinfra/mcpb",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude Desktop Extension (.mcpb) manifest and reproducible bundle builder for OpenScienceInfra (openscienceinfra mcp --stdio)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "exports": {
+    ".": "./build-mcpb.mjs"
+  },
+  "scripts": {
+    "build": "node build-mcpb.mjs",
+    "validate": "node build-mcpb.mjs --validate-only",
+    "test": "node --test build-mcpb.test.mjs"
+  }
+}

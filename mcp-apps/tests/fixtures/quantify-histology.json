@@ -1,0 +1,168 @@
+{
+ "input": "/Users/smith/slides/JaneDoe_MRN123_ki67.tif",
+ "mode": "histology",
+ "um_per_px": null,
+ "calibration_source": "uncalibrated",
+ "summary": {
+  "format": "tiff",
+  "name": "JaneDoe_MRN123_ki67.tif",
+  "size_x": 200,
+  "size_y": 200,
+  "size_z": 1,
+  "size_c": 3,
+  "size_t": 1,
+  "dimension_order": "XYZCT",
+  "source_pixel_type": "u8",
+  "effective_bit_depth": 8,
+  "buffer_dtype": "uint8",
+  "plane_count": 1,
+  "calibration": {
+   "size_x": null,
+   "size_y": null,
+   "size_z": null,
+   "unit": "px",
+   "time_increment_s": null,
+   "source": "uncalibrated"
+  },
+  "channels": [
+   {
+    "index": 0,
+    "id": "Channel:0",
+    "name": "Red",
+    "color_hex": null,
+    "excitation_nm": null,
+    "emission_nm": null,
+    "fluorophore": null,
+    "exposure_ms": null,
+    "display_min": null,
+    "display_max": null
+   },
+   {
+    "index": 1,
+    "id": "Channel:1",
+    "name": "Green",
+    "color_hex": null,
+    "excitation_nm": null,
+    "emission_nm": null,
+    "fluorophore": null,
+    "exposure_ms": null,
+    "display_min": null,
+    "display_max": null
+   },
+   {
+    "index": 2,
+    "id": "Channel:2",
+    "name": "Blue",
+    "color_hex": null,
+    "excitation_nm": null,
+    "emission_nm": null,
+    "fluorophore": null,
+    "exposure_ms": null,
+    "display_min": null,
+    "display_max": null
+   }
+  ],
+  "pyramid_levels": [
+   {
+    "level": 0,
+    "width": 200,
+    "height": 200,
+    "tile_width": null,
+    "tile_height": null,
+    "ifd_index": 0
+   }
+  ],
+  "linearization_applied": null,
+  "metadata": {
+   "compression": "1",
+   "ifd_count": "1",
+   "predictor": "1"
+  },
+  "embedded_roi_count": 0
+ },
+ "provenance": {
+  "sha256": "29511dd3893e0e21fc83af30f6188e9edb9f801acc3b39cf8ae1775bd005b765",
+  "blake3": "4f01c1433caec045220db43a3640677184a49f72b8b328c1adc87f1ba6059456",
+  "byte_len": 120000,
+  "dtype": "uint8",
+  "plane_hashes": [
+   {
+    "c": 0,
+    "z": 0,
+    "t": 0,
+    "width": 200,
+    "height": 200,
+    "dtype": "uint8",
+    "byte_len": 120000,
+    "sha256": "01636ec233574bc2930ff32d06edb28cee3a59b4715a1ab6b9063cc5306a9749",
+    "blake3": "5f95b76c81c4317f40176841edfbae48102660d01d7090f6880af8784ff2b412"
+   }
+  ]
+ },
+ "metrics": {
+  "preset": {
+   "preset": "hdab"
+  },
+  "width": 200,
+  "height": 200,
+  "white_point_rgb": [
+   227.0,
+   225.0,
+   236.0
+  ],
+  "stain_names": [
+   "Hematoxylin",
+   "DAB",
+   "Residual"
+  ],
+  "stain_matrix": [
+   [
+    0.6500286018877385,
+    0.7040309780445659,
+    0.28601258483060493
+   ],
+   [
+    0.2681475217165787,
+    0.5703137588748127,
+    0.7764271524330785
+   ],
+   [
+    0.7108955060403537,
+    0.42293783270755214,
+    0.5619174042119252
+   ]
+  ],
+  "condition_number": 6.419803109117529,
+  "reconstruction_rmse": 0.0003058091721737275,
+  "tissue_area_px": 4825,
+  "tissue_fraction": 0.120625,
+  "positive_area_px": 3474,
+  "positive_area_pct": 72.0,
+  "pixel_tier_counts": [
+   1351,
+   1158,
+   1158,
+   1158
+  ],
+  "pixel_h_score": 144.0,
+  "nuclei_count": 19,
+  "nuclear_tier_counts": [
+   7,
+   6,
+   0,
+   6
+  ],
+  "nuclear_positive_pct": 63.1578947368421,
+  "nuclear_h_score": 126.3157894736842,
+  "allred_proportion_score": 4,
+  "allred_intensity_score": 2,
+  "allred_score": 6,
+  "mean_stain1_od_tissue": 0.8880228638648987,
+  "mean_stain2_od_tissue": 0.37579403042793275,
+  "um_per_px": null,
+  "calibration_source": "uncalibrated",
+  "tissue_area_mm2": null,
+  "positive_area_mm2": null,
+  "nuclei_per_mm2": null
+ }
+}

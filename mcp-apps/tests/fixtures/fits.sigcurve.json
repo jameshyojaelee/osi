@@ -1,0 +1,887 @@
+{
+ "analyses": [
+  {
+   "enabled": true,
+   "id": "a1",
+   "name": "Nonlinear Fit (log_agonist_4pl)",
+   "sourceId": "t1",
+   "spec": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationId": "log_agonist_4pl",
+    "kind": "nonlinear_regression"
+   }
+  },
+  {
+   "enabled": true,
+   "id": "a2",
+   "name": "Nonlinear Fit (log_inhibitor_4pl)",
+   "sourceId": "t2",
+   "spec": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationId": "log_inhibitor_4pl",
+    "kind": "nonlinear_regression"
+   }
+  },
+  {
+   "enabled": true,
+   "id": "a3",
+   "name": "Nonlinear Fit (inhibitor_4pl)",
+   "sourceId": "t3",
+   "spec": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationId": "inhibitor_4pl",
+    "kind": "nonlinear_regression"
+   }
+  },
+  {
+   "enabled": true,
+   "id": "a4",
+   "name": "Nonlinear Fit (asymmetric_5pl)",
+   "sourceId": "t1",
+   "spec": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationId": "asymmetric_5pl",
+    "kind": "nonlinear_regression"
+   }
+  }
+ ],
+ "computedSnapshot": {
+  "derivedTables": {},
+  "engineVersion": "0.3.2",
+  "evaluatedAt": "2026-12-24T02:12:09.259Z",
+  "results": {
+   "a1": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationFormula": "Y = Bottom + (Top - Bottom) / (1 + 10^((LogEC50 - X) * HillSlope))",
+    "equationId": "log_agonist_4pl",
+    "equationName": "log(agonist) vs. response \u2014 Variable slope (4PL)",
+    "fits": [
+     {
+      "adjustedRSquared": 0.9993955962837593,
+      "aicc": 9.888108504244663,
+      "ambiguous": false,
+      "converged": true,
+      "df": 13,
+      "iterations": 9,
+      "nExcluded": 1,
+      "nPoints": 17,
+      "parameters": [
+       {
+        "name": "Bottom",
+        "value": 0.47937789253688784
+       },
+       {
+        "name": "Top",
+        "value": 100.57547202407633
+       },
+       {
+        "name": "LogEC50",
+        "value": -6.9904920829067105
+       },
+       {
+        "name": "HillSlope",
+        "value": 0.9633142883519292
+       }
+      ],
+      "rSquared": 0.9995089219805544,
+      "residuals": [
+       {
+        "residual": 0.4734635801536331,
+        "rowIndex": 0,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -9,
+        "yObserved": 2.1,
+        "yPredicted": 1.626536419846367
+       },
+       {
+        "residual": -0.42653641984636703,
+        "rowIndex": 0,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -9,
+        "yObserved": 1.2,
+        "yPredicted": 1.626536419846367
+       },
+       {
+        "residual": 0.12213836330472683,
+        "rowIndex": 1,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -8.5,
+        "yObserved": 4,
+        "yPredicted": 3.877861636695273
+       },
+       {
+        "residual": -0.7778616366952731,
+        "rowIndex": 1,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -8.5,
+        "yObserved": 3.1,
+        "yPredicted": 3.877861636695273
+       },
+       {
+        "residual": -0.3171193929650755,
+        "rowIndex": 2,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -8,
+        "yObserved": 9.8,
+        "yPredicted": 10.117119392965076
+       },
+       {
+        "residual": 0.7828806070349241,
+        "rowIndex": 2,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -8,
+        "yObserved": 10.9,
+        "yPredicted": 10.117119392965076
+       },
+       {
+        "residual": -0.4162499493593792,
+        "rowIndex": 3,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -7.5,
+        "yObserved": 24.5,
+        "yPredicted": 24.91624994935938
+       },
+       {
+        "residual": 1.0837500506406208,
+        "rowIndex": 3,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -7.5,
+        "yObserved": 26,
+        "yPredicted": 24.91624994935938
+       },
+       {
+        "residual": 1.2003030207425311,
+        "rowIndex": 4,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -7,
+        "yObserved": 51.2,
+        "yPredicted": 49.99969697925747
+       },
+       {
+        "residual": -1.8996969792574703,
+        "rowIndex": 4,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -7,
+        "yObserved": 48.1,
+        "yPredicted": 49.99969697925747
+       },
+       {
+        "residual": 0.6488751297909232,
+        "rowIndex": 5,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -6.5,
+        "yObserved": 76,
+        "yPredicted": 75.35112487020908
+       },
+       {
+        "residual": -1.151124870209074,
+        "rowIndex": 5,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -6.5,
+        "yObserved": 74.2,
+        "yPredicted": 75.35112487020908
+       },
+       {
+        "residual": 0.13594910878207145,
+        "rowIndex": 6,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -6,
+        "yObserved": 90.7,
+        "yPredicted": 90.56405089121793
+       },
+       {
+        "residual": 1.3359491087820743,
+        "rowIndex": 6,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -6,
+        "yObserved": 91.9,
+        "yPredicted": 90.56405089121793
+       },
+       {
+        "residual": 0.16424576672341118,
+        "rowIndex": 7,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -5.5,
+        "yObserved": 97.2,
+        "yPredicted": 97.03575423327659
+       },
+       {
+        "residual": -0.27948274203920676,
+        "rowIndex": 8,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -5,
+        "yObserved": 99.1,
+        "yPredicted": 99.3794827420392
+       },
+       {
+        "residual": -0.6794827420391982,
+        "rowIndex": 8,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -5,
+        "yObserved": 98.7,
+        "yPredicted": 99.3794827420392
+       }
+      ],
+      "seriesId": "s1",
+      "seriesName": "JaneDoe_drugX",
+      "ssr": 12.25306214031773,
+      "syx": 0.9708466622298819
+     }
+    ],
+    "isGlobalFit": false,
+    "kind": "nonlinear_regression",
+    "robustLoss": "none",
+    "weighting": "none"
+   },
+   "a2": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationFormula": "Y = Bottom + (Top - Bottom) / (1 + 10^((LogIC50 - X) * HillSlope))",
+    "equationId": "log_inhibitor_4pl",
+    "equationName": "log(inhibitor) vs. response \u2014 Variable slope (4PL)",
+    "fits": [
+     {
+      "adjustedRSquared": 0.9999071776992736,
+      "aicc": 8.12296147262214,
+      "ambiguous": false,
+      "converged": true,
+      "df": 5,
+      "iterations": 15,
+      "nExcluded": 0,
+      "nPoints": 9,
+      "parameters": [
+       {
+        "name": "Bottom",
+        "value": 0.015702106487832376
+       },
+       {
+        "name": "Top",
+        "value": 99.08619217322013
+       },
+       {
+        "name": "LogIC50",
+        "value": -7.002849062956328
+       },
+       {
+        "name": "HillSlope",
+        "value": -0.9996664804708967
+       }
+      ],
+      "rSquared": 0.999941986062046,
+      "residuals": [
+       {
+        "residual": -0.197404266891553,
+        "rowIndex": 0,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -9,
+        "yObserved": 97.9,
+        "yPredicted": 98.09740426689156
+       },
+       {
+        "residual": -0.0265632548107817,
+        "rowIndex": 1,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -8.5,
+        "yObserved": 96,
+        "yPredicted": 96.02656325481078
+       },
+       {
+        "residual": 0.1803785590544038,
+        "rowIndex": 2,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -8,
+        "yObserved": 90.2,
+        "yPredicted": 90.0196214409456
+       },
+       {
+        "residual": 0.34155939403649427,
+        "rowIndex": 3,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -7.5,
+        "yObserved": 75.5,
+        "yPredicted": 75.1584406059635
+       },
+       {
+        "residual": -0.5885211102631374,
+        "rowIndex": 4,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -7,
+        "yObserved": 48.8,
+        "yPredicted": 49.388521110263135
+       },
+       {
+        "residual": 0.2937773034000202,
+        "rowIndex": 5,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -6.5,
+        "yObserved": 24,
+        "yPredicted": 23.70622269659998
+       },
+       {
+        "residual": 0.3251845365029542,
+        "rowIndex": 6,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -6,
+        "yObserved": 9.299999999999997,
+        "yPredicted": 8.974815463497043
+       },
+       {
+        "residual": -0.23667853488262214,
+        "rowIndex": 7,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -5.5,
+        "yObserved": 2.799999999999997,
+        "yPredicted": 3.0366785348826193
+       },
+       {
+        "residual": -0.09173264214856658,
+        "rowIndex": 8,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -5,
+        "yObserved": 0.9000000000000057,
+        "yPredicted": 0.9917326421485723
+       }
+      ],
+      "seriesId": "s1",
+      "seriesName": "JaneDoe_drugX",
+      "ssr": 0.7917120858229804,
+      "syx": 0.39792262710807996
+     }
+    ],
+    "isGlobalFit": false,
+    "kind": "nonlinear_regression",
+    "robustLoss": "none",
+    "weighting": "none"
+   },
+   "a3": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationFormula": "Y = Bottom + (Top - Bottom) / (1 + (X / IC50)^HillSlope)",
+    "equationId": "inhibitor_4pl",
+    "equationName": "[Inhibitor] vs. response \u2014 Variable slope (4PL)",
+    "fits": [
+     {
+      "adjustedRSquared": 0.9999071776992736,
+      "aicc": 8.122961472622517,
+      "ambiguous": false,
+      "converged": true,
+      "df": 5,
+      "iterations": 6,
+      "nExcluded": 0,
+      "nPoints": 9,
+      "parameters": [
+       {
+        "name": "Bottom",
+        "value": 0.0157021060368079
+       },
+       {
+        "name": "Top",
+        "value": 99.08619217404106
+       },
+       {
+        "name": "IC50",
+        "value": 9.934612612303862e-08
+       },
+       {
+        "name": "HillSlope",
+        "value": 0.9996664804922577
+       }
+      ],
+      "rSquared": 0.999941986062046,
+      "residuals": [
+       {
+        "residual": -0.19740426772031583,
+        "rowIndex": 0,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 1e-09,
+        "yObserved": 97.9,
+        "yPredicted": 98.09740426772032
+       },
+       {
+        "residual": -0.02656325558172057,
+        "rowIndex": 1,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 3.1622776601683795e-09,
+        "yObserved": 96,
+        "yPredicted": 96.02656325558172
+       },
+       {
+        "residual": 0.18037855858219132,
+        "rowIndex": 2,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 1e-08,
+        "yObserved": 90.2,
+        "yPredicted": 90.01962144141781
+       },
+       {
+        "residual": 0.341559394481024,
+        "rowIndex": 3,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 3.162277660168379e-08,
+        "yObserved": 75.5,
+        "yPredicted": 75.15844060551898
+       },
+       {
+        "residual": -0.5885211085292426,
+        "rowIndex": 4,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 1e-07,
+        "yObserved": 48.8,
+        "yPredicted": 49.38852110852924
+       },
+       {
+        "residual": 0.2937773053851913,
+        "rowIndex": 5,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 3.162277660168379e-07,
+        "yObserved": 24,
+        "yPredicted": 23.70622269461481
+       },
+       {
+        "residual": 0.3251845378704221,
+        "rowIndex": 6,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 1e-06,
+        "yObserved": 9.299999999999997,
+        "yPredicted": 8.974815462129575
+       },
+       {
+        "residual": -0.23667853402763228,
+        "rowIndex": 7,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 3.162277660168379e-06,
+        "yObserved": 2.799999999999997,
+        "yPredicted": 3.0366785340276294
+       },
+       {
+        "residual": -0.09173264154021465,
+        "rowIndex": 8,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": 1e-05,
+        "yObserved": 0.9000000000000057,
+        "yPredicted": 0.9917326415402203
+       }
+      ],
+      "seriesId": "s1",
+      "seriesName": "JaneDoe_drugX",
+      "ssr": 0.7917120858230137,
+      "syx": 0.39792262710808834
+     }
+    ],
+    "isGlobalFit": false,
+    "kind": "nonlinear_regression",
+    "robustLoss": "none",
+    "weighting": "none"
+   },
+   "a4": {
+    "alpha": 0.05,
+    "ciMethod": "profile_likelihood",
+    "equationFormula": "LogXb = LogEC50 + log10(2^(1/S) - 1) / HillSlope; Y = Bottom + (Top - Bottom) / (1 + 10^((LogXb - X) * HillSlope))^S",
+    "equationId": "asymmetric_5pl",
+    "equationName": "Asymmetric sigmoidal (5PL, Log X)",
+    "fits": [
+     {
+      "adjustedRSquared": 0.9993992247230046,
+      "aicc": 13.370472716700416,
+      "ambiguous": false,
+      "converged": true,
+      "df": 12,
+      "iterations": 15,
+      "nExcluded": 1,
+      "nPoints": 17,
+      "parameters": [
+       {
+        "name": "Bottom",
+        "value": -0.36438711983220756
+       },
+       {
+        "name": "Top",
+        "value": 100.06246587741732
+       },
+       {
+        "name": "LogEC50",
+        "value": -6.996306916853748
+       },
+       {
+        "name": "HillSlope",
+        "value": 1.0380199877953096
+       },
+       {
+        "name": "S",
+        "value": 0.7996621725829707
+       }
+      ],
+      "rSquared": 0.9995494185422534,
+      "residuals": [
+       {
+        "residual": 0.7860118038696948,
+        "rowIndex": 0,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -9,
+        "yObserved": 2.1,
+        "yPredicted": 1.3139881961303053
+       },
+       {
+        "residual": -0.11398819613030531,
+        "rowIndex": 0,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -9,
+        "yObserved": 1.2,
+        "yPredicted": 1.3139881961303053
+       },
+       {
+        "residual": 0.047632724529707016,
+        "rowIndex": 1,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -8.5,
+        "yObserved": 4,
+        "yPredicted": 3.952367275470293
+       },
+       {
+        "residual": -0.8523672754702929,
+        "rowIndex": 1,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -8.5,
+        "yObserved": 3.1,
+        "yPredicted": 3.952367275470293
+       },
+       {
+        "residual": -0.6723520383573547,
+        "rowIndex": 2,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -8,
+        "yObserved": 9.8,
+        "yPredicted": 10.472352038357355
+       },
+       {
+        "residual": 0.42764796164264496,
+        "rowIndex": 2,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -8,
+        "yObserved": 10.9,
+        "yPredicted": 10.472352038357355
+       },
+       {
+        "residual": -0.4707458921635066,
+        "rowIndex": 3,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -7.5,
+        "yObserved": 24.5,
+        "yPredicted": 24.970745892163507
+       },
+       {
+        "residual": 1.0292541078364934,
+        "rowIndex": 3,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -7.5,
+        "yObserved": 26,
+        "yPredicted": 24.970745892163507
+       },
+       {
+        "residual": 1.5563883331963382,
+        "rowIndex": 4,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -7,
+        "yObserved": 51.2,
+        "yPredicted": 49.643611666803665
+       },
+       {
+        "residual": -1.5436116668036632,
+        "rowIndex": 4,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -7,
+        "yObserved": 48.1,
+        "yPredicted": 49.643611666803665
+       },
+       {
+        "residual": 0.545075186157078,
+        "rowIndex": 5,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -6.5,
+        "yObserved": 76,
+        "yPredicted": 75.45492481384292
+       },
+       {
+        "residual": -1.2549248138429192,
+        "rowIndex": 5,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -6.5,
+        "yObserved": 74.2,
+        "yPredicted": 75.45492481384292
+       },
+       {
+        "residual": -0.1741006289979623,
+        "rowIndex": 6,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -6,
+        "yObserved": 90.7,
+        "yPredicted": 90.87410062899797
+       },
+       {
+        "residual": 1.0258993710020405,
+        "rowIndex": 6,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -6,
+        "yObserved": 91.9,
+        "yPredicted": 90.87410062899797
+       },
+       {
+        "residual": 0.1326125763150401,
+        "rowIndex": 7,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -5.5,
+        "yObserved": 97.2,
+        "yPredicted": 97.06738742368496
+       },
+       {
+        "residual": -0.034215775822232786,
+        "rowIndex": 8,
+        "subcolumnIndex": 0,
+        "weight": 1,
+        "x": -5,
+        "yObserved": 99.1,
+        "yPredicted": 99.13421577582223
+       },
+       {
+        "residual": -0.43421577582222426,
+        "rowIndex": 8,
+        "subcolumnIndex": 1,
+        "weight": 1,
+        "x": -5,
+        "yObserved": 98.7,
+        "yPredicted": 99.13421577582223
+       }
+      ],
+      "seriesId": "s1",
+      "seriesName": "JaneDoe_drugX",
+      "ssr": 11.242618041175529,
+      "syx": 0.9679281154944449
+     }
+    ],
+    "isGlobalFit": false,
+    "kind": "nonlinear_regression",
+    "robustLoss": "none",
+    "weighting": "none"
+   }
+  }
+ },
+ "createdAt": "2026-12-24T02:12:08.998Z",
+ "id": "ws-session",
+ "layouts": [],
+ "name": "SigCurve Session",
+ "plots": [],
+ "provenance": [],
+ "schemaVersion": "1.0.0",
+ "tables": [
+  {
+   "exclusions": [
+    {
+     "active": true,
+     "cellRef": {
+      "columnId": "s1",
+      "rowIndex": 7,
+      "subcolumnIndex": 1
+     },
+     "id": "excl-244217",
+     "reason": "pipetting JaneDoe",
+     "source": "manual",
+     "timestamp": "2026-12-24T02:12:09.014Z"
+    }
+   ],
+   "id": "t1",
+   "kind": "xy",
+   "name": "JaneDoe_MRN123 agonist",
+   "series": [
+    {
+     "id": "s1",
+     "name": "JaneDoe_drugX",
+     "subcolumns": [
+      [
+       2.1,
+       4,
+       9.8,
+       24.5,
+       51.2,
+       76,
+       90.7,
+       97.2,
+       99.1
+      ],
+      [
+       1.2,
+       3.1,
+       10.9,
+       26,
+       48.1,
+       74.2,
+       91.9,
+       60,
+       98.7
+      ]
+     ]
+    }
+   ],
+   "subcolumnCount": 2,
+   "subcolumnFormat": "replicates",
+   "xFormat": "numbers",
+   "xScale": "log10",
+   "xTitle": "JaneDoe dose",
+   "xUnits": "M",
+   "xValues": [
+    -9,
+    -8.5,
+    -8,
+    -7.5,
+    -7,
+    -6.5,
+    -6,
+    -5.5,
+    -5
+   ],
+   "yUnits": "%"
+  },
+  {
+   "exclusions": [],
+   "id": "t2",
+   "kind": "xy",
+   "name": "inhibitor",
+   "series": [
+    {
+     "id": "s1",
+     "name": "JaneDoe_drugX",
+     "subcolumns": [
+      [
+       97.9,
+       96,
+       90.2,
+       75.5,
+       48.8,
+       24,
+       9.299999999999997,
+       2.799999999999997,
+       0.9000000000000057
+      ]
+     ]
+    }
+   ],
+   "subcolumnCount": 1,
+   "subcolumnFormat": "replicates",
+   "xFormat": "numbers",
+   "xScale": "log10",
+   "xTitle": "JaneDoe dose",
+   "xUnits": "M",
+   "xValues": [
+    -9,
+    -8.5,
+    -8,
+    -7.5,
+    -7,
+    -6.5,
+    -6,
+    -5.5,
+    -5
+   ],
+   "yUnits": "%"
+  },
+  {
+   "exclusions": [],
+   "id": "t3",
+   "kind": "xy",
+   "name": "linear inh",
+   "series": [
+    {
+     "id": "s1",
+     "name": "JaneDoe_drugX",
+     "subcolumns": [
+      [
+       97.9,
+       96,
+       90.2,
+       75.5,
+       48.8,
+       24,
+       9.299999999999997,
+       2.799999999999997,
+       0.9000000000000057
+      ]
+     ]
+    }
+   ],
+   "subcolumnCount": 1,
+   "subcolumnFormat": "replicates",
+   "xFormat": "numbers",
+   "xScale": "linear",
+   "xTitle": "JaneDoe dose",
+   "xUnits": "M",
+   "xValues": [
+    1e-09,
+    3.1622776601683795e-09,
+    1e-08,
+    3.162277660168379e-08,
+    1e-07,
+    3.162277660168379e-07,
+    1e-06,
+    3.162277660168379e-06,
+    1e-05
+   ],
+   "yUnits": "%"
+  }
+ ],
+ "transforms": [],
+ "updatedAt": "2026-12-24T02:12:09.259Z"
+}

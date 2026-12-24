@@ -1,0 +1,55 @@
+{
+ "fits": {
+  "CMP-1@B1": {
+   "bottom": 2,
+   "top": 98,
+   "log10_ic50": -7.3,
+   "hill": -1.0
+  },
+  "CMP-2@B1": {
+   "bottom": 0,
+   "top": 100,
+   "log10_ic50": -6.55,
+   "hill": -1.4
+  },
+  "CMP-3@B2": {
+   "bottom": 5,
+   "top": 95,
+   "log10_ic50": -8.1,
+   "hill": -0.8
+  },
+  "CMP-4@B1": {
+   "bottom": 1,
+   "top": 101,
+   "log10_ic50": -6.9,
+   "hill": -2.0
+  },
+  "CMP-5@B3": {
+   "bottom": 3,
+   "top": 97,
+   "log10_ic50": -3.6,
+   "hill": -1.0
+  },
+  "CMP-6@B1": {
+   "bottom": 100,
+   "top": 100,
+   "log10_ic50": null,
+   "hill": null
+  }
+ },
+ "identifiable": [
+  "CMP-1@B1",
+  "CMP-2@B1",
+  "CMP-3@B2",
+  "CMP-4@B1"
+ ],
+ "top_dose_log10_molar": -4.1000000000000005,
+ "nmr": {
+  "ppm": [
+   1.25,
+   5.5,
+   7.525
+  ],
+  "bin_ppm": 0.025
+ }
+}

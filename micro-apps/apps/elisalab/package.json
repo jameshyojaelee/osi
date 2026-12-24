@@ -1,0 +1,21 @@
+{
+  "name": "@openscienceinfra/elisalab",
+  "version": "0.1.0",
+  "description": "Plate-oriented ELISA workflow delegating 4PL/5PL curve fitting and unknown interpolation to SigCurve",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@openscienceinfra/app-kit": "0.1.0",
+    "@openscienceinfra/plate-kit": "0.1.0"
+  },
+  "osi": {
+    "tier": "B",
+    "engineOwner": "sigcurve",
+    "delegatedCapabilities": [
+      "sigcurve.import_file",
+      "sigcurve.fit_curve",
+      "sigcurve.interpolate_unknowns"
+    ]
+  }
+}

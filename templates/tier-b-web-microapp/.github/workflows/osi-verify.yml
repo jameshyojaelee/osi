@@ -1,0 +1,18 @@
+name: OSI App Verify
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run synthetic ground-truth tests
+        run: node --test tests/synthetic_ground_truth.test.mjs
+      - name: Verify OSI app contract
+        run: openscienceinfra verify --app . --json

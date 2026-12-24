@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "osi-schemas.v1",
+  "appId": "tier-b-microapp",
+  "allowlistOnly": true,
+  "privacyFloor": "summary_only",
+  "defaults": {
+    "privacyFloor": "summary_only",
+    "calibrationUnit": "um_per_px",
+    "palette": "okabe-ito",
+    "engineOwner": "sigcurve"
+  },
+  "exitMap": {
+    "0": "ok",
+    "1": "failed",
+    "4": "qc_flagged"
+  },
+  "adapterTemplates": {
+    "jsWorker": {
+      "command": "node",
+      "args": [
+        "shims/js-host.mjs",
+        "--adapter",
+        "adapter.mjs",
+        "--workspace-root",
+        "{workspace_root}"
+      ]
+    }
+  },
+  "capabilities": {
+    "analyze": {
+      "id": "tier-b-microapp.analyze",
+      "tool": "analyze",
+      "description": "Deterministically summarize Tier B Microapp assay observations with um_per_px calibration enforcement, okabe-ito palette contract, and canonical math delegation to sigcurve.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inputPath"
+        ],
+        "properties": {
+          "inputPath": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Input assay JSON or CSV path",
+            "x-osi-vault-path": true
+          },
+          "plate_map": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[A-H](?:[1-9]|1[0-2])$": {
+                "type": "string",
+                "enum": [
+                  "Control",
+                  "Sample",
+                  "Standard",
+                  "Blank"
+                ]
+              }
+            },
+            "title": "Optional 96-well plate layout",
+            "x-osi-widget": "plate-map"
+          },
+          "designRef": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Confirmed design.v1 reference path",
+            "x-osi-vault-path": true
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "title": "Spatial calibration (um/px; never defaulted to 1.0)"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Validate inputs without writing artifacts"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-store-get-window-isolation-policy"
+description = "Enables the store_get_window_isolation_policy command without any pre-configured scope."
+commands.allow = ["store_get_window_isolation_policy"]
+
+[[permission]]
+identifier = "deny-store-get-window-isolation-policy"
+description = "Denies the store_get_window_isolation_policy command without any pre-configured scope."
+commands.deny = ["store_get_window_isolation_policy"]

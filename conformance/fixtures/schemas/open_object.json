@@ -1,0 +1,12 @@
+{
+ "why": "undeclared arguments are allowed",
+ "inputSchema": {
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  }
+ }
+}

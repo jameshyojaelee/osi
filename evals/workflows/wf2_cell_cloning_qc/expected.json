@@ -1,0 +1,131 @@
+{
+ "px_per_um": 1.1481,
+ "dilution": 2,
+ "target_viable_cells": 1000000.0,
+ "stock_ul": 500,
+ "tubes": {
+  "A": {
+   "photos": [
+    {
+     "total_cells": 178,
+     "viable_cells": 164,
+     "total_cells_per_ml": 4475169.803237914
+    },
+    {
+     "total_cells": 147,
+     "viable_cells": 135,
+     "total_cells_per_ml": 3695786.2981796255
+    },
+    {
+     "total_cells": 170,
+     "viable_cells": 156,
+     "total_cells_per_ml": 4274038.576126098
+    },
+    {
+     "total_cells": 164,
+     "viable_cells": 151,
+     "total_cells_per_ml": 4123190.1557922354
+    }
+   ],
+   "cells_per_ml": 4142046.208333968,
+   "viable_pct": 91.95751138088012,
+   "required_ul": 262.5414327069976
+  },
+  "B": {
+   "photos": [
+    {
+     "total_cells": 193,
+     "viable_cells": 178,
+     "total_cells_per_ml": 4852290.85407257
+    },
+    {
+     "total_cells": 137,
+     "viable_cells": 126,
+     "total_cells_per_ml": 3444372.264289855
+    },
+    {
+     "total_cells": 131,
+     "viable_cells": 121,
+     "total_cells_per_ml": 3293523.8439559927
+    },
+    {
+     "total_cells": 168,
+     "viable_cells": 155,
+     "total_cells_per_ml": 4223755.769348144
+    }
+   ],
+   "cells_per_ml": 3953485.6829166403,
+   "viable_pct": 92.20985691573927,
+   "required_ul": 274.3105314145528
+  },
+  "C": {
+   "photos": [
+    {
+     "total_cells": 166,
+     "viable_cells": 153,
+     "total_cells_per_ml": 4173472.9625701895
+    },
+    {
+     "total_cells": 180,
+     "viable_cells": 166,
+     "total_cells_per_ml": 4525452.610015868
+    },
+    {
+     "total_cells": 135,
+     "viable_cells": 124,
+     "total_cells_per_ml": 3394089.457511901
+    },
+    {
+     "total_cells": 175,
+     "viable_cells": 161,
+     "total_cells_per_ml": 4399745.593070983
+    }
+   ],
+   "cells_per_ml": 4123190.1557922354,
+   "viable_pct": 92.07317073170732,
+   "required_ul": 263.4107751994049
+  },
+  "D": {
+   "photos": [
+    {
+     "total_cells": 131,
+     "viable_cells": 121,
+     "total_cells_per_ml": 3293523.8439559927
+    },
+    {
+     "total_cells": 174,
+     "viable_cells": 160,
+     "total_cells_per_ml": 4374604.189682006
+    },
+    {
+     "total_cells": 136,
+     "viable_cells": 125,
+     "total_cells_per_ml": 3419230.860900878
+    },
+    {
+     "total_cells": 185,
+     "viable_cells": 170,
+     "total_cells_per_ml": 4651159.626960753
+    }
+   ],
+   "cells_per_ml": 3934629.6303749075,
+   "viable_pct": 92.01277955271566,
+   "required_ul": 276.2154656604871
+  }
+ },
+ "sanger": {
+  "reference_bp": 600,
+  "covered_bp": 480,
+  "coverage_pct": 80.0,
+  "variants": 1,
+  "variant_position": 121
+ },
+ "gel": {
+  "lane1_product_pct": 80.0,
+  "lane2_product_pct_at_least": 83.92857142857143,
+  "clipped_px": [
+   0,
+   60
+  ]
+ }
+}

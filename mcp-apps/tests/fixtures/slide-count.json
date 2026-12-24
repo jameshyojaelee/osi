@@ -1,0 +1,30 @@
+{
+ "mode": "stub",
+ "image": {
+  "sha256": "5791e5e65791e5e65791e5e65791e5e65791e5e65791e5e65791e5e65791e5e6",
+  "format": "png",
+  "width": 1024,
+  "height": 1024
+ },
+ "calibration": {
+  "status": "measured",
+  "umPerPx": 0.8710042679209129,
+  "um_per_px": 0.8710042679209129,
+  "px_per_um": 1.1481,
+  "source": "adapter_converted",
+  "originalUnit": "px_per_um"
+ },
+ "viability_available": true,
+ "viability_status": "measured",
+ "total_cells": 131,
+ "viable_cells": 121,
+ "dead_cells": 10,
+ "viability_percent": 92.37,
+ "viability_ci95": {
+  "lowerPct": 86.518,
+  "upperPct": 95.801
+ },
+ "mean_diameter_um": 14.342,
+ "total_cells_per_ml": 3293524,
+ "qc": "pass"
+}

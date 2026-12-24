@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "tier-b-microapp",
+  "name": "Tier B Microapp",
+  "version": "0.1.0",
+  "engineOwner": "sigcurve",
+  "sourceSkillPath": "SKILL.md",
+  "sourceLessonsPath": "references/lessons.md",
+  "topRules": [
+    {
+      "id": "tier-b-microapp-1",
+      "severity": "must",
+      "rule": "Delegate curve fitting, statistical inference, and canonical math to engineOwner 'sigcurve'; never duplicate solver math."
+    },
+    {
+      "id": "tier-b-microapp-2",
+      "severity": "must",
+      "rule": "Enforce summary_only zero-pixel privacy default and refuse unconfirmed design.v1 inference."
+    },
+    {
+      "id": "tier-b-microapp-3",
+      "severity": "must",
+      "rule": "Use um_per_px for spatial calibration (return status: refused when missing; never fabricate 1.0) and okabe-ito as the default categorical palette."
+    },
+    {
+      "id": "tier-b-microapp-4",
+      "severity": "must",
+      "rule": "Keep schemas.json closed (additionalProperties: false, allowlistOnly: true) with valid AutoUiRenderer widget hints."
+    },
+    {
+      "id": "tier-b-microapp-5",
+      "severity": "must",
+      "rule": "Record every invocation in the Vault Attempt Ledger and verify offline with openscienceinfra verify --app ."
+    }
+  ],
+  "workflows": [
+    {
+      "id": "synthetic_smoke",
+      "title": "Run Tier B Microapp synthetic ground-truth fixture",
+      "tools": [
+        "analyze"
+      ],
+      "example": {
+        "app": "tier-b-microapp",
+        "tool": "analyze",
+        "args": {
+          "inputPath": "fixtures/synthetic_input.json",
+          "um_per_px": 0.65,
+          "dryRun": true
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Defaulting missing um_per_px spatial calibration to 1.0.",
+    "Re-implementing 4PL/5PL nonlinear regression instead of delegating to engineOwner.",
+    "Using open schemas (additionalProperties: true) or invalid AutoUiRenderer x-osi-widget hints such as \"file\"."
+  ]
+}

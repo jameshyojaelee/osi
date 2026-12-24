@@ -1,0 +1,108 @@
+{
+  "manifest_version": "0.3",
+  "name": "openscienceinfra",
+  "display_name": "OpenScienceInfra",
+  "version": "0.1.0",
+  "description": "Local-first scientific workstation MCP bundle (openscienceinfra mcp --stdio) with ~/OSI-Vault containment, summary_only privacy shield, and tamper-evident Attempt Ledger.",
+  "long_description": "Packages OpenScienceInfra (@openscienceinfra/mcpb) for Claude Desktop. Routes all 8 Meta-MCP tools through the openscienceinfra broker with ~/OSI-Vault default storage, summary_only zero-pixel privacy defaults, um_per_px calibration enforcement, and hash-chained provenance.",
+  "author": {
+    "name": "OpenScienceInfra Contributors",
+    "url": "https://openscienceinfra.com"
+  },
+  "homepage": "https://openscienceinfra.com",
+  "license": "MIT",
+  "keywords": [
+    "openscienceinfra",
+    "mcp",
+    "science",
+    "vault",
+    "privacy",
+    "local-first"
+  ],
+  "server": {
+    "type": "binary",
+    "entry_point": "openscienceinfra",
+    "mcp_config": {
+      "command": "openscienceinfra",
+      "args": [
+        "mcp",
+        "--stdio",
+        "--vault",
+        "${user_config.vault_root}",
+        "--privacy",
+        "${user_config.privacy_tier}"
+      ],
+      "env": {
+        "OSI_VAULT_ROOT": "${user_config.vault_root}",
+        "OSI_PRIVACY_TIER": "${user_config.privacy_tier}",
+        "OSI_PINNED_APPS": "${user_config.pinned_apps}"
+      }
+    }
+  },
+  "user_config": {
+    "vault_root": {
+      "type": "directory",
+      "title": "OSI Vault Directory",
+      "description": "Root directory for the OpenScienceInfra Project Vault. Defaults to ~/OSI-Vault (never ~/Documents on desktop to avoid cloud auto-sync of unpublished data).",
+      "default": "~/OSI-Vault",
+      "required": false
+    },
+    "privacy_tier": {
+      "type": "string",
+      "title": "Default Privacy Tier",
+      "description": "Privacy Shield tier enforced by the broker: summary_only (zero pixels by default), strict_offline (blocks network egress and untrusted external callers), or open_local_default.",
+      "default": "summary_only",
+      "required": false
+    },
+    "pinned_apps": {
+      "type": "string",
+      "title": "Pinned Studio Slugs (Optional)",
+      "description": "Optional comma-separated studio pack slugs to pin as direct typed tools alongside the 8-tool Meta-MCP surface (e.g. flowcyto,sigcurve).",
+      "default": "",
+      "required": false
+    }
+  },
+  "tools": [
+    {
+      "name": "osi_inspect",
+      "description": "Magic-byte and header inspection returning modality counts, recommended studio apps, and an opaque TTL-bound input_id handle."
+    },
+    {
+      "name": "osi_find",
+      "description": "Search installed packs and signed registry.v2 catalog; embeds closed tool schemas, examples, and top-5 SKILL rules."
+    },
+    {
+      "name": "osi_run",
+      "description": "Brokered read/compute execution against allowlisted pack tools with closed-schema checks, calibration/design gates, Privacy Shield, and Attempt Ledger recording."
+    },
+    {
+      "name": "osi_act",
+      "description": "Two-step planned mutation and egress execution requiring a persisted plan_id and atomic single-use approvalToken."
+    },
+    {
+      "name": "osi_job",
+      "description": "Manage durable SQLite-backed detached jobs (status, <=40s wait, result, process-group cancel, resume, list)."
+    },
+    {
+      "name": "osi_vault",
+      "description": "Read-only vault:// listing, summary inspection, Attempt Ledger provenance, lineage, and osi-handoff-v2 traversal."
+    },
+    {
+      "name": "osi_open_gui",
+      "description": "Launch or focus an OpenScienceInfra desktop studio app at a specific vault run, artifact, or QC review step."
+    },
+    {
+      "name": "osi_install",
+      "description": "Verify Ed25519 signature, SHA-256 digest, and monotonic anti-rollback version before installing a studio bundle."
+    }
+  ],
+  "tools_generated": true,
+  "compatibility": {
+    "claude_desktop": ">=0.10.0",
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ]
+  }
+}

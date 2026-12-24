@@ -1,0 +1,20 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Least-privilege capability permissions for `plugin:osi|*`.
+Intentionally omits any `vault_set_root` or privacy/strict-offline downgrade commands so
+mounted studio webviews cannot escape the OSI Vault or weaken privacy enforcement.
+"""
+permissions = [
+  "allow-get-default-vault-root",
+  "allow-resolve-vault-path",
+  "allow-read-vault-summary",
+  "allow-accept-handoff",
+  "allow-write-handoff",
+  "allow-validate-design",
+  "allow-record-review",
+  "allow-get-privacy-tier",
+  "allow-request-thumbnail-approval",
+  "allow-get-job-status",
+]

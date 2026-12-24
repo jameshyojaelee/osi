@@ -1,0 +1,31 @@
+[package]
+name = "tauri-plugin-osi-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Thin desktop Tauri v2 bridge (plugin:osi-store|*) to the app store, the ELN/Ollama proxy and the AI client installer"
+links = "tauri-plugin-osi-store"
+
+[lib]
+name = "tauri_plugin_osi_store"
+path = "src/lib.rs"
+
+[dependencies]
+osi-core.workspace = true
+osi-platform-core = { workspace = true, features = ["http"] }
+osi-supervisor.workspace = true
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+tar = "0.4"
+tauri = { version = "2", default-features = false, features = ["test"] }
+tempfile.workspace = true
+toml = "0.8"

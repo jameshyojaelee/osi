@@ -1,0 +1,319 @@
+{
+  "blinded": true,
+  "createdAtIso": "2026-12-24T02:23:09.015008Z",
+  "items": [
+    {
+      "artifactId": "pull_17b19270d052_b33a03e19d34_001",
+      "blinded": true,
+      "calibration": {
+        "status": "refused",
+        "umPerPx": null
+      },
+      "fileName": "vehicle_1.tif",
+      "id": "pull_17b19270d052_b33a03e19d34_001",
+      "label": "Item 1",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 13
+        },
+        {
+          "key": "cell_count",
+          "label": "cell count",
+          "unit": "",
+          "value": 100
+        },
+        {
+          "key": "drugX_ratio",
+          "label": "drugX ratio",
+          "unit": "",
+          "value": 1.0
+        },
+        {
+          "key": "mean_intensity",
+          "label": "mean intensity",
+          "unit": "",
+          "value": 10.0
+        }
+      ],
+      "path": "Raw/pulled/vehicle_1.tif",
+      "sampleId": "S01",
+      "sha256": "17b19270d0528bcef8037153798159019f6945cd55df2865dcfe5305d072c9df",
+      "sizeBytes": 13,
+      "viewer": "figure"
+    },
+    {
+      "artifactId": "pull_3631815d073a_b33a03e19d34_002",
+      "blinded": true,
+      "calibration": {
+        "status": "refused",
+        "umPerPx": null
+      },
+      "fileName": "drugX_2.tif",
+      "id": "pull_3631815d073a_b33a03e19d34_002",
+      "label": "Item 2",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 11
+        },
+        {
+          "key": "cell_count",
+          "label": "cell count",
+          "unit": "",
+          "value": 900
+        },
+        {
+          "key": "drugX_ratio",
+          "label": "drugX ratio",
+          "unit": "",
+          "value": 9.0
+        },
+        {
+          "key": "mean_intensity",
+          "label": "mean intensity",
+          "unit": "",
+          "value": 90.0
+        }
+      ],
+      "path": "Raw/pulled/drugX_2.tif",
+      "sampleId": "S02",
+      "sha256": "3631815d073a5603fd9f40e706d97b70883c6f5809c31ad7da1077576180df27",
+      "sizeBytes": 11,
+      "viewer": "figure"
+    },
+    {
+      "artifactId": "pull_47827022d884_b33a03e19d34_003",
+      "blinded": true,
+      "fileName": "vehicle_2.osi.json",
+      "id": "pull_47827022d884_b33a03e19d34_003",
+      "label": "Item 3",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 76
+        }
+      ],
+      "path": "Raw/pulled/vehicle_2.osi.json",
+      "sampleId": "S03",
+      "sha256": "47827022d88443a8b24dc65bff6ae76d56b63e9513d0a335bdc87c9683cc6862",
+      "sizeBytes": 76,
+      "viewer": "file"
+    },
+    {
+      "artifactId": "pull_4dab0acda734_b33a03e19d34_004",
+      "blinded": true,
+      "calibration": {
+        "status": "refused",
+        "umPerPx": null
+      },
+      "fileName": "vehicle_2.tif",
+      "id": "pull_4dab0acda734_b33a03e19d34_004",
+      "label": "Item 4",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 13
+        },
+        {
+          "key": "cell_count",
+          "label": "cell count",
+          "unit": "",
+          "value": 110
+        },
+        {
+          "key": "drugX_ratio",
+          "label": "drugX ratio",
+          "unit": "",
+          "value": 1.1
+        },
+        {
+          "key": "mean_intensity",
+          "label": "mean intensity",
+          "unit": "",
+          "value": 11.0
+        }
+      ],
+      "path": "Raw/pulled/vehicle_2.tif",
+      "sampleId": "S04",
+      "sha256": "4dab0acda7345ef286dfe07e569257922f1b970cc65d7ba65d3b976aa11325fd",
+      "sizeBytes": 13,
+      "viewer": "figure"
+    },
+    {
+      "artifactId": "pull_649276739057_b33a03e19d34_005",
+      "blinded": true,
+      "fileName": "drugX_2.osi.json",
+      "id": "pull_649276739057_b33a03e19d34_005",
+      "label": "Item 5",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 76
+        }
+      ],
+      "path": "Raw/pulled/drugX_2.osi.json",
+      "sampleId": "S05",
+      "sha256": "6492767390572947d976690acc5cdd59b481feb1c237deea20132d7b0e6cf87d",
+      "sizeBytes": 76,
+      "viewer": "file"
+    },
+    {
+      "artifactId": "pull_9b073801fae1_b33a03e19d34_006",
+      "blinded": true,
+      "calibration": {
+        "status": "refused",
+        "umPerPx": null
+      },
+      "fileName": "vehicle_3.tif",
+      "id": "pull_9b073801fae1_b33a03e19d34_006",
+      "label": "Item 6",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 13
+        },
+        {
+          "key": "cell_count",
+          "label": "cell count",
+          "unit": "",
+          "value": 120
+        },
+        {
+          "key": "drugX_ratio",
+          "label": "drugX ratio",
+          "unit": "",
+          "value": 1.2
+        },
+        {
+          "key": "mean_intensity",
+          "label": "mean intensity",
+          "unit": "",
+          "value": 12.0
+        }
+      ],
+      "path": "Raw/pulled/vehicle_3.tif",
+      "sampleId": "S06",
+      "sha256": "9b073801fae1830387cb240033557e1378831a3098b9a8e5fc120468b7de63d2",
+      "sizeBytes": 13,
+      "viewer": "figure"
+    },
+    {
+      "artifactId": "pull_be9e22bf19f4_b33a03e19d34_007",
+      "blinded": true,
+      "fileName": "vehicle_3.osi.json",
+      "id": "pull_be9e22bf19f4_b33a03e19d34_007",
+      "label": "Item 7",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 76
+        }
+      ],
+      "path": "Raw/pulled/vehicle_3.osi.json",
+      "sampleId": "S07",
+      "sha256": "be9e22bf19f49b559aa29d70cbb0aac8fa96f63f831fd4bb922e5c31f0bbfeab",
+      "sizeBytes": 76,
+      "viewer": "file"
+    },
+    {
+      "artifactId": "pull_c1ce0e55d5d5_b33a03e19d34_008",
+      "blinded": true,
+      "fileName": "drugX_1.osi.json",
+      "id": "pull_c1ce0e55d5d5_b33a03e19d34_008",
+      "label": "Item 8",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 77
+        }
+      ],
+      "path": "Raw/pulled/drugX_1.osi.json",
+      "sampleId": "S08",
+      "sha256": "c1ce0e55d5d5d601fb8480280d9243a458428c9acd8580e976f99f5ac0b26a22",
+      "sizeBytes": 77,
+      "viewer": "file"
+    },
+    {
+      "artifactId": "pull_c64b7d683c19_b33a03e19d34_009",
+      "blinded": true,
+      "calibration": {
+        "status": "refused",
+        "umPerPx": null
+      },
+      "fileName": "drugX_1.tif",
+      "id": "pull_c64b7d683c19_b33a03e19d34_009",
+      "label": "Item 9",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 11
+        },
+        {
+          "key": "cell_count",
+          "label": "cell count",
+          "unit": "",
+          "value": 115
+        },
+        {
+          "key": "drugX_ratio",
+          "label": "drugX ratio",
+          "unit": "",
+          "value": 1.15
+        },
+        {
+          "key": "mean_intensity",
+          "label": "mean intensity",
+          "unit": "",
+          "value": 11.5
+        }
+      ],
+      "path": "Raw/pulled/drugX_1.tif",
+      "sampleId": "S09",
+      "sha256": "c64b7d683c19fbe26f590f5e2fab63dfa4d8935c1f3af8559524681963f90016",
+      "sizeBytes": 11,
+      "viewer": "figure"
+    },
+    {
+      "artifactId": "pull_f6476378db4b_b33a03e19d34_010",
+      "blinded": true,
+      "fileName": "vehicle_1.osi.json",
+      "id": "pull_f6476378db4b_b33a03e19d34_010",
+      "label": "Item 10",
+      "metrics": [
+        {
+          "key": "size_bytes",
+          "label": "File size",
+          "unit": "B",
+          "value": 76
+        }
+      ],
+      "path": "Raw/pulled/vehicle_1.osi.json",
+      "sampleId": "S10",
+      "sha256": "f6476378db4beec954784fa46c18c8c6a1fe30abe1eadbda74a7f10c76385a62",
+      "sizeBytes": 76,
+      "viewer": "file"
+    }
+  ],
+  "runId": "run_pull_01a2a5dc02d677b792bab33a03e19d34",
+  "schema": "osi.contact-sheet/1",
+  "schemaVersion": "osi.contact-sheet/1"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@openscienceinfra/app-kit",
+  "version": "0.1.0",
+  "description": "What the micro-apps share: engine plans, bounded quantities, handoff envelopes, host bridge and page shell",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ui": "./src/ui.tsx",
+    "./worker": "./src/worker.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "dependencies": { "@openscienceinfra/plate-kit": "0.1.0", "@noble/hashes": "^2.0.0" },
+  "peerDependencies": { "react": ">=19" }
+}

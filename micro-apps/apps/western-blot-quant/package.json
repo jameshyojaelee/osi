@@ -1,0 +1,21 @@
+{
+  "name": "@openscienceinfra/western-blot-quant",
+  "version": "0.1.0",
+  "description": "Guided gel/blot densitometry workflow delegating band quantification and normalization to Pixelogy",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@openscienceinfra/app-kit": "0.1.0",
+    "@openscienceinfra/plate-kit": "0.1.0"
+  },
+  "osi": {
+    "tier": "B",
+    "engineOwner": "pixelogy",
+    "delegatedCapabilities": [
+      "pixelogy.inspect_image",
+      "pixelogy.quantify_bands",
+      "pixelogy.normalize_blot"
+    ]
+  }
+}

@@ -1,0 +1,250 @@
+{
+ "assay": "pathology",
+ "sub_assay": "ihc",
+ "inputs": [
+  "/Users/smith/slides/JaneDoe_MRN123.tif"
+ ],
+ "provenance": {
+  "sha256": "29511dd3893e0e21fc83af30f6188e9edb9f801acc3b39cf8ae1775bd005b765",
+  "blake3": "4f01c1433caec045220db43a3640677184a49f72b8b328c1adc87f1ba6059456",
+  "byte_len": 120000,
+  "dtype": "uint8",
+  "plane_hashes": [
+   {
+    "c": 0,
+    "z": 0,
+    "t": 0,
+    "width": 200,
+    "height": 200,
+    "dtype": "uint8",
+    "byte_len": 120000,
+    "sha256": "01636ec233574bc2930ff32d06edb28cee3a59b4715a1ab6b9063cc5306a9749",
+    "blake3": "5f95b76c81c4317f40176841edfbae48102660d01d7090f6880af8784ff2b412"
+   }
+  ]
+ },
+ "ruo_notice": "Research Use Only \u2014 Not for Clinical Diagnosis (RUO)",
+ "result": {
+  "ruo_notice": "Research Use Only \u2014 Not for Clinical Diagnosis (RUO)",
+  "mode": "her2",
+  "width": 200,
+  "height": 200,
+  "white_point_rgb": [
+   227.0,
+   225.0,
+   236.0
+  ],
+  "condition_number": 6.419803109117529,
+  "reconstruction_rmse": 0.0003058091721737275,
+  "tissue_area_px": 4825,
+  "tissue_fraction": 0.120625,
+  "total_cells": 13,
+  "tumor_cell_count": 13,
+  "immune_cell_count": 0,
+  "positive_cell_count": 0,
+  "positive_cell_pct": 0.0,
+  "tier_counts": [
+   13,
+   0,
+   0,
+   0
+  ],
+  "h_score": 0.0,
+  "ki67_positive_pct": null,
+  "her2": {
+   "ruo_notice": "Research Use Only \u2014 Not for Clinical Diagnosis (RUO)",
+   "score": "0",
+   "score_label": "0",
+   "tier_counts": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "pct_3plus_complete_intense": 0.0,
+   "pct_2plus_or_higher_complete": 0.0,
+   "pct_1plus_or_higher": 0.0,
+   "mean_membrane_completeness_pct": 0.0,
+   "mean_membrane_od": 0.0
+  },
+  "allred": null,
+  "pdl1": null,
+  "um_per_px": 0.5,
+  "calibration_source": "calibrated",
+  "tissue_area_mm2": 0.0012062499999999999,
+  "cells_per_mm2": 10777.202072538861,
+  "positive_cells_per_mm2": 0.0,
+  "cells": [
+   {
+    "cell_id": 1,
+    "cell_class": "tumor",
+    "centroid_x": 25.0,
+    "centroid_y": 25.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 2,
+    "cell_class": "tumor",
+    "centroid_x": 65.0,
+    "centroid_y": 25.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.20704452693462372,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 3,
+    "cell_class": "tumor",
+    "centroid_x": 185.0,
+    "centroid_y": 25.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 4,
+    "cell_class": "tumor",
+    "centroid_x": 25.0,
+    "centroid_y": 65.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.20704452693462372,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 5,
+    "cell_class": "tumor",
+    "centroid_x": 145.0,
+    "centroid_y": 65.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 6,
+    "cell_class": "tumor",
+    "centroid_x": 185.0,
+    "centroid_y": 65.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.20704452693462372,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 7,
+    "cell_class": "tumor",
+    "centroid_x": 105.0,
+    "centroid_y": 105.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 8,
+    "cell_class": "tumor",
+    "centroid_x": 145.0,
+    "centroid_y": 105.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.20704452693462372,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 9,
+    "cell_class": "tumor",
+    "centroid_x": 65.0,
+    "centroid_y": 145.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 10,
+    "cell_class": "tumor",
+    "centroid_x": 105.0,
+    "centroid_y": 145.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.20704452693462372,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 11,
+    "cell_class": "tumor",
+    "centroid_x": 25.0,
+    "centroid_y": 185.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 12,
+    "cell_class": "tumor",
+    "centroid_x": 65.0,
+    "centroid_y": 185.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.20704452693462372,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   },
+   {
+    "cell_id": 13,
+    "cell_class": "tumor",
+    "centroid_x": 185.0,
+    "centroid_y": 185.0,
+    "nuclear_area_px": 193,
+    "membrane_area_px": 0,
+    "nuclear_dab_od": 0.0,
+    "membrane_dab_od": 0.0,
+    "membrane_completeness": 0.0,
+    "tier": 0,
+    "is_positive": false
+   }
+  ],
+  "report_sha256": "e3fa56933738491fe2e658fb14293e1f944867981091fddc3a491f571f844106"
+ }
+}

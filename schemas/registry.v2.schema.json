@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openscienceinfra.com/schemas/registry.v2.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "registry.v2"
+    },
+    "generatedAtIso": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targetsVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expiresIso": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "keyId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sigHex": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{128}$"
+              }
+            },
+            "required": [
+              "keyId",
+              "sigHex"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "targetsVersion",
+        "expiresIso",
+        "signatures"
+      ]
+    },
+    "apps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,63}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([+-].+)?$"
+          },
+          "tier": {
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "discipline": {
+            "enum": [
+              "biology",
+              "chemistry",
+              "analysis"
+            ]
+          },
+          "engineOwner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "runtime": {
+            "enum": [
+              "web-wasm",
+              "mcp-stdio",
+              "mcp-http",
+              "native-sidecar",
+              "uv-python",
+              "cli"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "minHostVersion": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([+-].+)?$"
+          },
+          "platforms": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sizeBytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "url",
+                  "sizeBytes",
+                  "sha256"
+                ]
+              }
+            }
+          },
+          "manifestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "toolManifestSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "provenance": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string",
+                "minLength": 1
+              },
+              "commit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attestation": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "repo",
+              "commit"
+            ]
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "tier",
+          "discipline",
+          "engineOwner",
+          "runtime",
+          "description",
+          "tags",
+          "minHostVersion",
+          "platforms",
+          "manifestSha256",
+          "toolManifestSha256"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "generatedAtIso",
+    "signing",
+    "apps"
+  ]
+}

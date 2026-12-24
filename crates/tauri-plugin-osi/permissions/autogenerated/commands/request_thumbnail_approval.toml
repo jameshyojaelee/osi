@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-request-thumbnail-approval"
+description = "Enables the request_thumbnail_approval command without any pre-configured scope."
+commands.allow = ["request_thumbnail_approval"]
+
+[[permission]]
+identifier = "deny-request-thumbnail-approval"
+description = "Denies the request_thumbnail_approval command without any pre-configured scope."
+commands.deny = ["request_thumbnail_approval"]

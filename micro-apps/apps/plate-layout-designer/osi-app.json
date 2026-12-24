@@ -1,0 +1,195 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "plate-layout-designer",
+  "name": "Plate Layout Designer",
+  "version": "0.1.0",
+  "tier": "B",
+  "discipline": "biology",
+  "engineOwner": "plate-layout-designer",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "micro-apps/dist/workers/plate-layout-designer.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "application/vnd.osi.plate+json",
+      "requires": []
+    },
+    {
+      "type": "text/csv",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.plate/1",
+    "osi.design/1",
+    "osi.table/1"
+  ],
+  "capabilities": [
+    {
+      "id": "plate-layout-designer.validate_plate",
+      "tool": "validate_plate",
+      "description": "Validate a 24-, 96-, or 384-well plate layout against osi.plate/1, preserve explicit unitId and replicateGroup metadata, and emit canonical JSON and CSV under Stats/.",
+      "effect": "write",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platePath",
+          "outDir"
+        ],
+        "properties": {
+          "platePath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          },
+          "format": {
+            "type": "integer",
+            "enum": [
+              24,
+              96,
+              384
+            ]
+          },
+          "plateId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "format": { "type": "number" },
+              "occupied_wells": { "type": "number" },
+              "biological_units": { "type": "number" },
+              "standard_levels": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "plate-layout-designer.export_handoff",
+      "tool": "export_handoff",
+      "description": "Emit a canonical osi.plate/1 artifact and validated osi-handoff-v2 envelope targeted at a downstream OpenScienceInfra app.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platePath",
+          "toApp",
+          "outDir"
+        ],
+        "properties": {
+          "platePath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toApp": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "format": { "type": "number" },
+              "occupied_wells": { "type": "number" },
+              "size_bytes": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Plates/**",
+      "Raw/**",
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "json",
+    "csv"
+  ],
+  "skillPath": "micro-apps/apps/plate-layout-designer/SKILL.md",
+  "lessonsPath": "micro-apps/apps/plate-layout-designer/references/lessons.md",
+  "v1Compat": {
+    "accentHex": "#56B4E9",
+    "replaces": "Ad-hoc Excel plate maps",
+    "tagline": "Canonical 24/96/384-well plate layouts with explicit biological units and osi-handoff-v2 export.",
+    "urlScheme": "plate-layout-designer"
+  }
+}

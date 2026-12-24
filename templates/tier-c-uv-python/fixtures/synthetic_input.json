@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "osi-fixture.v1",
+  "app": "tier-c-uv-assay",
+  "engineOwner": "tier-c-uv-assay",
+  "synthetic": true,
+  "design": {
+    "schemaVersion": "design.v1",
+    "experimentalUnit": "plate",
+    "unitVsCondition": "nested",
+    "source": "user_confirmed",
+    "samples": [
+      { "sampleId": "std_01", "unitId": "plate_1", "condition": "standard", "role": "qc_anchor" },
+      { "sampleId": "ctrl_01", "unitId": "plate_2", "condition": "control", "role": "control_baseline" },
+      { "sampleId": "treat_01", "unitId": "plate_3", "condition": "treated", "role": "test" }
+    ]
+  },
+  "series": [
+    { "x": 1.0, "y": 10.0 },
+    { "x": 2.0, "y": 20.0 },
+    { "x": 3.0, "y": 30.0 }
+  ],
+  "inline_sequence": "ATGCGTAC",
+  "expected": {
+    "n_points": 3,
+    "mean_y": 20.0,
+    "sd_y": 10.0,
+    "cv_percent": 50.0,
+    "gc_fraction": 0.5,
+    "palette": "okabe-ito",
+    "privacyFloor": "summary_only"
+  }
+}

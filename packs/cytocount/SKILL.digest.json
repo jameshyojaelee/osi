@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "cytocount",
+  "name": "CytoCount",
+  "version": "2.5.0",
+  "sourceSkillPath": "packs/cytocount/SKILL.digest.json",
+  "sourceLessonsPath": null,
+  "topRules": [
+    {
+      "id": "cc-1",
+      "severity": "must",
+      "rule": "Convert px_per_um to canonical um_per_px at the adapter boundary (um_per_px = 1 / px_per_um, e.g. 1.1481 px/um -> 0.8710025259 um_per_px) and refuse conflicting dual calibration.",
+      "source": "SPEC.md §1.2 & §5.2"
+    },
+    {
+      "id": "cc-2",
+      "severity": "must",
+      "rule": "Never fabricate 1.0 um/px when spatial calibration is missing; return status: \"refused\" for calibrated size/volume metrics.",
+      "source": "SPEC.md §1.2"
+    },
+    {
+      "id": "cc-3",
+      "severity": "must",
+      "rule": "Enforce explicit viability_available: brightfield counts without viability stain must return null for viable_cells and viability_percent rather than fabricating 100%.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "cc-4",
+      "severity": "must",
+      "rule": "Enforce stock volume feasibility in cytocount_plan_workflow: refuse viable seeding when viability_available is false or required_volume_ul > stock_volume_ul.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "cc-5",
+      "severity": "must",
+      "rule": "Honor summary_only zero-pixel privacy default; emit only hashed image digests, calibration provenance, and numeric summaries unless explicitly approved.",
+      "source": "SPEC.md §4.3"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "slide_count",
+      "title": "Single slide count with px_per_um conversion",
+      "tools": ["cytocount_analyze_slide", "cytocount_plan_workflow"],
+      "example": {
+        "app": "cytocount",
+        "tool": "cytocount_analyze_slide",
+        "args": {
+          "image_path": "CellCounts/clone_a1.png",
+          "px_per_um": 1.1481,
+          "viability_available": true,
+          "dilution_factor": 2
+        }
+      }
+    },
+    {
+      "id": "growth_curve",
+      "title": "Batch folder + growth kinetics",
+      "tools": ["cytocount_batch_folder", "cytocount_growth_analytics"],
+      "example": {
+        "app": "cytocount",
+        "tool": "cytocount_growth_analytics",
+        "args": {
+          "timepoints_hr": [0, 24, 48, 72],
+          "counts": [100000, 200000, 400000, 800000],
+          "viability_available": true
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Defaulting missing optical calibration to 1.0 um/px.",
+    "Reporting brightfield total cell counts as 100% viable when no viability dye was used.",
+    "Planning seeding dilutions that exceed available stock_volume_ul."
+  ]
+}

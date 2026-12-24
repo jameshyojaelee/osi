@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-proxy-ollama-request"
+description = "Enables the proxy_ollama_request command without any pre-configured scope."
+commands.allow = ["proxy_ollama_request"]
+
+[[permission]]
+identifier = "deny-proxy-ollama-request"
+description = "Denies the proxy_ollama_request command without any pre-configured scope."
+commands.deny = ["proxy_ollama_request"]

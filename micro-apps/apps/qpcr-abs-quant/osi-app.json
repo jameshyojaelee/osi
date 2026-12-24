@@ -1,0 +1,286 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "qpcr-abs-quant",
+  "name": "qPCR Abs Quant",
+  "version": "0.1.0",
+  "tier": "B",
+  "discipline": "biology",
+  "engineOwner": "lab-skills",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "micro-apps/dist/workers/qpcr-abs-quant.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "application/vnd.osi.plate+json",
+      "requires": []
+    },
+    {
+      "type": "application/vnd.ms-excel",
+      "requires": []
+    },
+    {
+      "type": "text/csv",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.table/1"
+  ],
+  "capabilities": [
+    {
+      "id": "qpcr-abs-quant.prepare_qpcr",
+      "tool": "prepare_qpcr",
+      "description": "Validate an osi.plate/1 layout (standards in copies/well, blanks, controls, single-bead or bulk groups) and emit a lab-skills.qpcr_quant EnginePlan.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platePath",
+          "exportPath",
+          "outDir"
+        ],
+        "properties": {
+          "platePath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exportPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          },
+          "melt": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "productTm",
+                  "tolerance"
+                ],
+                "properties": {
+                  "productTm": { "type": "number", "exclusiveMinimum": 0 },
+                  "tolerance": { "type": "number", "exclusiveMinimum": 0 }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "singleBead": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "replicateGroup",
+                "plannedBeadsPerWell"
+              ],
+              "properties": {
+                "replicateGroup": { "type": "string", "minLength": 1 },
+                "plannedBeadsPerWell": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          },
+          "bulk": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "templateUl",
+                  "eluateUl",
+                  "beadsReleased"
+                ],
+                "properties": {
+                  "templateUl": { "type": "number", "exclusiveMinimum": 0 },
+                  "eluateUl": { "type": "number", "exclusiveMinimum": 0 },
+                  "beadsReleased": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^.+$": { "type": "number", "exclusiveMinimum": 0 }
+                    }
+                  }
+                }
+              },
+              { "type": "null" }
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "plate_format": { "type": "number" },
+              "single_bead_groups": { "type": "number" },
+              "has_bulk": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "qpcr-abs-quant.finish_qpcr",
+      "tool": "finish_qpcr",
+      "description": "Ingest lab-skills.qpcr_quant summary and wells.csv, enforce melt-curve refusals and standard-range bounds, and emit per-well and per-group osi.table/1 outputs.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platePath",
+          "exportPath",
+          "resultsPath",
+          "wellsCsvPath",
+          "outDir"
+        ],
+        "properties": {
+          "platePath": { "type": "string", "minLength": 1 },
+          "exportPath": { "type": "string", "minLength": 1 },
+          "resultsPath": { "type": "string", "minLength": 1 },
+          "wellsCsvPath": { "type": "string", "minLength": 1 },
+          "outDir": { "type": "string", "minLength": 1 },
+          "melt": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["productTm", "tolerance"],
+                "properties": {
+                  "productTm": { "type": "number", "exclusiveMinimum": 0 },
+                  "tolerance": { "type": "number", "exclusiveMinimum": 0 }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "singleBead": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["replicateGroup", "plannedBeadsPerWell"],
+              "properties": {
+                "replicateGroup": { "type": "string", "minLength": 1 },
+                "plannedBeadsPerWell": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          },
+          "bulk": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["templateUl", "eluateUl", "beadsReleased"],
+                "properties": {
+                  "templateUl": { "type": "number", "exclusiveMinimum": 0 },
+                  "eluateUl": { "type": "number", "exclusiveMinimum": 0 },
+                  "beadsReleased": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^.+$": { "type": "number", "exclusiveMinimum": 0 }
+                    }
+                  }
+                }
+              },
+              { "type": "null" }
+            ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "wells": { "type": "number" },
+              "groups": { "type": "number" },
+              "efficiency_percent": { "type": "number" },
+              "r2": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Plates/**",
+      "Raw/**",
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "json",
+    "csv",
+    "xls",
+    "xlsx"
+  ],
+  "skillPath": "micro-apps/apps/qpcr-abs-quant/SKILL.md",
+  "lessonsPath": "micro-apps/apps/qpcr-abs-quant/references/lessons.md",
+  "v1Compat": {
+    "accentHex": "#CC79A7",
+    "replaces": "QuantStudio spreadsheet copy-number templates",
+    "tagline": "Plate-driven absolute qPCR quantification and melt-curve QC delegated to lab-skills qpcr-quant.",
+    "urlScheme": "qpcr-abs-quant"
+  }
+}

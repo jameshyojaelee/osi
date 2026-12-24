@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "osi-schemas.v1",
+  "appId": "tier-c-uv-assay",
+  "allowlistOnly": true,
+  "privacyFloor": "summary_only",
+  "defaults": {
+    "privacyFloor": "summary_only",
+    "calibrationUnit": "um_per_px",
+    "palette": "okabe-ito",
+    "labstyleStrict": true,
+    "engineOwner": "tier-c-uv-assay"
+  },
+  "exitMap": {
+    "0": "ok",
+    "1": "failed",
+    "4": "qc_flagged"
+  },
+  "adapterTemplates": {
+    "pyHost": {
+      "command": "python3",
+      "args": [
+        "shims/py_host.py",
+        "--module",
+        "adapter.py",
+        "--workspace-root",
+        "{workspace_root}"
+      ],
+      "env": {
+        "LABSTYLE_STRICT": "1"
+      }
+    }
+  },
+  "capabilities": {
+    "analyze": {
+      "id": "tier-c-uv-assay.analyze",
+      "tool": "analyze",
+      "description": "Run deterministic Tier C Uv Assay Python QC with closed schemas, valid Auto-UI widget hints, LABSTYLE_STRICT=1, and um_per_px calibration enforcement.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inputPath"
+        ],
+        "properties": {
+          "inputPath": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Input assay JSON or CSV path",
+            "x-osi-vault-path": true
+          },
+          "inline_sequence": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Optional amplicon or target DNA sequence",
+            "x-osi-widget": "sequence-editor",
+            "x-osi-alphabet": "dna"
+          },
+          "plate_map": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[A-H](?:[1-9]|1[0-2])$": {
+                "type": "string",
+                "enum": [
+                  "Control",
+                  "Sample",
+                  "Standard",
+                  "Blank"
+                ]
+              }
+            },
+            "title": "Optional 96-well plate layout",
+            "x-osi-widget": "plate-map"
+          },
+          "designRef": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Confirmed design.v1 reference path",
+            "x-osi-vault-path": true
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "title": "Spatial calibration (um/px; never defaulted to 1.0)"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Validate inputs without writing artifacts"
+          }
+        }
+      }
+    }
+  }
+}

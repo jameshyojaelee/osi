@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-store-list-installed"
+description = "Enables the store_list_installed command without any pre-configured scope."
+commands.allow = ["store_list_installed"]
+
+[[permission]]
+identifier = "deny-store-list-installed"
+description = "Denies the store_list_installed command without any pre-configured scope."
+commands.deny = ["store_list_installed"]

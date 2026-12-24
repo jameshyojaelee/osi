@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "tier-c-uv-assay",
+  "name": "Tier C Uv Assay",
+  "version": "0.1.0",
+  "engineOwner": "tier-c-uv-assay",
+  "sourceSkillPath": "SKILL.md",
+  "sourceLessonsPath": "references/lessons.md",
+  "topRules": [
+    {
+      "id": "tier-c-uv-assay-1",
+      "severity": "must",
+      "rule": "Run under LABSTYLE_STRICT=1 with osi-standards (okabe-ito palette, >= 7pt font floor) and delegate foreign-domain math to engineOwner 'tier-c-uv-assay'."
+    },
+    {
+      "id": "tier-c-uv-assay-2",
+      "severity": "must",
+      "rule": "Enforce summary_only zero-pixel privacy default and refuse unconfirmed design.v1 inference."
+    },
+    {
+      "id": "tier-c-uv-assay-3",
+      "severity": "must",
+      "rule": "Use um_per_px for spatial calibration (return status: refused when missing; never fabricate 1.0) and okabe-ito as the default categorical palette."
+    },
+    {
+      "id": "tier-c-uv-assay-4",
+      "severity": "must",
+      "rule": "Keep schemas.json closed (additionalProperties: false, allowlistOnly: true) with valid AutoUiRenderer widget hints (sequence-editor on string, plate-map/image-roi-lanes on object)."
+    },
+    {
+      "id": "tier-c-uv-assay-5",
+      "severity": "must",
+      "rule": "Verify offline via synthetic ground-truth tests and openscienceinfra verify --app ."
+    }
+  ],
+  "workflows": [
+    {
+      "id": "synthetic_smoke",
+      "title": "Run Tier C Uv Assay synthetic ground-truth fixture",
+      "tools": [
+        "analyze"
+      ],
+      "example": {
+        "app": "tier-c-uv-assay",
+        "tool": "analyze",
+        "args": {
+          "inputPath": "fixtures/synthetic_input.json",
+          "inline_sequence": "ATGCGTAC",
+          "um_per_px": 0.5,
+          "dryRun": true
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Using x-osi-widget: \"file\" instead of x-osi-vault-path: true on string paths.",
+    "Attaching object widgets (plate-map, image-roi-lanes) to string schema properties.",
+    "Disabling LABSTYLE_STRICT=1 or defaulting missing um_per_px calibration to 1.0."
+  ]
+}

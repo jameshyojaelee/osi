@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-store-install-verified"
+description = "Enables the store_install_verified command without any pre-configured scope."
+commands.allow = ["store_install_verified"]
+
+[[permission]]
+identifier = "deny-store-install-verified"
+description = "Denies the store_install_verified command without any pre-configured scope."
+commands.deny = ["store_install_verified"]

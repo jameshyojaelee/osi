@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-connect-inspect-clients"
+description = "Enables the connect_inspect_clients command without any pre-configured scope."
+commands.allow = ["connect_inspect_clients"]
+
+[[permission]]
+identifier = "deny-connect-inspect-clients"
+description = "Denies the connect_inspect_clients command without any pre-configured scope."
+commands.deny = ["connect_inspect_clients"]

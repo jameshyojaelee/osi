@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "lab-skills",
+  "name": "Lab Skills",
+  "version": "0.1.0",
+  "sourceSkillPath": "lab-skills/_shared/CONVENTIONS.md",
+  "sourceLessonsPath": "lab-skills/skills/gel-quant/references/lessons.md",
+  "topRules": [
+    {
+      "id": "ls-1",
+      "severity": "must",
+      "rule": "Run under LABSTYLE_STRICT=1 and keep private destination configs ($LAB_SKILLS_CONFIG / ~/.config/lab-skills/config.yaml) strictly outside the repo.",
+      "source": "SPEC.md §5.2 & lab-skills CONVENTIONS.md"
+    },
+    {
+      "id": "ls-2",
+      "severity": "must",
+      "rule": "Preserve clipped saturation bounds (>= / <= in gel_quant) and missing melt evidence (qpcr_quant) rather than reporting bounded estimates as exact values.",
+      "source": "SPEC.md §5.2 & gel-quant/SKILL.md"
+    },
+    {
+      "id": "ls-3",
+      "severity": "must",
+      "rule": "Block sample-level TapeStation attribution without an explicit confirmed sample_sheet.csv (--sheet); TapeStation molarity must never be mixed with qPCR molarity.",
+      "source": "SPEC.md §5.2 & tapestation-qc/SKILL.md"
+    },
+    {
+      "id": "ls-4",
+      "severity": "must",
+      "rule": "Report explicit claim labels (verified, inferred, estimate), list present and missing controls, and keep captions outside figure images.",
+      "source": "lab-skills _shared/CONVENTIONS.md"
+    },
+    {
+      "id": "ls-5",
+      "severity": "should",
+      "rule": "Prefer raw full-bit-depth exports (.scn, 16-bit TIFF, Cloud.json + raw channel TIFFs) over 8-bit processed exports and note when only processed exports exist.",
+      "source": "lab-skills CONVENTIONS.md & lessons.md"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "gel_quant_workflow",
+      "title": "Quantify denaturing PAGE or agarose gel bands with saturation bounds",
+      "tools": ["gel_quant"],
+      "example": {
+        "app": "lab-skills",
+        "tool": "gel_quant",
+        "args": {
+          "config": "Stats/gel/config.yaml",
+          "no_plots": false
+        }
+      }
+    },
+    {
+      "id": "tapestation_with_sheet",
+      "title": "Run TapeStation QC with confirmed sample sheet",
+      "tools": ["tapestation_qc"],
+      "example": {
+        "app": "lab-skills",
+        "tool": "tapestation_qc",
+        "args": {
+          "path": "Stats/tapestation_run",
+          "sheet": "Stats/tapestation_run/sample_sheet.csv",
+          "region": [300, 600],
+          "below": 200
+        }
+      }
+    },
+    {
+      "id": "qpcr_quant_workflow",
+      "title": "Run QuantStudio qPCR standard-curve quantification with melt QC",
+      "tools": ["qpcr_quant"],
+      "example": {
+        "app": "lab-skills",
+        "tool": "qpcr_quant",
+        "args": {
+          "config": "Stats/qpcr/config.yaml",
+          "export": "Raw/quantstudio_run01.csv",
+          "no_plots": false
+        }
+      }
+    },
+    {
+      "id": "library_quant_workflow",
+      "title": "Run KAPA qPCR library molarity quantification with size correction",
+      "tools": ["library_quant"],
+      "example": {
+        "app": "lab-skills",
+        "tool": "library_quant",
+        "args": {
+          "config": "Stats/library_quant/config.yaml",
+          "export_dir": "Raw/kapa_plate01",
+          "no_plots": false
+        }
+      }
+    },
+    {
+      "id": "cell_count_workflow",
+      "title": "Summarize Countess 3 / 3 FL cell counts, viability, and seeding volumes",
+      "tools": ["cell_count"],
+      "example": {
+        "app": "lab-skills",
+        "tool": "cell_count",
+        "args": {
+          "paths": ["Raw/countess_rep1.csv", "Raw/countess_rep2.csv"],
+          "seed_cells": 50000,
+          "no_plots": false
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Attributing TapeStation lanes to sample names without a confirmed sample_sheet.csv.",
+    "Dropping >= / <= bound markers on gel bands that clipped at 8-bit/16-bit detector ceiling.",
+    "Substituting TapeStation molarity into KAPA qPCR size-corrected molarity fields."
+  ]
+}

@@ -1,0 +1,246 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "western-blot-quant",
+  "name": "Western Blot Quant",
+  "version": "0.1.0",
+  "tier": "B",
+  "discipline": "biology",
+  "engineOwner": "pixelogy",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "micro-apps/dist/workers/western-blot-quant.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "image/tiff",
+      "requires": [
+        "um_per_px"
+      ]
+    },
+    {
+      "type": "image/png",
+      "requires": [
+        "um_per_px"
+      ]
+    },
+    {
+      "type": "application/json",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.table/1"
+  ],
+  "capabilities": [
+    {
+      "id": "western-blot-quant.prepare_bands",
+      "tool": "prepare_bands",
+      "description": "Validate lane assignments and band windows and emit a Pixelogy EnginePlan calling inspect_image and quantify_bands.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configPath",
+          "outDir"
+        ],
+        "properties": {
+          "configPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lane_count": { "type": "number" },
+              "sample_lanes": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "western-blot-quant.prepare_normalization",
+      "tool": "prepare_normalization",
+      "description": "Select single unambiguous target and normalizer bands per lane from Pixelogy outputs, detect clipped pixels, and emit a Pixelogy normalize_blot plan.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configPath",
+          "bandResultsPath",
+          "outDir"
+        ],
+        "properties": {
+          "configPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bandResultsPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sample_lanes": { "type": "number" },
+              "usable_lanes": { "type": "number" },
+              "has_plan": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "western-blot-quant.finish_blot",
+      "tool": "finish_blot",
+      "description": "Finalize normalized blot ratios and fold changes with exact bound propagation for clipped bands and biological unit summaries.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configPath",
+          "bandResultsPath",
+          "normalizeResultsPath",
+          "outDir"
+        ],
+        "properties": {
+          "configPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bandResultsPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "normalizeResultsPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lanes": { "type": "number" },
+              "clipped_lanes": { "type": "number" },
+              "biological_units": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Raw/**",
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "tif",
+    "tiff",
+    "png",
+    "json"
+  ],
+  "skillPath": "micro-apps/apps/western-blot-quant/SKILL.md",
+  "lessonsPath": "micro-apps/apps/western-blot-quant/references/lessons.md",
+  "v1Compat": {
+    "accentHex": "#009E73",
+    "replaces": "ImageJ Gel Analyzer / manual blot densitometry",
+    "tagline": "Guided western blot densitometry with clipped-pixel bound propagation delegated to Pixelogy.",
+    "urlScheme": "western-blot-quant"
+  }
+}

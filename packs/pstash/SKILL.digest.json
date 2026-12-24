@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "pstash",
+  "name": "pStash",
+  "version": "0.2.1",
+  "sourceSkillPath": "pStash/README.md",
+  "sourceLessonsPath": null,
+  "topRules": [
+    {
+      "id": "ps-1",
+      "severity": "must",
+      "rule": "Scope pStash MCP to the Vault root via --vault {workspace_root} and never fall back to npx.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "ps-2",
+      "severity": "must",
+      "rule": "Use path#index multi-record addressing when referencing multi-record FASTA/GenBank files.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "ps-3",
+      "severity": "must",
+      "rule": "Pass explicit minCoveragePercent to verify_sanger_ab1 and always preserve insufficient_coverage findings.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "ps-4",
+      "severity": "must",
+      "rule": "Never save constructs carrying features or alignments to bare FASTA (use .pstash.json or .gb); keep construct creation/sequence edits gated under osi_act.",
+      "source": "pStash register-tools.ts & SPEC.md §4.1"
+    },
+    {
+      "id": "ps-5",
+      "severity": "must",
+      "rule": "Gate public sequence fetches (db_fetch_public_sequence) and Notion/Google Workspace syncs behind egress approval (blocked in strict_offline).",
+      "source": "SPEC.md §4.1 & §4.3"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "sanger_verification",
+      "title": "Verify Sanger .ab1 traces against reference plasmid with explicit minCoveragePercent",
+      "tools": ["vault_list_constructs", "construct_get", "verify_sanger_ab1"],
+      "example": {
+        "app": "pstash",
+        "tool": "verify_sanger_ab1",
+        "args": {
+          "reference": "Plasmids/pTarget.gb",
+          "tracePaths": ["Plasmids/traces/clone1_F.ab1", "Plasmids/traces/clone1_R.ab1"],
+          "minCoveragePercent": 90,
+          "updateConstruct": false
+        }
+      }
+    },
+    {
+      "id": "golden_gate_and_gel",
+      "title": "Design Golden Gate assembly, simulate digest/gel, and hand off ladder spec to Pixelogy",
+      "tools": ["clone_golden_gate", "construct_simulate_digest", "construct_simulate_gel"],
+      "example": {
+        "app": "pstash",
+        "tool": "construct_simulate_digest",
+        "args": {
+          "construct": "Plasmids/pTarget.gb",
+          "enzymes": ["EcoRI", "HindIII"]
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Calling verify_sanger_ab1 without minCoveragePercent or hiding insufficient_coverage traces.",
+    "Exporting annotated constructs to FASTA and losing feature/alignment provenance.",
+    "Invoking db_fetch_public_sequence or notion_sync under strict_offline privacy mode."
+  ]
+}

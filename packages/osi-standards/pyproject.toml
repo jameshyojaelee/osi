@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openscienceinfra-standards"
+version = "0.1.0"
+description = "OpenScienceInfra shared figure style (osi_style / FIG-001..FIG-015), envelope.v1 run records, and scientific reporting conventions."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "OpenScienceInfra Contributors" }
+]
+dependencies = [
+  "jsonschema>=4.20",
+  "matplotlib>=3.8",
+  "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/osi_standards", "src/osi_style"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/osi_standards", "src/osi_style", "tests", "README.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

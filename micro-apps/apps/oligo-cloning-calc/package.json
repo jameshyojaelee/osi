@@ -1,0 +1,19 @@
+{
+  "name": "@openscienceinfra/oligo-cloning-calc",
+  "version": "0.1.0",
+  "description": "Focused bench calculator for nucleic acid molarity, oligo resuspension/serial dilutions, primer thermodynamics, and assembly stoichiometry delegating calculations to pStash",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@openscienceinfra/app-kit": "0.1.0",
+    "@openscienceinfra/plate-kit": "0.1.0"
+  },
+  "osi": {
+    "tier": "B",
+    "engineOwner": "pstash",
+    "delegatedCapabilities": [
+      "pstash.oligo_thermodynamics"
+    ]
+  }
+}

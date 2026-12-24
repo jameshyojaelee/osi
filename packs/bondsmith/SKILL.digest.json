@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "bondsmith",
+  "name": "BondSmith",
+  "version": "0.4.0",
+  "sourceSkillPath": "BondSmith/research/04_macos_crossplatform_ux_and_mcp.md",
+  "sourceLessonsPath": null,
+  "topRules": [
+    {
+      "id": "bs-1",
+      "severity": "must",
+      "rule": "Require an explicit allowed root and pin Bruker 1D NMR fid + acqus directories with tree-manifest SHA-256 hashes before processing.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "bs-2",
+      "severity": "must",
+      "rule": "Require explicit compound selection (SMILES, molblock, or query); never silently default to the first compound in a multi-component scene.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "bs-3",
+      "severity": "must",
+      "rule": "Preflight-check BondSmith/target/{release,debug}/bondsmith-mcp and report NOT_BUILT / BUILD_REQUIRED cleanly if unbuilt rather than falling back to npx.",
+      "source": "SPEC.md §5.2 & §5.3"
+    },
+    {
+      "id": "bs-4",
+      "severity": "must",
+      "rule": "Present check_nmr_structure_consistency as a heuristic shift-window check (with Fulmer 2010 solvent cross-checks), never as DFT shift prediction.",
+      "source": "BondSmith tools.rs"
+    },
+    {
+      "id": "bs-5",
+      "severity": "should",
+      "rule": "Preserve exact CODATA/AME2020 monoisotopic masses and ESI HRMS adducts to 4 decimal places; support xy spectrum export for downstream SigCurve plotting.",
+      "source": "SPEC.md §5.2 & BondSmith mcp_server.rs"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "medchem_sar_and_nmr",
+      "title": "Compute medchem descriptors, process Bruker 1D NMR, and auto-assign multiplets",
+      "tools": ["compute_medchem_descriptors", "process_bruker_1d_nmr", "auto_assign_nmr", "draft_experimental_section"],
+      "example": {
+        "app": "bondsmith",
+        "tool": "compute_medchem_descriptors",
+        "args": {
+          "smiles": "CC(=O)Oc1ccccc1C(=O)O",
+          "adduct": "M+H",
+          "resolution": 10000
+        }
+      }
+    },
+    {
+      "id": "reaction_scheme_export",
+      "title": "Compile reaction scheme and compute stoichiometry + export SVG/PDF",
+      "tools": ["build_reaction_scheme", "calculate_stoichiometry", "export_publication_figure"],
+      "example": {
+        "app": "bondsmith",
+        "tool": "analyze_molecule",
+        "args": {
+          "smiles": "Brc1ccccc1"
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Defaulting compound selection silently to index 0 when multiple molecules exist in a study.",
+    "Describing heuristic NMR shift-window checks as ab initio DFT calculations.",
+    "Running Bruker NMR processing without pinning fid and acqus tree-manifest hashes."
+  ]
+}

@@ -1,0 +1,1205 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "cytocount",
+  "name": "CytoCount",
+  "version": "2.5.0",
+  "tier": "A",
+  "discipline": "biology",
+  "engineOwner": "cytocount",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "packs/cytocount/adapter.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "image/tiff",
+      "requires": [
+        "um_per_px"
+      ]
+    },
+    {
+      "type": "image/png",
+      "requires": [
+        "um_per_px"
+      ]
+    },
+    {
+      "type": "image/jpeg",
+      "requires": [
+        "um_per_px"
+      ]
+    }
+  ],
+  "produces": [
+    "osi.table/1",
+    "osi.roi/1",
+    "osi.panel.png/1"
+  ],
+  "capabilities": [
+    {
+      "id": "cytocount.analyze_slide",
+      "tool": "cytocount_analyze_slide",
+      "description": "Analyze a brightfield or fluorescence cell counting slide, converting px_per_um to canonical um_per_px and enforcing viability_available.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "2": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "image_path",
+          "viability_available"
+        ],
+        "properties": {
+          "image_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "viability_available": {
+            "type": "boolean"
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "px_per_um": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "chamber_depth_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "dilution_factor": {
+            "type": "number",
+            "minimum": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "slideId": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "dilutionFactor": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "px_per_um": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_cells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viable_cells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "dead_cells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_percent": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "mean_diameter_um": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_cells_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viable_cells_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_available": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_ci95": {
+            "type": "array",
+            "items": {}
+          },
+          "notes": {
+            "type": "array",
+            "items": {}
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "dead_cells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "dilutionFactor": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "mean_diameter_um": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "px_per_um": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "slideId": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "tool": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_cells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_cells_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_available": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_percent": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viable_cells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viable_cells_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cytocount.batch_folder",
+      "tool": "cytocount_batch_folder",
+      "description": "Batch process a folder of slide images with consistent px_per_um -> um_per_px conversion and viability flagging.",
+      "effect": "compute",
+      "batchMode": "pooled",
+      "maxItems": 256,
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "2": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "folder_path",
+          "viability_available"
+        ],
+        "properties": {
+          "folder_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "viability_available": {
+            "type": "boolean"
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "px_per_um": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "count_requested": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "count_processed": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "px_per_um": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viable_cells_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_percent": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_cells_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "results": {
+            "type": "array",
+            "items": {}
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "count_processed": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "count_requested": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "px_per_um": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "tool": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_cells_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_percent": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viable_cells_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cytocount.calibrate_control_and_spillover",
+      "tool": "cytocount_calibrate_control_and_spillover",
+      "description": "Calibrate unstained and single-stain fluorescence controls and compute spillover matrix.",
+      "effect": "compute",
+      "batchMode": "pooled",
+      "maxItems": 64,
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "2": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "control_sha256s"
+        ],
+        "properties": {
+          "control_sha256s": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "px_per_um": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "controls_evaluated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "max_off_diagonal": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "spillover_matrix": {
+            "type": "array",
+            "items": {}
+          },
+          "notes": {
+            "type": "array",
+            "items": {}
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "controls_evaluated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "max_off_diagonal": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "tool": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cytocount.plan_workflow",
+      "tool": "cytocount_plan_workflow",
+      "description": "Compute seeding/dilution workflow enforcing viability_available and stock volume feasibility.",
+      "effect": "compute",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "viability_available",
+          "stock_concentration_cells_per_ml",
+          "stock_volume_ul",
+          "target_cells"
+        ],
+        "properties": {
+          "viability_available": {
+            "type": "boolean"
+          },
+          "stock_concentration_cells_per_ml": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "stock_volume_ul": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "target_cells": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "viability_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viable_cells_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_percent": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_available": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "effective_viable_cells_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "required_volume_ul": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "available_volume_ul": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "deficit_ul": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "feasible": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "available_volume_ul": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "deficit_ul": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "effective_viable_cells_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "feasible": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "required_volume_ul": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "tool": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_available": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_percent": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viable_cells_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cytocount.growth_analytics",
+      "tool": "cytocount_growth_analytics",
+      "description": "Compute growth rate, fold expansion, and doubling time across cell count timepoints.",
+      "effect": "compute",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "timepoints_hr",
+          "counts"
+        ],
+        "properties": {
+          "timepoints_hr": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 2
+          },
+          "viability_available": {
+            "type": "boolean"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "sample_count": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fold_expansion": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "growth_rate_per_hr": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "doubling_time_hr": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "timepoints": {
+            "type": "array",
+            "items": {}
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "doubling_time_hr": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fold_expansion": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "growth_rate_per_hr": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "sample_count": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "tool": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "CellCounts/**",
+      "Raw/**"
+    ],
+    "vaultWrite": [
+      "CellCounts/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "tif",
+    "tiff",
+    "png",
+    "jpg",
+    "jpeg"
+  ],
+  "skillPath": "packs/cytocount/SKILL.digest.json",
+  "v1Compat": {
+    "accentHex": "#34d399",
+    "replaces": "Countess 3 FL / manual hemocytometer clickers",
+    "tagline": "On-device brightfield and fluorescence cell counting.",
+    "urlScheme": "cytocount"
+  }
+}

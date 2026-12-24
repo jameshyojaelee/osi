@@ -1,0 +1,31 @@
+[package]
+name = "osi-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Admission gates for OpenScienceInfra: contracts, privacy, provenance and transport"
+
+[lib]
+doctest = false
+
+# The real CLI entrypoint, built as part of this package. Cargo only exports CARGO_BIN_EXE_* for a
+# package's own binaries, and the tests must drive the current source rather than a stale build.
+[[bin]]
+name = "osi-conformance-cli"
+path = "../crates/osi-cli/src/main.rs"
+test = false
+doc = false
+
+[dependencies]
+osi-core.workspace = true
+osi-supervisor.workspace = true
+osi-cli.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+tempfile.workspace = true
+flate2 = "1"
+tar = "0.4"

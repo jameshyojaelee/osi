@@ -1,0 +1,3605 @@
+{
+  "schemaVersion": "osi-schemas.v1",
+  "appId": "lab-skills",
+  "allowlistOnly": true,
+  "privacyFloor": "summary_only",
+  "defaults": {
+    "privacyFloor": "summary_only",
+    "calibrationUnit": "um_per_px",
+    "palette": "okabe-ito",
+    "labstyleStrict": true,
+    "requireSampleSheetForTapestation": true,
+    "preserveClippedBounds": true,
+    "inspectRunOsiQcAutoFlagged": true
+  },
+  "exitMap": {
+    "0": "ok",
+    "2": "failed"
+  },
+  "adapterTemplates": {
+    "pyHost": {
+      "command": "python3",
+      "args": [
+        "shims/py_host.py",
+        "--pack-mode",
+        "lab-skills",
+        "--lab-skills-root",
+        "{projects_root}/lab-skills",
+        "--workspace-root",
+        "{workspace_root}"
+      ],
+      "env": {
+        "LABSTYLE_STRICT": "1"
+      },
+      "scripts": {
+        "gel_quant": "{projects_root}/lab-skills/skills/gel-quant/scripts/gel_quant.py",
+        "qpcr_quant": "{projects_root}/lab-skills/skills/qpcr-quant/scripts/qpcr_quant.py",
+        "tapestation_qc": "{projects_root}/lab-skills/skills/tapestation-qc/scripts/tapestation_qc.py",
+        "library_quant": "{projects_root}/lab-skills/skills/library-quant/scripts/library_quant.py",
+        "cq_qc": "{projects_root}/lab-skills/skills/library-quant/scripts/cq_qc.py",
+        "cell_count": "{projects_root}/lab-skills/skills/cell-count/scripts/cell_count.py",
+        "image_recount": "{projects_root}/lab-skills/skills/cell-count/scripts/image_recount.py",
+        "cell_count_timecourse": "{projects_root}/lab-skills/skills/cell-count/scripts/cell_count_timecourse.py"
+      }
+    }
+  },
+  "capabilities": {
+    "run_script": {
+      "id": "lab-skills.run_script",
+      "tool": "run_script",
+      "description": "Dispatch an allowlisted lab-skills Python CLI script via py_host.py with LABSTYLE_STRICT=1, path stripping, and run.osi.json qc.auto inspection.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "script"
+        ],
+        "properties": {
+          "script": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Allowlisted script name or path",
+            "description": "Allowlisted lab-skills script identifier or .py path."
+          },
+          "argv": {
+            "type": "array",
+            "title": "CLI arguments",
+            "items": {
+              "type": "string"
+            }
+          },
+          "config": {
+            "type": "string",
+            "title": "Config YAML path",
+            "x-osi-vault-path": true
+          },
+          "path": {
+            "type": "string",
+            "title": "Input file or directory",
+            "x-osi-vault-path": true
+          },
+          "paths": {
+            "type": "array",
+            "title": "Input file paths",
+            "items": {
+              "type": "string",
+              "x-osi-vault-path": true
+            },
+            "x-osi-vault-path": true
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "x-osi-vault-path": true
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "default": false
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "title": "Execution timeout (ms)",
+            "minimum": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "saturation": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "area": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "pmol": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "area_per_pmol": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "intercept": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "compare_max_abs_diff_unclipped": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "renderedWidthPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "renderedHeightPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "relative_amount": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "amount_per_ul": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "standard_efficiency": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "standard_r2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "copies_per_bead_median": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "beads_per_well_lambda": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "copies_per_bead_mean": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "slope": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "efficiency": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "r2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "main_peak_size": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_mean_size": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_molarity": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_share": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "area_below_cutoff": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "main_peak_bp": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_avg_bp": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_molarity_nM": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "pct_area_below": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "library_concentration": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qpcr_over_fluorometric": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorometric_nM": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "mean_cq": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "sd_cq": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "silent_wells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_wells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "live_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "dead_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "seeding_volume": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorescent_objects_cube1": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorescent_objects_cube2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorescent_objects_cube1_pooled": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "positive_objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "positive_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "recount_pooled_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "n_objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "band_fits": {
+            "type": "array",
+            "items": {}
+          },
+          "amounts": {
+            "type": "array",
+            "items": {}
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "lanes": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "fit_rms": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "lane_shift": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "standards": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "gel_annotated_scale": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "melt_summary": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amount_per_ul": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "area": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "area_below_cutoff": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "area_per_pmol": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "beads_per_well_lambda": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "compare_max_abs_diff_unclipped": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "copies_per_bead_mean": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "copies_per_bead_median": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "dead_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "efficiency": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorescent_objects_cube1": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorescent_objects_cube1_pooled": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorescent_objects_cube2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorometric_nM": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "intercept": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "library_concentration": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "live_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "main_peak_bp": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "main_peak_size": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "mean_cq": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "n_objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "pct_area_below": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "pmol": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "positive_objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "positive_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qpcr_over_fluorometric": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "r2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "recount_pooled_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_avg_bp": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_mean_size": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_molarity": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_molarity_nM": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_share": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "relative_amount": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "renderedHeightPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "renderedWidthPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "saturation": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "sd_cq": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "seeding_volume": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "silent_wells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "slope": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "standard_efficiency": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "standard_r2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_wells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "config": "file",
+        "path": "file",
+        "paths": "file",
+        "outdir": "file"
+      }
+    },
+    "gel_quant": {
+      "id": "lab-skills.gel_quant",
+      "tool": "gel_quant",
+      "description": "Quantify PAGE/agarose gel bands, efficiencies, and absolute pmol while preserving clipped saturation bounds.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Gel config YAML",
+            "description": "Path inside OSI-Vault to gel-quant YAML configuration."
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Gel / blot image (16-bit TIFF / SCN)",
+            "description": "Raw gel image for lane ROI quantification and explicit um_per_px spatial calibration (never defaults to 1.0).",
+            "x-osi-vault-path": true
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "description": "Vault output directory for quantification tables and annotated figures.",
+            "x-osi-vault-path": true
+          },
+          "compare": {
+            "type": "string",
+            "title": "Comparison gel config",
+            "description": "Optional reference YAML for unclipped differential band comparison."
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "description": "Omit diagnostic PNG figure output (--no-plots).",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "saturation": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "area": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "pmol": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "area_per_pmol": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "intercept": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "compare_max_abs_diff_unclipped": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "renderedWidthPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "renderedHeightPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "relative_amount": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "amount_per_ul": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "band_fits": {
+            "type": "array",
+            "items": {}
+          },
+          "amounts": {
+            "type": "array",
+            "items": {}
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "lanes": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "fit_rms": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "lane_shift": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "standards": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "gel_annotated_scale": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amount_per_ul": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "area": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "area_per_pmol": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "compare_max_abs_diff_unclipped": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "intercept": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "pmol": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "relative_amount": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "renderedHeightPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "renderedWidthPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "saturation": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "image": "image-roi-lanes",
+        "outdir": "file"
+      }
+    },
+    "qpcr_quant": {
+      "id": "lab-skills.qpcr_quant",
+      "tool": "qpcr_quant",
+      "description": "Absolute qPCR quantification from QuantStudio export, preserving melt QC and dilution checks.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "type": "string",
+            "minLength": 1,
+            "title": "qPCR config YAML",
+            "description": "Path inside OSI-Vault to QuantStudio standard-curve YAML configuration.",
+            "x-osi-vault-path": true
+          },
+          "export": {
+            "type": "string",
+            "minLength": 1,
+            "title": "QuantStudio CSV/XLSX export & 96-well plate map",
+            "description": "QuantStudio CSV/XLSX export with 96-well plate layout and Cq measurements.",
+            "x-osi-vault-path": true
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "description": "Vault output directory for qPCR summary tables and QC figures.",
+            "x-osi-vault-path": true
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "description": "Omit standard-curve and melt QC figures (--no-plots).",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "standard_efficiency": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "standard_r2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "copies_per_bead_median": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "beads_per_well_lambda": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "copies_per_bead_mean": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "slope": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "efficiency": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "r2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "melt_summary": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "beads_per_well_lambda": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "copies_per_bead_mean": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "copies_per_bead_median": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "efficiency": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "r2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "slope": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "standard_efficiency": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "standard_r2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "export": "plate-map",
+        "config": "file",
+        "outdir": "file"
+      }
+    },
+    "tapestation_qc": {
+      "id": "lab-skills.tapestation_qc",
+      "tool": "tapestation_qc",
+      "description": "Analyze Agilent TapeStation per-well CSV export; blocks sample-level attribution without confirmed sample sheet.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sheet"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "title": "TapeStation run directory / CSV",
+            "description": "Path inside OSI-Vault to Agilent TapeStation per-well CSV export or run directory.",
+            "x-osi-vault-path": true
+          },
+          "sheet": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Confirmed sample sheet CSV",
+            "description": "Required confirmed sample_sheet.csv mapping lanes to sample names.",
+            "x-osi-vault-path": true
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "description": "Vault output directory for TapeStation QC tables and traces.",
+            "x-osi-vault-path": true
+          },
+          "region": {
+            "type": "array",
+            "title": "Region window [min_bp, max_bp]",
+            "description": "Lower and upper fragment-size bounds in base pairs.",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "below": {
+            "type": "number",
+            "title": "Adapter-dimer cutoff (bp)",
+            "description": "Upper size cutoff in bp for low-molecular-weight / adapter-dimer area share.",
+            "exclusiveMinimum": 0
+          },
+          "draft_sheet": {
+            "type": "boolean",
+            "title": "Emit draft sample sheet",
+            "default": false
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "main_peak_size": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_mean_size": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_molarity": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_share": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "area_below_cutoff": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "main_peak_bp": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_avg_bp": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "region_molarity_nM": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "pct_area_below": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "area_below_cutoff": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "main_peak_bp": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "main_peak_size": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "pct_area_below": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_avg_bp": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_mean_size": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_molarity": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_molarity_nM": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "region_share": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "path": "file",
+        "sheet": "file",
+        "outdir": "file"
+      }
+    },
+    "library_quant": {
+      "id": "lab-skills.library_quant",
+      "tool": "library_quant",
+      "description": "KAPA qPCR sequencing library quantification with size correction and Qubit fluorometric comparison.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "type": "string",
+            "minLength": 1,
+            "title": "KAPA library-quant config YAML",
+            "description": "Path inside OSI-Vault to KAPA SYBR FAST qPCR library quantification YAML config.",
+            "x-osi-vault-path": true
+          },
+          "export_dir": {
+            "type": "string",
+            "minLength": 1,
+            "title": "QuantStudio export folder & 96-well plate map",
+            "description": "Vault folder containing QuantStudio CSV/XLSX plate exports for KAPA standard curve and library dilutions.",
+            "x-osi-vault-path": true
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "description": "Vault output directory for size-corrected library molarity tables and QC plots.",
+            "x-osi-vault-path": true
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "standard_efficiency": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "standard_r2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "library_concentration": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qpcr_over_fluorometric": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorometric_nM": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fluorometric_nM": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "library_concentration": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qpcr_over_fluorometric": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "standard_efficiency": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "standard_r2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "export_dir": "plate-map",
+        "config": "file",
+        "outdir": "file"
+      }
+    },
+    "cq_qc": {
+      "id": "lab-skills.cq_qc",
+      "tool": "cq_qc",
+      "description": "Audit library-quant qPCR replicate Cq spread and dilution curve consistency.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Cq QC config YAML",
+            "description": "Path inside OSI-Vault to well-level Cq diagnostic YAML configuration.",
+            "x-osi-vault-path": true
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "mean_cq": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "sd_cq": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "silent_wells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_wells": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mean_cq": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "sd_cq": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "silent_wells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_wells": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "config": "file"
+      }
+    },
+    "cell_count": {
+      "id": "lab-skills.cell_count",
+      "tool": "cell_count",
+      "description": "Analyze Countess 3 / 3 FL CSV and Cloud.json exports with Wilson 95% CIs and seeding volumes.",
+      "effect": "compute",
+      "batchMode": "pooled",
+      "maxItems": 256,
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "title": "Countess CSV / Cloud.json files",
+            "description": "One or more Countess 3 / 3 FL CSV or Cloud.json export paths inside OSI-Vault.",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "x-osi-vault-path": true
+            },
+            "minItems": 1,
+            "x-osi-vault-path": true
+          },
+          "group_regex": {
+            "type": "string",
+            "title": "Condition regex",
+            "description": "Optional regex capturing experimental condition names from sample labels."
+          },
+          "seed_cells": {
+            "type": "number",
+            "title": "Target cells per well to seed",
+            "exclusiveMinimum": 0
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "description": "Vault output directory for viability tables, Wilson 95% CIs, and plots.",
+            "x-osi-vault-path": true
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "total_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "live_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "dead_per_ml": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "viability_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "seeding_volume": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorescent_objects_cube1": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorescent_objects_cube2": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "fluorescent_objects_cube1_pooled": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dead_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorescent_objects_cube1": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorescent_objects_cube1_pooled": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "fluorescent_objects_cube2": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "live_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "seeding_volume": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "total_per_ml": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "viability_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "paths": "file",
+        "outdir": "file"
+      }
+    },
+    "image_recount": {
+      "id": "lab-skills.image_recount",
+      "tool": "image_recount",
+      "description": "Recount Countess 3 FL raw channel TIFFs with annulus background subtraction and linear bleed-through correction.",
+      "effect": "compute",
+      "batchMode": "pooled",
+      "maxItems": 256,
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "title": "Countess FL image / Cloud.json paths",
+            "description": "Vault paths to Countess 3 FL raw channel TIFF or Cloud.json exports.",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "x-osi-vault-path": true
+            },
+            "minItems": 1,
+            "x-osi-vault-path": true
+          },
+          "channel": {
+            "type": "string",
+            "title": "Target fluorescence channel"
+          },
+          "bleed_channel": {
+            "type": "string",
+            "title": "Bleed-through reference channel"
+          },
+          "bleed_mode": {
+            "type": "string",
+            "title": "Bleed-through correction mode",
+            "enum": [
+              "auto",
+              "none",
+              "linear"
+            ]
+          },
+          "bleed_regex": {
+            "type": "string",
+            "title": "Single-stain control regex"
+          },
+          "group_regex": {
+            "type": "string",
+            "title": "Condition regex"
+          },
+          "k_sigma": {
+            "type": "number",
+            "title": "Detection threshold (k-sigma)",
+            "exclusiveMinimum": 0
+          },
+          "outdir": {
+            "type": "string",
+            "title": "Output directory",
+            "x-osi-vault-path": true
+          },
+          "no_plots": {
+            "type": "boolean",
+            "title": "Skip plot generation",
+            "default": false
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "positive_objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "positive_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "recount_pooled_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "n_objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "n_objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "positive_objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "positive_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "recount_pooled_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "paths": "file",
+        "outdir": "file"
+      }
+    },
+    "cell_count_timecourse": {
+      "id": "lab-skills.cell_count_timecourse",
+      "tool": "cell_count_timecourse",
+      "description": "Generate longitudinal cell-count timecourse table and plots from a private JSON config.",
+      "effect": "compute",
+      "batchMode": "pooled",
+      "maxItems": 256,
+      "replaysNative": true,
+      "privacyFloor": "summary_only",
+      "defaults": {
+        "calibrationUnit": "um_per_px",
+        "palette": "okabe-ito",
+        "labstyleStrict": true
+      },
+      "exitMap": {
+        "0": "ok",
+        "2": "failed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Timecourse config YAML",
+            "description": "Path inside OSI-Vault to multi-day Countess timecourse YAML configuration.",
+            "x-osi-vault-path": true
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "qc": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "script": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "outdir": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "um_per_px": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "umPerPx": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "uncalibrated": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "positive_objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "positive_pct": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "objects": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "tables": {
+            "type": "array",
+            "items": {}
+          },
+          "figures": {
+            "type": "array",
+            "items": {}
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^.+$": {}
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "outdir": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "positive_objects": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "positive_pct": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "qc": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "script": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "umPerPx": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "uncalibrated": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ui_widgets": {
+        "config": "file"
+      }
+    }
+  },
+  "ui_widgets": {
+    "qpcr_quant": {
+      "export": "plate-map",
+      "config": "file",
+      "outdir": "file"
+    },
+    "library_quant": {
+      "export_dir": "plate-map",
+      "config": "file",
+      "outdir": "file"
+    },
+    "gel_quant": {
+      "image": "image-roi-lanes",
+      "outdir": "file"
+    },
+    "tapestation_qc": {
+      "path": "file",
+      "sheet": "file",
+      "outdir": "file"
+    },
+    "cell_count": {
+      "paths": "file",
+      "outdir": "file"
+    },
+    "image_recount": {
+      "paths": "file",
+      "outdir": "file"
+    },
+    "cq_qc": {
+      "config": "file"
+    },
+    "cell_count_timecourse": {
+      "config": "file"
+    },
+    "run_script": {
+      "config": "file",
+      "path": "file",
+      "paths": "file",
+      "outdir": "file"
+    }
+  }
+}

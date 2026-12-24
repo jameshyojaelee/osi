@@ -1,0 +1,30 @@
+[package]
+name = "osi-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+time.workspace = true
+hex.workspace = true
+ed25519-dalek.workspace = true
+jsonschema.workspace = true
+serde_json_canonicalizer = "0.4.1"
+serde-value = "0.7"
+serde_yaml_ng = "0.10"
+fs2 = "0.4"
+strsim = "0.11"
+roxmltree = "0.21"
+unicode-normalization = "0.1"
+png = "0.18"
+regex = "1"
+saphyr-parser = "0.4.1"
+
+[dev-dependencies]
+tempfile.workspace = true

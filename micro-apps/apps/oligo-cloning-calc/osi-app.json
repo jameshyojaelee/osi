@@ -1,0 +1,383 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "oligo-cloning-calc",
+  "name": "Oligo & Cloning Calc",
+  "version": "0.1.0",
+  "tier": "B",
+  "discipline": "biology",
+  "engineOwner": "pstash",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "micro-apps/dist/workers/oligo-cloning-calc.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "application/json",
+      "requires": []
+    },
+    {
+      "type": "text/plain",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.table/1"
+  ],
+  "capabilities": [
+    {
+      "id": "oligo-cloning-calc.analyze_primers",
+      "tool": "analyze_primers",
+      "description": "Calculate polymerase-aware SantaLucia + Owczarzy Tm, pair Ta, hairpins, and dimers by delegating to pStash thermodynamics.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sequence",
+          "outDir"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "string",
+            "minLength": 5
+          },
+          "pairSequence": {
+            "type": "string",
+            "minLength": 5
+          },
+          "polymerase": {
+            "type": "string",
+            "enum": [
+              "q5",
+              "phusion",
+              "taq",
+              "basic"
+            ]
+          },
+          "primerConcentrationNm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "monovalentMm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "mg2Mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "dntpMm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "length_nt": { "type": "number" },
+              "tm_c": { "type": "number" },
+              "gc_percent": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "oligo-cloning-calc.convert_molarity",
+      "tool": "convert_molarity",
+      "description": "Convert dsDNA, ssDNA, or RNA concentration between ng/uL, nM, pmol/uL, and copies/uL via pStash bio-core.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "molecule",
+          "lengthNt",
+          "value",
+          "unit",
+          "outDir"
+        ],
+        "properties": {
+          "molecule": {
+            "type": "string",
+            "enum": [
+              "dsDNA",
+              "ssDNA",
+              "RNA"
+            ]
+          },
+          "lengthNt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "value": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "ng_per_ul",
+              "nM"
+            ]
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "length_nt": { "type": "number" },
+              "molecular_weight_da": { "type": "number" },
+              "ng_per_ul": { "type": "number" },
+              "nm": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "oligo-cloning-calc.plan_assembly",
+      "tool": "plan_assembly",
+      "description": "Calculate Gibson, Golden Gate, or T4 ligation molar-ratio masses and pipetting recipes via pStash bio-core.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "vectorName",
+          "vectorLengthBp",
+          "vectorMassNg",
+          "vectorConcentrationNgUl",
+          "inserts",
+          "outDir"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "gibson",
+              "golden_gate",
+              "ligation"
+            ]
+          },
+          "vectorName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "vectorLengthBp": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "vectorMassNg": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vectorConcentrationNgUl": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "inserts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "lengthBp",
+                "concentrationNgUl",
+                "molarRatio"
+              ],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "lengthBp": { "type": "number", "exclusiveMinimum": 0 },
+                "concentrationNgUl": { "type": "number", "exclusiveMinimum": 0 },
+                "molarRatio": { "type": "number", "minimum": 0 }
+              }
+            }
+          },
+          "totalReactionVolumeUl": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "reactionCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "includeTenPercentOverage": {
+            "type": "boolean"
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "vector_pmol": { "type": "number" },
+              "total_dna_pmol": { "type": "number" },
+              "water_per_rxn_ul": { "type": "number" },
+              "warnings": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "oligo-cloning-calc.plan_dilutions",
+      "tool": "plan_dilutions",
+      "description": "Compute oligo resuspension buffer volumes and geometric serial dilution tables via pStash bio-core.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outDir"
+        ],
+        "properties": {
+          "yieldNmol": { "type": "number", "exclusiveMinimum": 0 },
+          "targetStockUm": { "type": "number", "exclusiveMinimum": 0 },
+          "workingStockUm": { "type": "number", "minimum": 0 },
+          "workingTotalUl": { "type": "number", "exclusiveMinimum": 0 },
+          "startConcentration": { "type": "number", "exclusiveMinimum": 0 },
+          "dilutionFactor": { "type": "number", "exclusiveMinimum": 1 },
+          "steps": { "type": "integer", "minimum": 2 },
+          "finalVolumePerStepUl": { "type": "number", "exclusiveMinimum": 0 },
+          "outDir": { "type": "string", "minLength": 1 }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "serial_steps": { "type": "number" },
+              "buffer_to_add_ul": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "json",
+    "csv"
+  ],
+  "skillPath": "micro-apps/apps/oligo-cloning-calc/SKILL.md",
+  "lessonsPath": "micro-apps/apps/oligo-cloning-calc/references/lessons.md",
+  "v1Compat": {
+    "accentHex": "#0072B2",
+    "replaces": "NEBioCalculator / IDT OligoAnalyzer web forms",
+    "tagline": "Offline bench calculator for primer Tm/Ta, nucleic acid molarity, and cloning stoichiometry delegated to pStash.",
+    "urlScheme": "oligo-cloning-calc"
+  }
+}

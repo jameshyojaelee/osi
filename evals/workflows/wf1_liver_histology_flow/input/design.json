@@ -1,0 +1,164 @@
+{
+ "schemaVersion": "design.v1",
+ "experimentalUnit": "mouse",
+ "unitVsCondition": "nested",
+ "source": "user_confirmed",
+ "samples": [
+  {
+   "sampleId": "m01_r1",
+   "unitId": "m01",
+   "condition": "control",
+   "role": "control_baseline"
+  },
+  {
+   "sampleId": "m01_r2",
+   "unitId": "m01",
+   "condition": "control",
+   "role": "control_baseline",
+   "technicalRepOf": "m01_r1"
+  },
+  {
+   "sampleId": "m02_r1",
+   "unitId": "m02",
+   "condition": "control",
+   "role": "control_baseline"
+  },
+  {
+   "sampleId": "m02_r2",
+   "unitId": "m02",
+   "condition": "control",
+   "role": "control_baseline",
+   "technicalRepOf": "m02_r1"
+  },
+  {
+   "sampleId": "m03_r1",
+   "unitId": "m03",
+   "condition": "control",
+   "role": "control_baseline"
+  },
+  {
+   "sampleId": "m03_r2",
+   "unitId": "m03",
+   "condition": "control",
+   "role": "control_baseline",
+   "technicalRepOf": "m03_r1"
+  },
+  {
+   "sampleId": "m04_r1",
+   "unitId": "m04",
+   "condition": "control",
+   "role": "control_baseline"
+  },
+  {
+   "sampleId": "m04_r2",
+   "unitId": "m04",
+   "condition": "control",
+   "role": "control_baseline",
+   "technicalRepOf": "m04_r1"
+  },
+  {
+   "sampleId": "m05_r1",
+   "unitId": "m05",
+   "condition": "control",
+   "role": "control_baseline"
+  },
+  {
+   "sampleId": "m05_r2",
+   "unitId": "m05",
+   "condition": "control",
+   "role": "control_baseline",
+   "technicalRepOf": "m05_r1"
+  },
+  {
+   "sampleId": "m06_r1",
+   "unitId": "m06",
+   "condition": "control",
+   "role": "control_baseline"
+  },
+  {
+   "sampleId": "m06_r2",
+   "unitId": "m06",
+   "condition": "control",
+   "role": "control_baseline",
+   "technicalRepOf": "m06_r1"
+  },
+  {
+   "sampleId": "m07_r1",
+   "unitId": "m07",
+   "condition": "treated",
+   "role": "test"
+  },
+  {
+   "sampleId": "m07_r2",
+   "unitId": "m07",
+   "condition": "treated",
+   "role": "test",
+   "technicalRepOf": "m07_r1"
+  },
+  {
+   "sampleId": "m08_r1",
+   "unitId": "m08",
+   "condition": "treated",
+   "role": "test"
+  },
+  {
+   "sampleId": "m08_r2",
+   "unitId": "m08",
+   "condition": "treated",
+   "role": "test",
+   "technicalRepOf": "m08_r1"
+  },
+  {
+   "sampleId": "m09_r1",
+   "unitId": "m09",
+   "condition": "treated",
+   "role": "test"
+  },
+  {
+   "sampleId": "m09_r2",
+   "unitId": "m09",
+   "condition": "treated",
+   "role": "test",
+   "technicalRepOf": "m09_r1"
+  },
+  {
+   "sampleId": "m10_r1",
+   "unitId": "m10",
+   "condition": "treated",
+   "role": "test"
+  },
+  {
+   "sampleId": "m10_r2",
+   "unitId": "m10",
+   "condition": "treated",
+   "role": "test",
+   "technicalRepOf": "m10_r1"
+  },
+  {
+   "sampleId": "m11_r1",
+   "unitId": "m11",
+   "condition": "treated",
+   "role": "test"
+  },
+  {
+   "sampleId": "m11_r2",
+   "unitId": "m11",
+   "condition": "treated",
+   "role": "test",
+   "technicalRepOf": "m11_r1"
+  },
+  {
+   "sampleId": "m12_r1",
+   "unitId": "m12",
+   "condition": "treated",
+   "role": "test"
+  },
+  {
+   "sampleId": "m12_r2",
+   "unitId": "m12",
+   "condition": "treated",
+   "role": "test",
+   "technicalRepOf": "m12_r1"
+  }
+ ]
+}

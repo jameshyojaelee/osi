@@ -1,0 +1,16 @@
+{
+ "why": "the objects inside an array are open",
+ "inputSchema": {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+   "rows": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   }
+  }
+ }
+}

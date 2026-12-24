@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openscienceinfra.com/schemas/handoff.v2.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "osi-handoff-v2"
+    },
+    "handoffId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "fromApp": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "toApp": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "payloadContract": {
+      "enum": [
+        "osi.panel.svg/1",
+        "osi.panel.svg-raster/1",
+        "osi.panel.png/1",
+        "osi.table/1",
+        "osi.plate/1",
+        "osi.roi/1",
+        "osi.design/1"
+      ]
+    },
+    "mimeType": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(; *[A-Za-z0-9_.-]+=[ -~]+)*$"
+    },
+    "label": {
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "maxLength": 512
+    },
+    "artifactId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "fileName": {
+      "type": "string",
+      "pattern": "^[^.\\\\/:\\x00-\\x1f\\x7f][^\\\\/:\\x00-\\x1f\\x7f]*$",
+      "not": {
+        "enum": [
+          "envelope.json",
+          "handoff.json"
+        ]
+      },
+      "maxLength": 255
+    },
+    "sizeBytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rawSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "rawInputSha256s": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "reproScriptSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "designRef": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sourceSha256",
+        "rawInputSha256s"
+      ]
+    },
+    "createdAtIso": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "cleanSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "measured",
+            "bound",
+            "refused"
+          ]
+        },
+        "umPerPx": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "renderedWidthPx": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "renderedHeightPx": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "umPerExportedPx": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "status",
+        "umPerPx"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "measured"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "umPerPx": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "refused"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "umPerPx": {
+                "const": null
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "missing"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "const": "refused"
+              },
+              "umPerPx": {
+                "const": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    "styleContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paletteId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fontFloorPt": {
+          "type": "number",
+          "minimum": 7
+        },
+        "journalPreset": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "paletteId",
+        "fontFloorPt"
+      ]
+    },
+    "consumedAtIso": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handoffId",
+    "fromApp",
+    "toApp",
+    "payloadContract",
+    "mimeType",
+    "label",
+    "artifactId",
+    "fileName",
+    "sizeBytes",
+    "rawSha256",
+    "provenance",
+    "createdAtIso"
+  ],
+  "if": {
+    "properties": {
+      "payloadContract": {
+        "enum": [
+          "osi.panel.svg/1",
+          "osi.panel.svg-raster/1"
+        ]
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "cleanSha256"
+    ]
+  }
+}

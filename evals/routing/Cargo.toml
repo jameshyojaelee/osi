@@ -1,0 +1,24 @@
+[package]
+name = "osi-eval-routing"
+description = "Offline tool-routing benchmark: 60 tasks against 10, 100 and 300 installed apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "osi-eval-routing-cli"
+path = "../../crates/osi-cli/src/main.rs"
+test = false
+doc = false
+
+[dependencies]
+osi-cli.workspace = true
+osi-core.workspace = true
+osi-supervisor.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+osi-conformance = { path = "../../conformance" }

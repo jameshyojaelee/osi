@@ -1,0 +1,17 @@
+{
+  "name": "@openscienceinfra/plate-layout-designer",
+  "version": "0.1.0",
+  "description": "Standalone 24/96/384-well plate layout editor producing canonical osi.plate/1 artifacts and osi-handoff-v2 envelopes",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@openscienceinfra/app-kit": "0.1.0",
+    "@openscienceinfra/plate-kit": "0.1.0"
+  },
+  "osi": {
+    "tier": "B",
+    "engineOwner": "plate-layout-designer",
+    "delegatedCapabilities": []
+  }
+}

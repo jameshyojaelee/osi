@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-read-vault-summary"
+description = "Enables the read_vault_summary command without any pre-configured scope."
+commands.allow = ["read_vault_summary"]
+
+[[permission]]
+identifier = "deny-read-vault-summary"
+description = "Denies the read_vault_summary command without any pre-configured scope."
+commands.deny = ["read_vault_summary"]

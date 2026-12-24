@@ -1,0 +1,435 @@
+//! Shared local AI CLI model catalog, `--model` validation, and `0600` user preferences.
+//!
+//! Allows researchers to pin specific model series (e.g., Claude 5.5 / 5.0 / 4.5, Codex, Gemini,
+//! or any custom snapshot ID) so they are never locked into a CLI default that may trigger
+//! false-positive bio/science refusals on routine laboratory data analysis.
+
+use osi_core::canonical::uuid_v7;
+use osi_core::{ErrorCode, OsiError, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const MAX_MODEL_ID_LEN: usize = 128;
+pub const MODEL_PREFERENCES_FILENAME: &str = "model-preferences.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalCliId {
+    Claude,
+    Codex,
+    Gemini,
+}
+
+impl LocalCliId {
+    pub fn all() -> [LocalCliId; 3] {
+        [LocalCliId::Claude, LocalCliId::Codex, LocalCliId::Gemini]
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LocalCliId::Claude => "claude",
+            LocalCliId::Codex => "codex",
+            LocalCliId::Gemini => "gemini",
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            LocalCliId::Claude => "Claude Code CLI",
+            LocalCliId::Codex => "Codex CLI",
+            LocalCliId::Gemini => "Gemini CLI",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "claude" | "claude-code" => Ok(LocalCliId::Claude),
+            "codex" => Ok(LocalCliId::Codex),
+            "gemini" | "gemini-cli" => Ok(LocalCliId::Gemini),
+            _ => Err(OsiError::new(
+                ErrorCode::InvalidArgument,
+                "Unknown local AI CLI; expected claude, codex, or gemini",
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
+}
+
+/// Curated presets per local CLI. Any custom snapshot ID or alias is also accepted by
+/// [`validate_model_id`].
+pub fn model_presets_for(cli: LocalCliId) -> Vec<ModelPreset> {
+    match cli {
+        LocalCliId::Claude => vec![
+            ModelPreset {
+                id: "",
+                label: "CLI default",
+                note: None,
+            },
+            ModelPreset {
+                id: "claude-sonnet-5-5",
+                label: "Claude Sonnet 5.5",
+                note: Some("Recommended science-friendly series when newer defaults over-warn"),
+            },
+            ModelPreset {
+                id: "claude-opus-5-5",
+                label: "Claude Opus 5.5",
+                note: Some("Recommended science-friendly series when newer defaults over-warn"),
+            },
+            ModelPreset {
+                id: "claude-sonnet-5-0",
+                label: "Claude Sonnet 5.0",
+                note: None,
+            },
+            ModelPreset {
+                id: "claude-opus-5-0",
+                label: "Claude Opus 5.0",
+                note: None,
+            },
+            ModelPreset {
+                id: "claude-sonnet-4-5",
+                label: "Claude Sonnet 4.5",
+                note: None,
+            },
+            ModelPreset {
+                id: "claude-opus-4-5",
+                label: "Claude Opus 4.5",
+                note: None,
+            },
+            ModelPreset {
+                id: "claude-sonnet-4-0",
+                label: "Claude Sonnet 4.0",
+                note: None,
+            },
+            ModelPreset {
+                id: "claude-opus-4-0",
+                label: "Claude Opus 4.0",
+                note: None,
+            },
+            ModelPreset {
+                id: "sonnet",
+                label: "Sonnet (latest CLI alias)",
+                note: None,
+            },
+            ModelPreset {
+                id: "opus",
+                label: "Opus (latest CLI alias)",
+                note: None,
+            },
+            ModelPreset {
+                id: "haiku",
+                label: "Haiku (fast)",
+                note: None,
+            },
+        ],
+        LocalCliId::Codex => vec![
+            ModelPreset {
+                id: "",
+                label: "CLI default",
+                note: None,
+            },
+            ModelPreset {
+                id: "gpt-5.4",
+                label: "GPT-5.4",
+                note: None,
+            },
+            ModelPreset {
+                id: "gpt-5.3-codex",
+                label: "GPT-5.3 Codex",
+                note: None,
+            },
+            ModelPreset {
+                id: "gpt-5.2",
+                label: "GPT-5.2",
+                note: None,
+            },
+            ModelPreset {
+                id: "o3",
+                label: "o3",
+                note: None,
+            },
+            ModelPreset {
+                id: "o4-mini",
+                label: "o4-mini",
+                note: None,
+            },
+        ],
+        LocalCliId::Gemini => vec![
+            ModelPreset {
+                id: "",
+                label: "CLI default",
+                note: None,
+            },
+            ModelPreset {
+                id: "gemini-2.5-pro",
+                label: "Gemini 2.5 Pro",
+                note: None,
+            },
+            ModelPreset {
+                id: "gemini-2.5-flash",
+                label: "Gemini 2.5 Flash",
+                note: None,
+            },
+            ModelPreset {
+                id: "gemini-3-pro-preview",
+                label: "Gemini 3 Pro Preview",
+                note: None,
+            },
+        ],
+    }
+}
+
+/// Strictly validates a user-supplied model identifier before forwarding to `--model`
+/// (prevents CLI flag injection, whitespace splitting, and shell metacharacters).
+pub fn validate_model_id(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_MODEL_ID_LEN {
+        return Err(OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Model identifier exceeds maximum length of 128 characters",
+        ));
+    }
+    if trimmed.starts_with('-') {
+        return Err(OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Model identifier must not start with '-'",
+        ));
+    }
+    if !trimmed.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/' | b'@')
+    }) {
+        return Err(OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Model identifier contains invalid characters (allowed: A-Z, a-z, 0-9, -, _, ., :, /, @)",
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Build safe argv for a headless local CLI prompt with optional `--model <id>`.
+pub fn build_local_cli_args(cli: LocalCliId, model: Option<&str>) -> Result<Vec<String>> {
+    let validated = validate_model_id(model)?;
+    let mut args = match cli {
+        LocalCliId::Claude => vec![
+            "-p".to_string(),
+            "--output-format".to_string(),
+            "text".to_string(),
+        ],
+        LocalCliId::Codex => vec!["exec".to_string()],
+        LocalCliId::Gemini => Vec::new(),
+    };
+    if let Some(m) = validated {
+        args.push("--model".to_string());
+        args.push(m);
+    }
+    match cli {
+        LocalCliId::Claude => {}
+        LocalCliId::Codex => args.push("-".to_string()),
+        LocalCliId::Gemini => {
+            args.push("-p".to_string());
+            args.push(String::new());
+        }
+    }
+    Ok(args)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPreferences {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub models: BTreeMap<String, String>,
+}
+
+fn default_schema_version() -> u32 {
+    1
+}
+
+pub fn model_preferences_path(osi_home: &Path) -> PathBuf {
+    osi_home.join(MODEL_PREFERENCES_FILENAME)
+}
+
+pub fn load_model_preferences(osi_home: &Path) -> Result<ModelPreferences> {
+    let path = model_preferences_path(osi_home);
+    if !path.exists() {
+        return Ok(ModelPreferences {
+            schema_version: 1,
+            models: BTreeMap::new(),
+        });
+    }
+    let meta = fs::symlink_metadata(&path)?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Refusing non-regular or symlinked model preferences file",
+        ));
+    }
+    let raw = fs::read_to_string(&path)?;
+    let parsed: ModelPreferences = serde_json::from_str(&raw).map_err(|_| {
+        OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Malformed model preferences JSON",
+        )
+    })?;
+    Ok(parsed)
+}
+
+/// Atomically persist model preferences with strict `0600` owner-only permissions.
+pub fn save_model_preferences(osi_home: &Path, prefs: &ModelPreferences) -> Result<PathBuf> {
+    fs::create_dir_all(osi_home)?;
+    let target = model_preferences_path(osi_home);
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err(OsiError::new(
+                ErrorCode::PathTraversal,
+                "Refusing symlink at model preferences path",
+            ));
+        }
+    }
+    let mut rendered = serde_json::to_string_pretty(prefs)?;
+    rendered.push('\n');
+
+    let tmp = osi_home.join(format!(".{MODEL_PREFERENCES_FILENAME}.{}.tmp", uuid_v7()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
+    file.write_all(rendered.as_bytes())?;
+    file.flush()?;
+    file.sync_all()?;
+    drop(file);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+    }
+    fs::rename(&tmp, &target)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(target)
+}
+
+pub fn set_preferred_model(
+    osi_home: &Path,
+    cli: LocalCliId,
+    model: &str,
+) -> Result<(ModelPreferences, PathBuf)> {
+    let validated = validate_model_id(Some(model))?.ok_or_else(|| {
+        OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Model identifier cannot be empty (use reset to restore CLI default)",
+        )
+    })?;
+    let mut prefs = load_model_preferences(osi_home)?;
+    prefs.schema_version = 1;
+    prefs.models.insert(cli.as_str().to_string(), validated);
+    let path = save_model_preferences(osi_home, &prefs)?;
+    Ok((prefs, path))
+}
+
+pub fn clear_preferred_model(
+    osi_home: &Path,
+    cli: LocalCliId,
+) -> Result<(ModelPreferences, PathBuf)> {
+    let mut prefs = load_model_preferences(osi_home)?;
+    prefs.schema_version = 1;
+    prefs.models.remove(cli.as_str());
+    let path = save_model_preferences(osi_home, &prefs)?;
+    Ok((prefs, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn presets_cover_claude_5_5_and_5_0_and_4_5_series_and_all_clis() {
+        let claude = model_presets_for(LocalCliId::Claude);
+        let ids: Vec<&str> = claude.iter().map(|p| p.id).collect();
+        assert!(ids.contains(&"claude-sonnet-5-5"));
+        assert!(ids.contains(&"claude-opus-5-5"));
+        assert!(ids.contains(&"claude-sonnet-5-0"));
+        assert!(ids.contains(&"claude-opus-5-0"));
+        assert!(ids.contains(&"claude-sonnet-4-5"));
+        assert!(ids.contains(&"claude-opus-4-5"));
+
+        assert!(!model_presets_for(LocalCliId::Codex).is_empty());
+        assert!(!model_presets_for(LocalCliId::Gemini).is_empty());
+    }
+
+    #[test]
+    fn builds_safe_cli_args_and_blocks_flag_injection() {
+        assert_eq!(
+            build_local_cli_args(LocalCliId::Claude, Some("claude-sonnet-5-5")).unwrap(),
+            vec!["-p", "--output-format", "text", "--model", "claude-sonnet-5-5"]
+        );
+        assert_eq!(
+            build_local_cli_args(LocalCliId::Codex, Some("gpt-5.4")).unwrap(),
+            vec!["exec", "--model", "gpt-5.4", "-"]
+        );
+        assert_eq!(
+            build_local_cli_args(LocalCliId::Gemini, Some("gemini-2.5-pro")).unwrap(),
+            vec!["--model", "gemini-2.5-pro", "-p", ""]
+        );
+        assert_eq!(
+            build_local_cli_args(LocalCliId::Claude, Some("   ")).unwrap(),
+            vec!["-p", "--output-format", "text"]
+        );
+
+        assert!(validate_model_id(Some("--dangerously-skip-permissions")).is_err());
+        assert!(validate_model_id(Some("-m")).is_err());
+        assert!(validate_model_id(Some("claude; rm -rf /")).is_err());
+        assert!(validate_model_id(Some("claude\n--evil")).is_err());
+        let too_long = "x".repeat(MAX_MODEL_ID_LEN + 1);
+        assert!(validate_model_id(Some(&too_long)).is_err());
+    }
+
+    #[test]
+    fn persists_model_preferences_atomically_with_0600_mode() {
+        let dir = tempdir().unwrap();
+        let (prefs, path) =
+            set_preferred_model(dir.path(), LocalCliId::Claude, "claude-opus-5-5").unwrap();
+        assert_eq!(
+            prefs.models.get("claude").map(String::as_str),
+            Some("claude-opus-5-5")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let loaded = load_model_preferences(dir.path()).unwrap();
+        assert_eq!(loaded, prefs);
+
+        let (cleared, _) = clear_preferred_model(dir.path(), LocalCliId::Claude).unwrap();
+        assert!(!cleared.models.contains_key("claude"));
+    }
+}

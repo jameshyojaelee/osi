@@ -1,0 +1,19 @@
+osi: 1
+project: {id: spatial, title: Spatial round trip}
+engines: {spatial: "1.0.0"}
+inputs:
+  landmarks: {type: text/csv, refs: Raw/landmarks.csv}
+  cells: {type: text/csv, refs: Raw/cells.csv}
+  expression: {type: text/csv, refs: Raw/expression.csv}
+  regions: {type: application/json, refs: Raw/regions.json}
+steps:
+  - id: register
+    op: spatial.register/1
+    in: {landmarks: inputs.landmarks}
+    out: {rows: osi.table}
+  - id: assign
+    op: spatial.assign/1
+    in: {cells: inputs.cells, expression: inputs.expression, regions: inputs.regions, transform: register.rows}
+    with: {signature: [COL1A1, ACTA2]}
+    out: {rows: osi.table}
+outputs: [assign.rows]

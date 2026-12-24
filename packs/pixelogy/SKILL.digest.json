@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "pixelogy",
+  "name": "Pixelogy",
+  "version": "0.2.0",
+  "sourceSkillPath": "Pixelogy/README.md",
+  "sourceLessonsPath": null,
+  "topRules": [
+    {
+      "id": "px-1",
+      "severity": "must",
+      "rule": "Map OSI privacy tiers explicitly for Pixelogy MCP: summary_only -> metrics_only, strict_offline -> airgapped, open_local_default -> open.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "px-2",
+      "severity": "must",
+      "rule": "Never fabricate a 1.0 um/px default scale when spatial metadata is absent; map umPerExportedPx to canonical um_per_px.",
+      "source": "SPEC.md §1.2 & §5.2"
+    },
+    {
+      "id": "px-3",
+      "severity": "must",
+      "rule": "Map exit code 4 to qc_flagged (INT-001..INT-011 Reviewer #2 integrity blockers, saturation, gamma, locked contrast, or pseudoreplication).",
+      "source": "SPEC.md §5.2 & pixelogy-cli/src/exit_codes.rs"
+    },
+    {
+      "id": "px-4",
+      "severity": "must",
+      "rule": "Keep raw sensor pixels immutable behind the Display/Quant firewall; AI tools cannot unlock locked DisplayGroups or waive Reviewer #2 flags.",
+      "source": "Pixelogy tools.ts"
+    },
+    {
+      "id": "px-5",
+      "severity": "should",
+      "rule": "Use pixelogy-hpc 8-file shard workers via osi_job for multi-slide/OME-Zarr batches and enforce RUO notice on pathology/cytogenetics outputs.",
+      "source": "SPEC.md §5.2 & Pixelogy v2-tools.ts"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "histology_segment_and_audit",
+      "title": "Inspect OME-TIFF/SVS metadata, segment cells, compute spatial metrics, and run Reviewer #2 audit",
+      "tools": ["sniff_format", "inspect_image", "segment_cells", "compute_spatial_metrics", "run_reviewer2_audit"],
+      "example": {
+        "app": "pixelogy",
+        "tool": "inspect_image",
+        "args": {
+          "filePath": "Imaging/liver_section_01.ome.tif"
+        }
+      }
+    },
+    {
+      "id": "manuscript_scan_local",
+      "title": "Scan manuscript panels for cross-panel duplications and blot splices",
+      "tools": ["pixelogy_scan_manuscript"],
+      "example": {
+        "app": "pixelogy",
+        "tool": "pixelogy_scan_manuscript",
+        "args": {
+          "filePaths": ["Imaging/panels/"]
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Emitting raw image pixel blocks in summary_only / metrics_only_redaction mode.",
+    "Using rainbow/jet LUTs instead of perceptually uniform CVD-safe LUTs (viridis, magma, grayscale, okabe-ito).",
+    "Assuming 1.0 um/px calibration when TIFF/OME metadata is missing."
+  ]
+}

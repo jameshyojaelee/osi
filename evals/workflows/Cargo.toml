@@ -1,0 +1,26 @@
+[package]
+name = "osi-eval-workflows"
+description = "WF1 to WF5: synthetic golden data driven end to end through the real binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Cargo only sets CARGO_BIN_EXE_* for a package's own binaries, so the CLI is built here again.
+[[bin]]
+name = "osi-eval-cli"
+path = "../../crates/osi-cli/src/main.rs"
+test = false
+doc = false
+
+[dependencies]
+osi-cli.workspace = true
+osi-core.workspace = true
+osi-supervisor.workspace = true
+clap = { version = "4", features = ["derive"] }
+ed25519-dalek.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+osi-conformance = { path = "../../conformance" }

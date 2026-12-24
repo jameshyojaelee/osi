@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-store-preview-permission-diff"
+description = "Enables the store_preview_permission_diff command without any pre-configured scope."
+commands.allow = ["store_preview_permission_diff"]
+
+[[permission]]
+identifier = "deny-store-preview-permission-diff"
+description = "Denies the store_preview_permission_diff command without any pre-configured scope."
+commands.deny = ["store_preview_permission_diff"]

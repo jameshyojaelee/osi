@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "figsmith",
+  "name": "FigSmith",
+  "version": "0.2.1",
+  "sourceSkillPath": "FigSmith/skills/figsmith-figure-harness/SKILL.md",
+  "sourceLessonsPath": null,
+  "topRules": [
+    {
+      "id": "fs-1",
+      "severity": "must",
+      "rule": "Enforce SVG firewall (rawSha256 and cleanSha256) and pre-render StyleContract (okabe-ito palette, >= 7pt font floor) before composing or exporting.",
+      "source": "SPEC.md §3.5 & §5.2"
+    },
+    {
+      "id": "fs-2",
+      "severity": "must",
+      "rule": "Use only verified catalog iconId values from search_icons; never inject raw SVG, freehand paths, or ungrounded anatomy.",
+      "source": "FigSmith SKILL.md"
+    },
+    {
+      "id": "fs-3",
+      "severity": "must",
+      "rule": "Run run_reviewer_audit (FIG-001..FIG-015) against the exact export target and map exit code 4 to qc_flagged; block publication on errors/incomplete checks.",
+      "source": "SPEC.md §5.2 & FigSmith cli.rs"
+    },
+    {
+      "id": "fs-4",
+      "severity": "must",
+      "rule": "Ingest linked BioSuite panels via osi-handoff-v2 and preserve aspect ratio, scale bars (um_per_px), attribution ledger, and non-empty sidecar.",
+      "source": "SPEC.md §5.2 & FigSmith SKILL.md"
+    },
+    {
+      "id": "fs-5",
+      "severity": "must",
+      "rule": "Preflight-check FigSmith/target/{release,debug}/figsmith and report NOT_BUILT / BUILD_REQUIRED cleanly if unbuilt.",
+      "source": "SPEC.md §5.2 & §5.3"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "manuscript_plate_compose",
+      "title": "Create journal plate, link BioSuite panel, audit all 15 rules, and export",
+      "tools": ["create_journal_plate", "link_biosuite_panel", "run_reviewer_audit", "export_figure"],
+      "example": {
+        "app": "figsmith",
+        "tool": "create_journal_plate",
+        "args": {
+          "documentId": "fig1",
+          "title": "Figure 1",
+          "preset": "nature-2col",
+          "heightMm": 120,
+          "rows": 1,
+          "cols": 2,
+          "marginMm": 3,
+          "gapMm": 2
+        }
+      }
+    },
+    {
+      "id": "motion_animate",
+      "title": "Add non-destructive Motion Studio timeline and validate",
+      "tools": ["list_motion_presets", "configure_motion", "add_motion_beat", "animate_nodes", "validate_motion"],
+      "example": {
+        "app": "figsmith",
+        "tool": "validate_motion",
+        "args": {
+          "documentId": "fig1",
+          "rev": 1
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Injecting raw SVG markup or guessing iconId strings instead of calling search_icons.",
+    "Exporting figures without running run_reviewer_audit on the exact target format and DPI.",
+    "Dropping CC-BY attribution credits or bypassing SVG firewall cleanSha256 checks."
+  ]
+}

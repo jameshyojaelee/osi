@@ -1,0 +1,11 @@
+{
+ "why": "the schema does not say whether other arguments are allowed",
+ "inputSchema": {
+  "type": "object",
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  }
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "mode": "stub",
+ "image": {
+  "sha256": "5791e5e65791e5e65791e5e65791e5e65791e5e65791e5e65791e5e65791e5e6",
+  "format": "png",
+  "width": 1024,
+  "height": 1024
+ },
+ "calibration": {
+  "status": "refused",
+  "umPerPx": null,
+  "um_per_px": null,
+  "px_per_um": null,
+  "source": "missing",
+  "missingReason": "Missing spatial calibration (provide um_per_px or px_per_um; never defaults to 1.0)"
+ },
+ "viability_available": false,
+ "viability_status": "unavailable_no_viability_stain",
+ "total_cells": 131,
+ "viable_cells": null,
+ "dead_cells": null,
+ "viability_percent": null,
+ "viability_ci95": null,
+ "mean_diameter_um": null,
+ "total_cells_per_ml": null,
+ "qc": "flagged"
+}

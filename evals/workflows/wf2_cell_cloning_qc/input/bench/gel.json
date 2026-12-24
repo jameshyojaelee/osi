@@ -1,0 +1,37 @@
+{
+ "image": "Raw/bench/gel.tif",
+ "background": 20,
+ "saturated": 255,
+ "lanes": [
+  {
+   "id": "lane1",
+   "x": [
+    5,
+    15
+   ]
+  },
+  {
+   "id": "lane2",
+   "x": [
+    35,
+    45
+   ]
+  }
+ ],
+ "bands": [
+  {
+   "id": "product",
+   "y": [
+    10,
+    16
+   ]
+  },
+  {
+   "id": "byproduct",
+   "y": [
+    30,
+    36
+   ]
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-store-rollback-app"
+description = "Enables the store_rollback_app command without any pre-configured scope."
+commands.allow = ["store_rollback_app"]
+
+[[permission]]
+identifier = "deny-store-rollback-app"
+description = "Denies the store_rollback_app command without any pre-configured scope."
+commands.deny = ["store_rollback_app"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-resolve-vault-path"
+description = "Enables the resolve_vault_path command without any pre-configured scope."
+commands.allow = ["resolve_vault_path"]
+
+[[permission]]
+identifier = "deny-resolve-vault-path"
+description = "Denies the resolve_vault_path command without any pre-configured scope."
+commands.deny = ["resolve_vault_path"]

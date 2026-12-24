@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openscienceinfra.com/schemas/design.v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "design.v1"
+    },
+    "experimentalUnit": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+    },
+    "unitVsCondition": {
+      "enum": [
+        "nested",
+        "crossed"
+      ]
+    },
+    "source": {
+      "enum": [
+        "user_confirmed",
+        "inferred_from_filename"
+      ]
+    },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sampleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "unitId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "condition": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "enum": [
+              "test",
+              "control_baseline",
+              "control_treatment",
+              "fmo",
+              "unstained",
+              "qc_anchor",
+              "excluded"
+            ]
+          },
+          "batch": {
+            "type": "string"
+          },
+          "cage": {
+            "type": "string"
+          },
+          "timepoint": {
+            "type": "string"
+          },
+          "technicalRepOf": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exclusionReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sampleId",
+          "unitId",
+          "condition",
+          "role"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "experimentalUnit",
+    "unitVsCondition",
+    "source",
+    "samples"
+  ]
+}

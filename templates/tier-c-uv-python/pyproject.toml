@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tier-c-uv-assay"
+version = "0.1.0"
+description = "OpenScienceInfra Tier C uv-python assay pack (tier-c-uv-assay) with closed schemas, Auto-UI hints, and LABSTYLE_STRICT=1."
+readme = "SKILL.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+standards = [
+  "openscienceinfra-standards>=0.1.0",
+]
+dev = [
+  "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

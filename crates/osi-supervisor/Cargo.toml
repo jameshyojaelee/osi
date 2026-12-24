@@ -1,0 +1,30 @@
+[package]
+name = "osi-supervisor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+osi-core.workspace = true
+osi-platform-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+time.workspace = true
+ed25519-dalek.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+hmac = "0.12"
+rand = "0.8"
+libc = "0.2"
+fs2 = "0.4"
+subtle = "2"
+flate2 = "1"
+tar = "0.4"
+toml_edit = "0.22"
+
+[dev-dependencies]
+tempfile.workspace = true

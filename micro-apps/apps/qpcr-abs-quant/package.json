@@ -1,0 +1,19 @@
+{
+  "name": "@openscienceinfra/qpcr-abs-quant",
+  "version": "0.1.0",
+  "description": "Plate-driven absolute qPCR quantification workflow delegating standard curve, melt QC, and bead statistics to lab-skills qpcr-quant",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@openscienceinfra/app-kit": "0.1.0",
+    "@openscienceinfra/plate-kit": "0.1.0"
+  },
+  "osi": {
+    "tier": "B",
+    "engineOwner": "lab-skills",
+    "delegatedCapabilities": [
+      "lab-skills.qpcr_quant"
+    ]
+  }
+}

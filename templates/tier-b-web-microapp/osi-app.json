@@ -1,0 +1,202 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "tier-b-microapp",
+  "name": "Tier B Microapp",
+  "version": "0.1.0",
+  "tier": "B",
+  "discipline": "biology",
+  "engineOwner": "sigcurve",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "adapter.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "application/json",
+      "requires": []
+    },
+    {
+      "type": "text/csv",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.table/1",
+    "osi.panel.svg/1"
+  ],
+  "capabilities": [
+    {
+      "id": "tier-b-microapp.analyze",
+      "tool": "analyze",
+      "description": "Deterministically summarize Tier B Microapp assay observations with um_per_px calibration enforcement, okabe-ito palette contract, and canonical math delegation to sigcurve.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inputPath"
+        ],
+        "properties": {
+          "inputPath": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Input assay JSON or CSV path",
+            "x-osi-vault-path": true
+          },
+          "plate_map": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[A-H](?:[1-9]|1[0-2])$": {
+                "type": "string",
+                "enum": [
+                  "Control",
+                  "Sample",
+                  "Standard",
+                  "Blank"
+                ]
+              }
+            },
+            "title": "Optional 96-well plate layout",
+            "x-osi-widget": "plate-map"
+          },
+          "designRef": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Confirmed design.v1 reference path",
+            "x-osi-vault-path": true
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "title": "Spatial calibration (um/px; never defaulted to 1.0)"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Validate inputs without writing artifacts"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "qc_flagged",
+              "refused"
+            ]
+          },
+          "app": {
+            "type": "string"
+          },
+          "engineOwner": {
+            "type": "string"
+          },
+          "palette": {
+            "type": "string",
+            "const": "okabe-ito"
+          },
+          "privacyFloor": {
+            "type": "string",
+            "const": "summary_only"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "measured",
+                  "refused"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "n_points": {
+                "type": "integer"
+              },
+              "mean_y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sd_y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cv_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Raw/**",
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Figures/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "json",
+    "csv"
+  ],
+  "skillPath": "SKILL.digest.json",
+  "lessonsPath": "references/lessons.md",
+  "conformanceFixtures": [
+    "fixtures/synthetic_input.json"
+  ],
+  "v1Compat": {
+    "accentHex": "#E69F00",
+    "tagline": "Tier B Web/JS micro-app with okabe-ito defaults, um_per_px calibration enforcement, and sigcurve math delegation."
+  }
+}

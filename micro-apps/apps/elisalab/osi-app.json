@@ -1,0 +1,222 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "elisalab",
+  "name": "ElisaLab",
+  "version": "0.1.0",
+  "tier": "B",
+  "discipline": "biology",
+  "engineOwner": "sigcurve",
+  "runtime": "web-wasm",
+  "entrypoint": {
+    "command": "node",
+    "args": [
+      "shims/js-host.mjs",
+      "--adapter",
+      "micro-apps/dist/workers/elisalab.mjs",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {},
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "application/vnd.osi.plate+json",
+      "requires": []
+    },
+    {
+      "type": "text/csv",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.table/1"
+  ],
+  "capabilities": [
+    {
+      "id": "elisalab.prepare_assay",
+      "tool": "prepare_assay",
+      "description": "Validate plate map and absorbance readings, apply blank subtraction, and emit a deterministic SigCurve EnginePlan for 4PL/5PL regression and unknown interpolation.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platePath",
+          "readingsPath",
+          "outDir"
+        ],
+        "properties": {
+          "platePath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "readingsPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "4pl",
+              "5pl"
+            ]
+          },
+          "weighting": {
+            "type": "string",
+            "enum": [
+              "none",
+              "1/Y",
+              "1/Y2"
+            ]
+          },
+          "maxCvPercent": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "standards": { "type": "number" },
+              "unknowns": { "type": "number" },
+              "blanks": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    },
+    {
+      "id": "elisalab.finish_assay",
+      "tool": "finish_assay",
+      "description": "Ingest verified SigCurve 4PL/5PL fit and interpolation results, enforce standard-range bounds, compute recovery and replicate CV QC, and emit osi.table/1 concentrations.",
+      "effect": "write",
+      "batchMode": "single",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platePath",
+          "readingsPath",
+          "resultsPath",
+          "outDir"
+        ],
+        "properties": {
+          "platePath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "readingsPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resultsPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outDir": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "4pl",
+              "5pl"
+            ]
+          },
+          "weighting": {
+            "type": "string",
+            "enum": [
+              "none",
+              "1/Y",
+              "1/Y2"
+            ]
+          },
+          "maxCvPercent": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "samples": { "type": "number" },
+              "outside_range": { "type": "number" },
+              "checks_not_passed": { "type": "number" }
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": { "type": "array" }
+          },
+          "qc": {
+            "enum": ["pass", "flagged", "refused"]
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Plates/**",
+      "Raw/**",
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "json",
+    "csv"
+  ],
+  "skillPath": "micro-apps/apps/elisalab/SKILL.md",
+  "lessonsPath": "micro-apps/apps/elisalab/references/lessons.md",
+  "v1Compat": {
+    "accentHex": "#E69F00",
+    "replaces": "MyAssays / Gen5 manual 4PL spreadsheets",
+    "tagline": "Plate-oriented ELISA analysis delegating 4PL/5PL curve fitting and interpolation to SigCurve.",
+    "urlScheme": "elisalab"
+  }
+}

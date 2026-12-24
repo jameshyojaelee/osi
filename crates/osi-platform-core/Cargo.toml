@@ -1,0 +1,29 @@
+[package]
+name = "osi-platform-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Vault facade, outbound proxy, agent installer and permission consent shared by the CLI and the desktop Hub"
+
+[features]
+default = ["http"]
+# Real HTTP transport for the proxy (rustls only). URL, DNS and header rules compile without it.
+http = ["dep:reqwest", "dep:tokio"]
+
+[dependencies]
+osi-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+base64 = "0.22"
+libc = "0.2"
+toml_edit = "0.22"
+url = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2"], optional = true }
+tokio = { version = "1", features = ["net", "time"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }

@@ -1,0 +1,358 @@
+{
+ "images": {
+  "m01_s1.tif": {
+   "tissue_px": 770,
+   "positive_px": 43,
+   "positive_pct": 5.584415584415584
+  },
+  "m01_s2.tif": {
+   "tissue_px": 780,
+   "positive_px": 55,
+   "positive_pct": 7.051282051282051
+  },
+  "m02_s1.tif": {
+   "tissue_px": 750,
+   "positive_px": 46,
+   "positive_pct": 6.133333333333334
+  },
+  "m02_s2.tif": {
+   "tissue_px": 760,
+   "positive_px": 58,
+   "positive_pct": 7.631578947368421
+  },
+  "m03_s1.tif": {
+   "tissue_px": 730,
+   "positive_px": 49,
+   "positive_pct": 6.712328767123288
+  },
+  "m03_s2.tif": {
+   "tissue_px": 740,
+   "positive_px": 61,
+   "positive_pct": 8.243243243243244
+  },
+  "m04_s1.tif": {
+   "tissue_px": 710,
+   "positive_px": 52,
+   "positive_pct": 7.323943661971831
+  },
+  "m04_s2.tif": {
+   "tissue_px": 720,
+   "positive_px": 64,
+   "positive_pct": 8.88888888888889
+  },
+  "m05_s1.tif": {
+   "tissue_px": 780,
+   "positive_px": 55,
+   "positive_pct": 7.051282051282051
+  },
+  "m05_s2.tif": {
+   "tissue_px": 700,
+   "positive_px": 67,
+   "positive_pct": 9.571428571428571
+  },
+  "m06_s1.tif": {
+   "tissue_px": 760,
+   "positive_px": 58,
+   "positive_pct": 7.631578947368421
+  },
+  "m06_s2.tif": {
+   "tissue_px": 770,
+   "positive_px": 70,
+   "positive_pct": 9.090909090909092
+  },
+  "m07_s1.tif": {
+   "tissue_px": 740,
+   "positive_px": 158,
+   "positive_pct": 21.35135135135135
+  },
+  "m07_s2.tif": {
+   "tissue_px": 750,
+   "positive_px": 146,
+   "positive_pct": 19.466666666666665
+  },
+  "m08_s1.tif": {
+   "tissue_px": 720,
+   "positive_px": 162,
+   "positive_pct": 22.5
+  },
+  "m08_s2.tif": {
+   "tissue_px": 730,
+   "positive_px": 150,
+   "positive_pct": 20.54794520547945
+  },
+  "m09_s1.tif": {
+   "tissue_px": 700,
+   "positive_px": 166,
+   "positive_pct": 23.714285714285715
+  },
+  "m09_s2.tif": {
+   "tissue_px": 710,
+   "positive_px": 154,
+   "positive_pct": 21.690140845070424
+  },
+  "m10_s1.tif": {
+   "tissue_px": 770,
+   "positive_px": 170,
+   "positive_pct": 22.07792207792208
+  },
+  "m10_s2.tif": {
+   "tissue_px": 780,
+   "positive_px": 158,
+   "positive_pct": 20.256410256410255
+  },
+  "m11_s1.tif": {
+   "tissue_px": 750,
+   "positive_px": 174,
+   "positive_pct": 23.2
+  },
+  "m11_s2.tif": {
+   "tissue_px": 760,
+   "positive_px": 162,
+   "positive_pct": 21.31578947368421
+  },
+  "m12_s1.tif": {
+   "tissue_px": 730,
+   "positive_px": 178,
+   "positive_pct": 24.383561643835616
+  },
+  "m12_s2.tif": {
+   "tissue_px": 740,
+   "positive_px": 166,
+   "positive_pct": 22.43243243243243
+  }
+ },
+ "tubes": {
+  "m01_a1.fcs": [
+   150,
+   85,
+   15,
+   17.647058823529413
+  ],
+  "m01_a2.fcs": [
+   150,
+   96,
+   16,
+   16.666666666666668
+  ],
+  "m02_a1.fcs": [
+   150,
+   90,
+   18,
+   20.0
+  ],
+  "m02_a2.fcs": [
+   150,
+   101,
+   12,
+   11.881188118811881
+  ],
+  "m03_a1.fcs": [
+   150,
+   95,
+   14,
+   14.736842105263158
+  ],
+  "m03_a2.fcs": [
+   150,
+   106,
+   15,
+   14.150943396226415
+  ],
+  "m04_a1.fcs": [
+   150,
+   100,
+   17,
+   17.0
+  ],
+  "m04_a2.fcs": [
+   150,
+   111,
+   18,
+   16.216216216216218
+  ],
+  "m05_a1.fcs": [
+   150,
+   105,
+   13,
+   12.380952380952381
+  ],
+  "m05_a2.fcs": [
+   150,
+   116,
+   14,
+   12.068965517241379
+  ],
+  "m06_a1.fcs": [
+   150,
+   110,
+   16,
+   14.545454545454545
+  ],
+  "m06_a2.fcs": [
+   150,
+   81,
+   17,
+   20.987654320987655
+  ],
+  "m07_a1.fcs": [
+   150,
+   115,
+   34,
+   29.565217391304348
+  ],
+  "m07_a2.fcs": [
+   150,
+   0,
+   0,
+   null
+  ],
+  "m08_a1.fcs": [
+   150,
+   80,
+   37,
+   46.25
+  ],
+  "m08_a2.fcs": [
+   150,
+   91,
+   38,
+   41.75824175824176
+  ],
+  "m09_a1.fcs": [
+   150,
+   85,
+   40,
+   47.05882352941177
+  ],
+  "m09_a2.fcs": [
+   150,
+   96,
+   34,
+   35.416666666666664
+  ],
+  "m10_a1.fcs": [
+   150,
+   90,
+   36,
+   40.0
+  ],
+  "m10_a2.fcs": [
+   150,
+   101,
+   37,
+   36.633663366336634
+  ],
+  "m11_a1.fcs": [
+   150,
+   95,
+   39,
+   41.05263157894737
+  ],
+  "m11_a2.fcs": [
+   150,
+   106,
+   40,
+   37.735849056603776
+  ],
+  "m12_a1.fcs": [
+   150,
+   100,
+   35,
+   35.0
+  ],
+  "m12_a2.fcs": [
+   150,
+   111,
+   36,
+   32.432432432432435
+  ]
+ },
+ "per_mouse": {
+  "m01": {
+   "arm": "control",
+   "positive_pct": 6.317848817848818,
+   "macrophage_pct": 17.15686274509804
+  },
+  "m02": {
+   "arm": "control",
+   "positive_pct": 6.882456140350877,
+   "macrophage_pct": 15.94059405940594
+  },
+  "m03": {
+   "arm": "control",
+   "positive_pct": 7.477786005183265,
+   "macrophage_pct": 14.443892750744787
+  },
+  "m04": {
+   "arm": "control",
+   "positive_pct": 8.10641627543036,
+   "macrophage_pct": 16.60810810810811
+  },
+  "m05": {
+   "arm": "control",
+   "positive_pct": 8.31135531135531,
+   "macrophage_pct": 12.22495894909688
+  },
+  "m06": {
+   "arm": "control",
+   "positive_pct": 8.361244019138756,
+   "macrophage_pct": 17.7665544332211
+  },
+  "m07": {
+   "arm": "treated",
+   "positive_pct": 20.409009009009008,
+   "macrophage_pct": 29.565217391304348
+  },
+  "m08": {
+   "arm": "treated",
+   "positive_pct": 21.523972602739725,
+   "macrophage_pct": 44.004120879120876
+  },
+  "m09": {
+   "arm": "treated",
+   "positive_pct": 22.70221327967807,
+   "macrophage_pct": 41.23774509803921
+  },
+  "m10": {
+   "arm": "treated",
+   "positive_pct": 21.167166167166165,
+   "macrophage_pct": 38.31683168316832
+  },
+  "m11": {
+   "arm": "treated",
+   "positive_pct": 22.257894736842104,
+   "macrophage_pct": 39.39424031777557
+  },
+  "m12": {
+   "arm": "treated",
+   "positive_pct": 23.407997038134024,
+   "macrophage_pct": 33.71621621621622
+  }
+ },
+ "tests": {
+  "positive_pct": {
+   "n_a": 6,
+   "n_b": 6,
+   "difference": 14.335191044043617,
+   "t": 25.52985739760337,
+   "df": 9.378884966730906,
+   "p": 5.496284144870605e-10
+  },
+  "macrophage_pct": {
+   "n_a": 6,
+   "n_b": 6,
+   "difference": 22.015566756658284,
+   "t": 9.578557183392219,
+   "df": 6.4870752240134655,
+   "p": 4.596480584695963e-05
+  }
+ },
+ "wrong_n24": {
+  "n_a": 12,
+  "n_b": 12,
+  "difference": 14.335191044043617,
+  "t": 26.434064576857796,
+  "df": 21.28777167883944,
+  "p": 9.157287864742359e-18
+ }
+}

@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "osi-skill-digest.v1",
+  "appId": "flowcyto",
+  "name": "FlowCyto",
+  "version": "0.1.13",
+  "sourceSkillPath": "FlowCyto/README.md",
+  "sourceLessonsPath": null,
+  "topRules": [
+    {
+      "id": "fc-1",
+      "severity": "must",
+      "rule": "Always launch FlowCyto MCP with --no-ws --no-fixtures --workspace-root {workspace_root} to prevent :47831 WS bridge collisions and starter PBMC fixture contamination.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "fc-2",
+      "severity": "must",
+      "rule": "Verify count_processed == count_requested across batch folder/study runs and never silently drop failed FCS/LMD files.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "fc-3",
+      "severity": "must",
+      "rule": "Flag zero-parent population fractions as non-estimable rather than reporting 0% or NaN.",
+      "source": "SPEC.md §5.2"
+    },
+    {
+      "id": "fc-4",
+      "severity": "must",
+      "rule": "Validate fluorescence gate boundaries against FMO controls (check_fmo, <= 1.0% leakage) and require confirmed design.v1 before cohort_stats inferential p-values.",
+      "source": "SPEC.md §3.3 & FlowCyto server.ts"
+    },
+    {
+      "id": "fc-5",
+      "severity": "must",
+      "rule": "Route gate mutations (gate) and workspace saves (save_workspace) through osi_act, and Notion publishing (notion_publish) with approvalToken; keep raw FCS event arrays out of summary_only responses.",
+      "source": "SPEC.md §4.1 & §4.3"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "pbmc_qc_gate_stats",
+      "title": "Load folder, run PeacoQC, apply template, and extract population stats",
+      "tools": ["load_folder", "qc", "apply_template", "stats", "plot"],
+      "example": {
+        "app": "flowcyto",
+        "tool": "qc",
+        "args": {
+          "filePath": "Cytometry/sample_01.fcs",
+          "minGoodFraction": 0.85,
+          "checkMargins": true
+        }
+      }
+    },
+    {
+      "id": "cohort_stats_flow",
+      "title": "Paired or multi-group statistical comparison across gated samples",
+      "tools": ["cohort_stats", "compare_samples"],
+      "example": {
+        "app": "flowcyto",
+        "tool": "cohort_stats",
+        "args": {
+          "design": "two-group-paired",
+          "metric": "pctParent",
+          "baselineCondition": "vehicle",
+          "treatmentCondition": "treated",
+          "alpha": 0.05
+        }
+      }
+    }
+  ],
+  "antiPatterns": [
+    "Running FlowCyto MCP without --no-fixtures and pooling starter PBMC events into real studies.",
+    "Calling cohort_stats without confirmed donor/unit pairing (pseudoreplication).",
+    "Reporting population % of parent when parent event count is 0."
+  ]
+}

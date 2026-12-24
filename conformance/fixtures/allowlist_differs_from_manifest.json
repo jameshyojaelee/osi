@@ -1,0 +1,24 @@
+{
+ "why": "the allowlist offers an argument that the signed manifest does not declare",
+ "manifest": {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  }
+ },
+ "allowlist": {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+   "path": {
+    "type": "string"
+   },
+   "shell": {
+    "type": "string"
+   }
+  }
+ }
+}

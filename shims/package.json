@@ -1,0 +1,17 @@
+{
+  "name": "@openscienceinfra/shims",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated Node.js (>=20) and Python (>=3.9) JSON-RPC 2.0 worker shims for OpenScienceInfra",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "exports": {
+    ".": "./js-host.mjs",
+    "./js-host": "./js-host.mjs"
+  },
+  "scripts": {
+    "test": "node --test js-host.test.mjs"
+  }
+}

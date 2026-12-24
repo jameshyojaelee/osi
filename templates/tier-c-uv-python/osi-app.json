@@ -1,0 +1,221 @@
+{
+  "schemaVersion": "osi-app.v2",
+  "id": "tier-c-uv-assay",
+  "name": "Tier C Uv Assay",
+  "version": "0.1.0",
+  "tier": "C",
+  "discipline": "biology",
+  "engineOwner": "tier-c-uv-assay",
+  "runtime": "uv-python",
+  "entrypoint": {
+    "command": "python3",
+    "args": [
+      "shims/py_host.py",
+      "--module",
+      "adapter.py",
+      "--workspace-root",
+      "{workspace_root}"
+    ],
+    "env": {
+      "LABSTYLE_STRICT": "1"
+    },
+    "cwdMode": "vault"
+  },
+  "consumes": [
+    {
+      "type": "application/json",
+      "requires": []
+    },
+    {
+      "type": "text/csv",
+      "requires": []
+    }
+  ],
+  "produces": [
+    "osi.table/1",
+    "osi.panel.svg/1"
+  ],
+  "capabilities": [
+    {
+      "id": "tier-c-uv-assay.analyze",
+      "tool": "analyze",
+      "description": "Run deterministic Tier C Uv Assay Python QC with closed schemas, valid Auto-UI widget hints, LABSTYLE_STRICT=1, and um_per_px calibration enforcement.",
+      "effect": "compute",
+      "batchMode": "per_file",
+      "replaysNative": true,
+      "exitMap": {
+        "0": "ok",
+        "1": "failed",
+        "4": "qc_flagged"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inputPath"
+        ],
+        "properties": {
+          "inputPath": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Input assay JSON or CSV path",
+            "x-osi-vault-path": true
+          },
+          "inline_sequence": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Optional amplicon or target DNA sequence",
+            "x-osi-widget": "sequence-editor",
+            "x-osi-alphabet": "dna"
+          },
+          "plate_map": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[A-H](?:[1-9]|1[0-2])$": {
+                "type": "string",
+                "enum": [
+                  "Control",
+                  "Sample",
+                  "Standard",
+                  "Blank"
+                ]
+              }
+            },
+            "title": "Optional 96-well plate layout",
+            "x-osi-widget": "plate-map"
+          },
+          "designRef": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Confirmed design.v1 reference path",
+            "x-osi-vault-path": true
+          },
+          "um_per_px": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "title": "Spatial calibration (um/px; never defaulted to 1.0)"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Validate inputs without writing artifacts"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "qc_flagged",
+              "refused"
+            ]
+          },
+          "app": {
+            "type": "string"
+          },
+          "engineOwner": {
+            "type": "string"
+          },
+          "palette": {
+            "type": "string",
+            "const": "okabe-ito"
+          },
+          "privacyFloor": {
+            "type": "string",
+            "const": "summary_only"
+          },
+          "labstyleStrict": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "calibration": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "measured",
+                  "refused"
+                ]
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "n_points": {
+                "type": "integer"
+              },
+              "mean_y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sd_y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cv_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "gc_fraction": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "permissions": {
+    "vaultRead": [
+      "Raw/**",
+      "Stats/**"
+    ],
+    "vaultWrite": [
+      "Stats/**",
+      "Figures/**",
+      "Handoff/**"
+    ],
+    "networkAllowlist": [],
+    "subprocess": false
+  },
+  "privacyFloor": "summary_only",
+  "supportedExtensions": [
+    "json",
+    "csv",
+    "tsv"
+  ],
+  "skillPath": "SKILL.digest.json",
+  "lessonsPath": "references/lessons.md",
+  "conformanceFixtures": [
+    "fixtures/synthetic_input.json"
+  ],
+  "v1Compat": {
+    "accentHex": "#0072B2",
+    "tagline": "Tier C uv-python assay pipeline with Auto-UI widget hints, okabe-ito palette, and LABSTYLE_STRICT=1 verification."
+  }
+}

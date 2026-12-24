@@ -1,0 +1,37 @@
+[package]
+name = "tauri-plugin-osi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Thin Tauri v2 bridge (plugin:osi|*) wrapping osi-core and conditional desktop osi-supervisor"
+links = "tauri-plugin-osi"
+
+[lib]
+name = "tauri_plugin_osi"
+path = "src/lib.rs"
+
+[dependencies]
+osi-core.workspace = true
+tauri = { version = "2", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+time.workspace = true
+thiserror = "2"
+base64 = "0.22"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+osi-supervisor.workspace = true
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tauri = { version = "2", default-features = false, features = ["test"] }
+toml = "0.8"
+png = "0.18"

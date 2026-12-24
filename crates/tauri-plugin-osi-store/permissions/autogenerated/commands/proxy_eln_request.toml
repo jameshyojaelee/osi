@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-proxy-eln-request"
+description = "Enables the proxy_eln_request command without any pre-configured scope."
+commands.allow = ["proxy_eln_request"]
+
+[[permission]]
+identifier = "deny-proxy-eln-request"
+description = "Denies the proxy_eln_request command without any pre-configured scope."
+commands.deny = ["proxy_eln_request"]
