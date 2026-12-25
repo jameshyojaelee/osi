@@ -704,7 +704,10 @@ fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDi
         if let Ok(entries) = fs::read_dir(&packs_dir) {
             let mut dirs: Vec<PathBuf> = entries
                 .filter_map(|e| e.ok().map(|d| d.path()))
-                .filter(|p| p.is_dir() && p.join("osi-app.json").is_file())
+                .filter(|p| {
+                    fs::symlink_metadata(p).ok().is_some_and(|m| m.is_dir())
+                        && fs::symlink_metadata(p.join("osi-app.json")).is_ok()
+                })
                 .collect();
             dirs.sort();
             for d in dirs {
@@ -746,10 +749,30 @@ fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDi
         let mut issues = Vec::new();
         let manifest_path = dir.join("osi-app.json");
         let schemas_path = dir.join("schemas.json");
+        let bundle_path = dir.join("bundle.bin");
 
-        let manifest_bytes = fs::read(&manifest_path).ok();
+        let manifest_is_symlink = fs::symlink_metadata(&manifest_path)
+            .ok()
+            .is_some_and(|m| m.file_type().is_symlink());
+        let schemas_is_symlink = fs::symlink_metadata(&schemas_path)
+            .ok()
+            .is_some_and(|m| m.file_type().is_symlink());
+        let bundle_meta = fs::symlink_metadata(&bundle_path).ok();
+        let bundle_is_symlink = bundle_meta
+            .as_ref()
+            .is_some_and(|m| m.file_type().is_symlink());
+
+        let manifest_bytes = if manifest_is_symlink {
+            None
+        } else {
+            fs::read(&manifest_path).ok()
+        };
         let manifest_sha256 = manifest_bytes.as_ref().map(|b| sha256_hex(b));
-        let schemas_bytes = fs::read(&schemas_path).ok();
+        let schemas_bytes = if schemas_is_symlink {
+            None
+        } else {
+            fs::read(&schemas_path).ok()
+        };
         let schemas_sha256 = schemas_bytes.as_ref().map(|b| sha256_hex(b));
 
         let manifest_parsed = manifest_bytes
@@ -767,11 +790,12 @@ fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDi
             ),
         };
 
-        for (label, p) in [("osi-app.json", &manifest_path), ("schemas.json", &schemas_path)] {
-            if fs::symlink_metadata(p)
-                .ok()
-                .is_some_and(|m| m.file_type().is_symlink())
-            {
+        for (label, is_sym) in [
+            ("osi-app.json", manifest_is_symlink),
+            ("schemas.json", schemas_is_symlink),
+            ("bundle.bin", bundle_is_symlink),
+        ] {
+            if is_sym {
                 issues.push(format!(
                     "SYMLINK_PACK_FILE: pack '{}' file '{}' is a symlink",
                     app_id, label
@@ -804,7 +828,7 @@ fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDi
                 .as_deref()
                 .and_then(|rel| {
                     let candidate = repo_root.join(rel);
-                    candidate.exists().then_some(candidate)
+                    fs::symlink_metadata(&candidate).is_ok().then_some(candidate)
                 })
                 .unwrap_or_else(|| dir.join("SKILL.digest.json"));
 
@@ -902,8 +926,9 @@ fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDi
                                 app_id
                             ));
                         }
-                        let bundle_path = dir.join("bundle.bin");
-                        if bundle_path.is_file() {
+                        if !bundle_is_symlink
+                            && bundle_meta.as_ref().is_some_and(|m| m.is_file())
+                        {
                             if let Ok(bb) = fs::read(&bundle_path) {
                                 let actual_bsha = sha256_hex(&bb);
                                 if receipt.get("bundleSha256").and_then(Value::as_str)

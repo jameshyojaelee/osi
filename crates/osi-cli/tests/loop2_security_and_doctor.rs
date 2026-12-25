@@ -372,6 +372,268 @@ fn p0_2_osi_vault_enforces_summary_only_blinding_and_clinical_list_gate() {
 }
 
 #[test]
+fn p0_2_blocks_spoofed_schema_summaries_and_clinical_magic_byte_handoffs() {
+    let tmp = tempdir().unwrap();
+    let vault_dir = tmp.path().join("vault");
+    let osi_home = tmp.path().join("osi_home");
+    fs::create_dir_all(vault_dir.join("Raw/spoofed")).unwrap();
+    fs::create_dir_all(&osi_home).unwrap();
+
+    // 1a. Spoofed envelope.v1 without closed-schema compliance
+    fs::write(
+        vault_dir.join("Raw/spoofed/fake_envelope.json"),
+        serde_json::to_vec(&json!({
+            "schemaVersion": "envelope.v1",
+            "calibration": {
+                "phi": CANARY,
+                "pixel": "data:image/png;base64,iVBORw0KGgoAAA"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 1b. Schema-valid envelope.v1 attempting to smuggle PHI in open string fields
+    fs::write(
+        vault_dir.join("Raw/spoofed/valid_envelope_open_strings.json"),
+        serde_json::to_vec(&json!({
+            "schemaVersion": "envelope.v1",
+            "runId": "01950000-0000-7000-8000-000000000042",
+            "app": CANARY,
+            "tool": CANARY,
+            "studyState": "EXPLORATORY",
+            "attemptIndex": 1,
+            "attemptCount": 1,
+            "calibration": {
+                "status": "refused",
+                "umPerPx": null,
+                "source": "missing",
+                "missingReason": format!("Patient {CANARY} data:image/png;base64,iVBORw0KGgo")
+            },
+            "styleContract": {
+                "paletteId": CANARY,
+                "fontFloorPt": 8.0,
+                "paletteColors": ["#E69F00", CANARY, "data:image/png;base64,iVBORw0KGgo"],
+                "journalPreset": CANARY
+            },
+            "measurements": [],
+            "data": { "metrics": { "cell_count": 12 } },
+            "untrusted": [],
+            "artifacts": [],
+            "qc": { "auto": "pass", "findings": [CANARY] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 1c. Spoofed design.v1 and schema-valid design.v1 with canary experimentalUnit
+    fs::write(
+        vault_dir.join("Raw/spoofed/fake_design.json"),
+        serde_json::to_vec(&json!({
+            "schemaVersion": "design.v1",
+            "experimentalUnit": CANARY,
+            "pixel": "data:image/png;base64,iVBORw0KGgoAAA"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        vault_dir.join("Raw/spoofed/valid_design_canary_unit.json"),
+        serde_json::to_vec(&json!({
+            "schemaVersion": "design.v1",
+            "experimentalUnit": CANARY,
+            "unitVsCondition": "nested",
+            "source": "user_confirmed",
+            "samples": [{
+                "sampleId": "S1",
+                "unitId": "U1",
+                "condition": CANARY,
+                "role": "test"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 1d. Spoofed contact-sheet.json with arbitrary PHI objects/strings in scalar slots
+    fs::write(
+        vault_dir.join("Raw/spoofed/fake_contact_sheet.json"),
+        serde_json::to_vec(&json!({
+            "schema": "osi.contact-sheet/1",
+            "runId": { "phi": CANARY, "pixel": "data:image/png;base64,iVBORw0KGgoAAA" },
+            "studioSlug": CANARY,
+            "studyState": CANARY,
+            "blinded": true,
+            "items": [{
+                "sampleId": CANARY,
+                "decision": CANARY,
+                "flags": [{ "code": CANARY }],
+                "metrics": [{ "key": CANARY, "value": 7, "unit": CANARY }]
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 2. Clinical magic-byte handoff payloads disguised as `.tif` and extensionless binary
+    let vault = Vault::new(&vault_dir).unwrap();
+    let aperio_tif = b"II*\x00\x08\x00\x00\x00Aperio Image Library";
+    let aperio_ho = HandoffEnvelope::new(
+        "pixelogy",
+        "cytocount",
+        "osi.panel.png/1",
+        "image/tiff",
+        "slide.tif",
+        &sha256_hex(aperio_tif),
+        aperio_tif,
+    )
+    .unwrap();
+    publish_handoff(&vault, &aperio_ho, aperio_tif).unwrap();
+
+    let mut dicom_payload = vec![0u8; 160];
+    dicom_payload[128..132].copy_from_slice(b"DICM");
+    let dicom_ho = HandoffEnvelope::new(
+        "pixelogy",
+        "cytocount",
+        "osi.roi/1",
+        "application/octet-stream",
+        "IM0001",
+        &sha256_hex(&dicom_payload),
+        &dicom_payload,
+    )
+    .unwrap();
+    publish_handoff(&vault, &dicom_ho, &dicom_payload).unwrap();
+
+    let mut srv = McpServer::open(McpServerOptions {
+        vault_root: vault_dir.clone(),
+        repo_root: repo_root(),
+        privacy: PrivacyTier::SummaryOnly,
+        attested_local_model: false,
+        osi_home: Some(osi_home.clone()),
+        ..McpServerOptions::default()
+    })
+    .unwrap();
+
+    // Spoofed envelope.v1 MUST be rejected by `lineage` with PRIVACY_DENIED and fall through to keyCount on `read_summary`
+    let spoof_lin = srv
+        .handle_request(json!({
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "tools/call",
+            "params": {
+                "name": "osi_vault",
+                "arguments": { "action": "lineage", "target": "Raw/spoofed/fake_envelope.json" }
+            }
+        }))
+        .unwrap();
+    assert_eq!(spoof_lin["result"]["isError"], true);
+    assert_eq!(
+        spoof_lin["result"]["structuredContent"]["code"],
+        "PRIVACY_DENIED"
+    );
+    assert!(!spoof_lin.to_string().contains(CANARY));
+    assert!(!spoof_lin.to_string().contains("data:image/png"));
+
+    for target in [
+        "Raw/spoofed/fake_envelope.json",
+        "Raw/spoofed/valid_envelope_open_strings.json",
+        "Raw/spoofed/fake_design.json",
+        "Raw/spoofed/valid_design_canary_unit.json",
+        "Raw/spoofed/fake_contact_sheet.json",
+    ] {
+        let sum = srv
+            .handle_request(json!({
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {
+                    "name": "osi_vault",
+                    "arguments": { "action": "read_summary", "target": target }
+                }
+            }))
+            .unwrap();
+        assert_eq!(sum["result"]["isError"], false, "{target}: {sum}");
+        let s = sum.to_string();
+        assert!(!s.contains(CANARY), "CANARY leaked for {target}: {s}");
+        assert!(
+            !s.contains("data:image/png"),
+            "base64 pixel URI leaked for {target}: {s}"
+        );
+    }
+
+    // Valid envelope.v1 lineage also strips free-text missingReason and non-hex paletteColors
+    let valid_lin = srv
+        .handle_request(json!({
+            "jsonrpc": "2.0",
+            "id": 103,
+            "method": "tools/call",
+            "params": {
+                "name": "osi_vault",
+                "arguments": { "action": "lineage", "target": "Raw/spoofed/valid_envelope_open_strings.json" }
+            }
+        }))
+        .unwrap();
+    assert_eq!(valid_lin["result"]["isError"], false, "{valid_lin}");
+    assert!(!valid_lin.to_string().contains(CANARY));
+    assert!(!valid_lin.to_string().contains("data:image/png"));
+    assert_eq!(
+        valid_lin["result"]["structuredContent"]["lineage"]["styleContract"]["paletteColors"],
+        json!(["#E69F00"])
+    );
+
+    // Clinical magic-byte handoffs MUST be blocked with STRICT_OFFLINE_BLOCKED for unattested clients
+    for ho_id in [&aperio_ho.handoff_id, &dicom_ho.handoff_id] {
+        let r = srv
+            .handle_request(json!({
+                "jsonrpc": "2.0",
+                "id": 104,
+                "method": "tools/call",
+                "params": {
+                    "name": "osi_vault",
+                    "arguments": { "action": "handoff", "target": format!("{ho_id}@cytocount") }
+                }
+            }))
+            .unwrap();
+        assert_eq!(r["result"]["isError"], true, "{ho_id}: {r}");
+        assert_eq!(
+            r["result"]["structuredContent"]["code"],
+            "STRICT_OFFLINE_BLOCKED"
+        );
+        // Reset meta_strikes with a clean list call
+        let _ = srv.handle_request(json!({
+            "jsonrpc": "2.0",
+            "id": 105,
+            "method": "tools/call",
+            "params": { "name": "osi_vault", "arguments": { "action": "list", "target": "Raw/spoofed" } }
+        }));
+    }
+
+    // Attested local model client CAN accept the clinical handoff
+    let mut attested_srv = McpServer::open(McpServerOptions {
+        vault_root: vault_dir,
+        repo_root: repo_root(),
+        privacy: PrivacyTier::SummaryOnly,
+        host_launched: true,
+        attested_local_model: true,
+        osi_home: Some(osi_home),
+        ..McpServerOptions::default()
+    })
+    .unwrap();
+    let ok_ho = attested_srv
+        .handle_request(json!({
+            "jsonrpc": "2.0",
+            "id": 106,
+            "method": "tools/call",
+            "params": {
+                "name": "osi_vault",
+                "arguments": { "action": "handoff", "target": format!("{}@cytocount", aperio_ho.handoff_id) }
+            }
+        }))
+        .unwrap();
+    assert_eq!(ok_ho["result"]["isError"], false, "{ok_ho}");
+}
+
+#[test]
 fn p0_3_svg_firewall_blocks_metadata_decoy_use_bomb_style_erasure_and_raster_metadata() {
     // 1. Billion-laughs <use> bomb using <metadata> decoy IDs
     let mut decoys = String::new();
@@ -1114,4 +1376,85 @@ fn doctor_json_flags_insecure_0644_client_configs_backups_symlinks_and_stale_pac
     assert!(all_issues.contains("STALE_SKILL_DIGEST_TOOL"), "{all_issues}");
     assert_eq!(doc_val["packDigests"][0]["status"], "stale");
     assert_eq!(doc_val["packDigests"][0]["healthy"], false);
+
+    // 3. Installed pack with symlinked `bundle.bin` MUST be flagged as SYMLINK_PACK_FILE without following the symlink
+    let inst_ver_dir = osi_home.join("apps/installed-demo/1.0.0");
+    fs::create_dir_all(&inst_ver_dir).unwrap();
+    fs::write(
+        osi_home.join("apps/installed-demo/current.json"),
+        serde_json::to_vec(&json!({ "activeVersion": "1.0.0" })).unwrap(),
+    )
+    .unwrap();
+    let inst_manifest = serde_json::to_vec_pretty(&json!({
+        "schemaVersion": "osi-app.v2",
+        "id": "installed-demo",
+        "name": "installed-demo",
+        "version": "1.0.0",
+        "tier": "A",
+        "discipline": "analysis",
+        "engineOwner": "installed-demo",
+        "runtime": "cli",
+        "entrypoint": {"command": "/bin/echo", "args": []},
+        "consumes": [],
+        "produces": [],
+        "capabilities": [{
+            "id": "installed-demo.ping",
+            "tool": "ping",
+            "description": "ping",
+            "effect": "read",
+            "batchMode": "single",
+            "inputSchema": {"type": "object", "additionalProperties": false, "properties": {}}
+        }],
+        "privacyFloor": "summary_only",
+        "supportedExtensions": [],
+        "permissions": {"vaultRead": [], "vaultWrite": [], "networkAllowlist": [], "subprocess": false}
+    }))
+    .unwrap();
+    let inst_schemas = serde_json::to_vec_pretty(&json!({
+        "schemaVersion": "osi-schemas.v1",
+        "allowlistOnly": true,
+        "capabilities": {
+            "ping": {
+                "effect": "read",
+                "batchMode": "single",
+                "inputSchema": {"type": "object", "additionalProperties": false, "properties": {}}
+            }
+        }
+    }))
+    .unwrap();
+    let outside_bundle = tmp.path().join("outside_bundle.bin");
+    fs::write(&outside_bundle, b"secret-outside-bundle").unwrap();
+    fs::write(inst_ver_dir.join("osi-app.json"), &inst_manifest).unwrap();
+    fs::write(inst_ver_dir.join("schemas.json"), &inst_schemas).unwrap();
+    fs::write(
+        inst_ver_dir.join("install.receipt.json"),
+        serde_json::to_vec_pretty(&json!({
+            "manifestSha256": sha256_hex(&inst_manifest),
+            "toolManifestSha256": sha256_hex(&inst_schemas),
+            "bundleSha256": sha256_hex(b"secret-outside-bundle")
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    symlink(&outside_bundle, inst_ver_dir.join("bundle.bin")).unwrap();
+
+    let sym_bundle_doc = doctor_report_with_options(
+        &vault_dir,
+        &ws_dir,
+        Some(&osi_home),
+        Some(&fake_home),
+    )
+    .unwrap();
+    assert!(!sym_bundle_doc.ok);
+    let sym_issues = sym_bundle_doc.issues.join("\n");
+    assert!(
+        sym_issues.contains("SYMLINK_PACK_FILE: pack 'installed-demo' file 'bundle.bin' is a symlink"),
+        "expected symlink bundle.bin diagnostic, got:\n{sym_issues}"
+    );
+    let inst_diag = sym_bundle_doc
+        .pack_digests
+        .iter()
+        .find(|d| d.app == "installed-demo")
+        .expect("installed-demo pack digest present");
+    assert!(!inst_diag.healthy);
 }

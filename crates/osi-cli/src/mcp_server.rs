@@ -1208,7 +1208,12 @@ impl<E: ToolExecutor> McpServer<E> {
                 let raw_bytes = fs::read(&run_file)?;
                 let doc: Value = serde_json::from_slice(&raw_bytes)?;
                 if !open_local
-                    && doc.get("schemaVersion").and_then(Value::as_str) != Some("envelope.v1")
+                    && (doc.get("schemaVersion").and_then(Value::as_str) != Some("envelope.v1")
+                        || osi_core::schema_gate::validate_contract(
+                            &osi_core::schema_gate::ENVELOPE,
+                            &doc,
+                        )
+                        .is_err())
                 {
                     return Err(OsiError::new(
                         ErrorCode::PrivacyDenied,
@@ -1230,12 +1235,14 @@ impl<E: ToolExecutor> McpServer<E> {
                     .manifest
                     .get("mimeType")
                     .and_then(Value::as_str)
+                    .and_then(|m| m.split(';').next())
                     .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/dicom"))
                     || accepted
                         .manifest
                         .get("fileName")
                         .and_then(Value::as_str)
-                        .is_some_and(|f| is_clinical_wsi_extension(Path::new(f)));
+                        .is_some_and(|f| is_clinical_wsi_extension(Path::new(f)))
+                    || is_clinical_payload_bytes(&accepted.payload);
                 if clinical_handoff {
                     osi_core::privacy::PrivacyShield::new(PrivacyTier::StrictOffline)
                         .check_client(
@@ -1928,26 +1935,175 @@ fn redact_vault_entry_name(name: &str, is_dir: bool) -> String {
     }
 }
 
+fn is_clinical_payload_bytes(payload: &[u8]) -> bool {
+    if payload.len() >= 132 && &payload[128..132] == b"DICM" {
+        return true;
+    }
+    let is_tiff = payload.starts_with(b"II*\x00")
+        || payload.starts_with(b"MM\x00*")
+        || payload.starts_with(b"II+\x00")
+        || payload.starts_with(b"MM\x00+");
+    if is_tiff {
+        let head = &payload[..payload.len().min(65_536)];
+        let lower = String::from_utf8_lossy(head).to_ascii_lowercase();
+        if [
+            "aperio",
+            "leica",
+            "hamamatsu",
+            "zeiss",
+            "ndpi",
+            "ventana",
+            "mirax",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn safe_enum_str(v: Option<&Value>, allowed: &[&str]) -> Option<Value> {
+    let s = v?.as_str()?;
+    allowed
+        .iter()
+        .any(|a| *a == s)
+        .then(|| Value::String(s.to_owned()))
+}
+
+fn safe_lowercase_slug(v: Option<&Value>, max_len: usize) -> Value {
+    match v.and_then(Value::as_str) {
+        Some(s)
+            if !s.is_empty()
+                && s.len() <= max_len
+                && s.as_bytes()[0].is_ascii_lowercase()
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') =>
+        {
+            Value::String(s.to_owned())
+        }
+        _ => Value::Null,
+    }
+}
+
+fn safe_lowercase_ident(v: Option<&Value>, max_len: usize, allow_hyphen: bool) -> Value {
+    match v.and_then(Value::as_str) {
+        Some(s)
+            if !s.is_empty()
+                && s.len() <= max_len
+                && s.as_bytes()[0].is_ascii_lowercase()
+                && s.bytes().all(|b| {
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || b == b'_'
+                        || (allow_hyphen && b == b'-')
+                }) =>
+        {
+            Value::String(s.to_owned())
+        }
+        _ => Value::Null,
+    }
+}
+
+fn safe_contact_sheet_run_id(v: Option<&Value>) -> Value {
+    let Some(s) = v.and_then(Value::as_str) else {
+        return Value::Null;
+    };
+    let is_run_slug = s.starts_with("run_")
+        && (5..=56).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let is_uuid = s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
+            }
+        });
+    if is_run_slug || is_uuid {
+        Value::String(s.to_owned())
+    } else {
+        Value::Null
+    }
+}
+
+fn safe_blinded_sample_id(v: Option<&Value>, index: usize) -> Value {
+    if let Some(s) = v.and_then(Value::as_str) {
+        if (2..=7).contains(&s.len())
+            && s.as_bytes()[0] == b'S'
+            && s.as_bytes()[1..].iter().all(u8::is_ascii_digit)
+        {
+            return Value::String(s.to_owned());
+        }
+    }
+    Value::String(format!("S{:02}", index + 1))
+}
+
+fn is_valid_contact_sheet_shape(doc: &Value) -> bool {
+    const ALLOWED_KEYS: &[&str] = &[
+        "schema",
+        "schemaVersion",
+        "runId",
+        "studioSlug",
+        "studyState",
+        "createdAtIso",
+        "updatedAtIso",
+        "unblindedAtIso",
+        "blinded",
+        "qcComplete",
+        "items",
+    ];
+    let Some(obj) = doc.as_object() else {
+        return false;
+    };
+    if !obj.keys().all(|k| ALLOWED_KEYS.contains(&k.as_str())) {
+        return false;
+    }
+    obj.get("items")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().all(Value::is_object))
+}
+
 fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool) -> Value {
     // Blinded contact sheets MUST never expose sample filenames, paths, thumbnails, or conditions to AI models.
     if doc.get("schema").and_then(Value::as_str) == Some("osi.contact-sheet/1") {
+        let valid_shape = is_valid_contact_sheet_shape(doc);
         let blinded = doc.get("blinded").and_then(Value::as_bool).unwrap_or(true);
-        if blinded || !open_local {
+        if (valid_shape && (blinded || !open_local)) || (!valid_shape && open_local && blinded) {
             let items = doc
                 .get("items")
                 .and_then(Value::as_array)
                 .map(|arr| {
                     arr.iter()
-                        .map(|it| {
+                        .enumerate()
+                        .map(|(idx, it)| {
                             let flags: Vec<Value> = it
                                 .get("flags")
                                 .and_then(Value::as_array)
                                 .map(|fs| {
                                     fs.iter()
                                         .filter_map(|f| {
-                                            f.get("code")
-                                                .and_then(Value::as_str)
-                                                .map(|c| Value::String(c.to_owned()))
+                                            let c = f.get("code").and_then(Value::as_str)?;
+                                            let is_lower_flag = !c.is_empty()
+                                                && c.len() <= 32
+                                                && c.as_bytes()[0].is_ascii_lowercase()
+                                                && c.bytes().all(|b| {
+                                                    b.is_ascii_lowercase()
+                                                        || b.is_ascii_digit()
+                                                        || matches!(b, b'_' | b'-')
+                                                });
+                                            let is_upper_flag = !c.is_empty()
+                                                && c.len() <= 24
+                                                && c.as_bytes()[0].is_ascii_uppercase()
+                                                && c.bytes().all(|b| {
+                                                    b.is_ascii_uppercase()
+                                                        || b.is_ascii_digit()
+                                                        || b == b'_'
+                                                });
+                                            (is_lower_flag || is_upper_flag)
+                                                .then(|| Value::String(c.to_owned()))
                                         })
                                         .collect()
                                 })
@@ -1959,21 +2115,65 @@ fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool)
                                     ms.iter()
                                         .filter_map(|m| {
                                             let val = m.get("value")?;
-                                            if !(val.is_number() || val.is_null()) {
+                                            if !(val.as_f64().is_some_and(f64::is_finite)
+                                                || val.is_null())
+                                            {
                                                 return None;
                                             }
-                            Some(json!({
-                                                "key": m.get("key").and_then(Value::as_str).unwrap_or("metric"),
+                                            let key = m
+                                                .get("key")
+                                                .and_then(Value::as_str)
+                                                .filter(|k| {
+                                                    !k.is_empty()
+                                                        && k.len() <= 32
+                                                        && k.as_bytes()[0].is_ascii_lowercase()
+                                                        && k.bytes().all(|b| {
+                                                            b.is_ascii_lowercase()
+                                                                || b.is_ascii_digit()
+                                                                || matches!(b, b'_' | b'.' | b'-')
+                                                        })
+                                                })
+                                                .unwrap_or("metric");
+                                            let unit = m
+                                                .get("unit")
+                                                .and_then(Value::as_str)
+                                                .filter(|u| {
+                                                    u.chars().count() <= 12
+                                                        && u.chars().all(|c| {
+                                                            c.is_ascii_alphanumeric()
+                                                                || matches!(
+                                                                    c,
+                                                                    '/' | '%' | 'µ' | '°' | '²'
+                                                                        | '³' | '_'
+                                                                )
+                                                        })
+                                                })
+                                                .unwrap_or("");
+                                            Some(json!({
+                                                "key": key,
                                                 "value": val,
-                                                "unit": m.get("unit").and_then(Value::as_str).unwrap_or(""),
+                                                "unit": unit,
                                             }))
                                         })
                                         .collect()
                                 })
                                 .unwrap_or_default();
+                            let decision = safe_enum_str(
+                                it.get("decision"),
+                                &[
+                                    "pending",
+                                    "approved",
+                                    "needs_revision",
+                                    "rejected",
+                                    "accept",
+                                    "reject",
+                                    "flag",
+                                ],
+                            )
+                            .unwrap_or_else(|| json!("pending"));
                             json!({
-                                "sampleId": it.get("sampleId").cloned().unwrap_or(Value::Null),
-                                "decision": it.get("decision").cloned().unwrap_or_else(|| json!("pending")),
+                                "sampleId": safe_blinded_sample_id(it.get("sampleId"), idx),
+                                "decision": decision,
                                 "manualOverride": it.get("manualOverride").and_then(Value::as_bool).unwrap_or(false),
                                 "flagCodes": flags,
                                 "metrics": metrics,
@@ -1984,9 +2184,9 @@ fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool)
                 .unwrap_or_default();
             return json!({
                 "schema": "osi.contact-sheet/1",
-                "runId": doc.get("runId").cloned().unwrap_or(Value::Null),
-                "studioSlug": doc.get("studioSlug").cloned().unwrap_or(Value::Null),
-                "studyState": doc.get("studyState").cloned().unwrap_or(Value::Null),
+                "runId": safe_contact_sheet_run_id(doc.get("runId")),
+                "studioSlug": safe_lowercase_slug(doc.get("studioSlug"), 32),
+                "studyState": safe_enum_str(doc.get("studyState"), &["EXPLORATORY", "LOCKED", "UNBLINDED"]).unwrap_or(Value::Null),
                 "blinded": blinded,
                 "qcComplete": doc.get("qcComplete").and_then(Value::as_bool).unwrap_or(false),
                 "sampleCount": items.len(),
@@ -1999,7 +2199,9 @@ fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool)
         return doc.clone();
     }
 
-    if doc.get("schemaVersion").and_then(Value::as_str) == Some("envelope.v1") {
+    if doc.get("schemaVersion").and_then(Value::as_str) == Some("envelope.v1")
+        && osi_core::schema_gate::validate_contract(&osi_core::schema_gate::ENVELOPE, doc).is_ok()
+    {
         let mut safe_metrics = serde_json::Map::new();
         if let Some(m_obj) = doc.pointer("/data/metrics").and_then(Value::as_object) {
             let mut idx = 0usize;
@@ -2021,38 +2223,119 @@ fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool)
                             return None;
                         }
                         let prefix = &sha[..16];
+                        let scope = safe_enum_str(
+                            a.get("scope"),
+                            &["file-bytes", "tree-manifest", "decoded-content"],
+                        )
+                        .unwrap_or_else(|| json!("file-bytes"));
                         Some(json!({
                             "artifactId": format!("a_{prefix}"),
                             "vaultUri": format!("vault://artifact/{prefix}.bin"),
                             "mediaType": "application/octet-stream",
                             "sha256": sha,
-                            "scope": a.get("scope").and_then(Value::as_str).unwrap_or("file-bytes"),
+                            "scope": scope,
                         }))
                     })
                     .collect()
             })
             .unwrap_or_default();
+        let safe_calibration = doc
+            .get("calibration")
+            .and_then(Value::as_object)
+            .map(|cal| {
+                let mut m = serde_json::Map::new();
+                if let Some(st) = safe_enum_str(cal.get("status"), &["measured", "bound", "refused"])
+                {
+                    m.insert("status".into(), st);
+                }
+                let um = cal
+                    .get("umPerPx")
+                    .filter(|v| v.as_f64().is_some_and(f64::is_finite) || v.is_null())
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                m.insert("umPerPx".into(), um);
+                if let Some(src) = safe_enum_str(
+                    cal.get("source"),
+                    &[
+                        "ome_metadata",
+                        "tiff_tags",
+                        "user_confirmed",
+                        "adapter_converted",
+                        "missing",
+                    ],
+                ) {
+                    m.insert("source".into(), src);
+                }
+                if let Some(ou) = safe_enum_str(cal.get("originalUnit"), &["um_per_px", "px_per_um"])
+                {
+                    m.insert("originalUnit".into(), ou);
+                }
+                Value::Object(m)
+            })
+            .unwrap_or(Value::Null);
+        let safe_style = doc
+            .get("styleContract")
+            .and_then(Value::as_object)
+            .map(|sc| {
+                let colors: Vec<Value> = sc
+                    .get("paletteColors")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .filter(|c| {
+                                (4..=9).contains(&c.len())
+                                    && c.starts_with('#')
+                                    && c.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                            })
+                            .map(|c| Value::String(c.to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut m = serde_json::Map::new();
+                m.insert("paletteId".into(), safe_lowercase_slug(sc.get("paletteId"), 32));
+                m.insert(
+                    "fontFloorPt".into(),
+                    sc.get("fontFloorPt")
+                        .filter(|v| v.as_f64().is_some_and(f64::is_finite))
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                m.insert("paletteColors".into(), Value::Array(colors));
+                if sc.contains_key("journalPreset") {
+                    m.insert(
+                        "journalPreset".into(),
+                        safe_lowercase_slug(sc.get("journalPreset"), 32),
+                    );
+                }
+                Value::Object(m)
+            })
+            .unwrap_or(Value::Null);
         return json!({
             "schemaVersion": "envelope.v1",
-            "runId": doc.get("runId").cloned().unwrap_or(Value::Null),
-            "timestamp": doc.get("timestamp").cloned().unwrap_or(Value::Null),
-            "app": doc.get("app").cloned().unwrap_or(Value::Null),
-            "tool": doc.get("tool").cloned().unwrap_or(Value::Null),
-            "studyState": doc.get("studyState").cloned().unwrap_or(Value::Null),
-            "calibration": doc.get("calibration").cloned().unwrap_or(Value::Null),
-            "styleContract": doc.get("styleContract").cloned().unwrap_or(Value::Null),
+            "runId": doc.get("runId").and_then(Value::as_str).map(|s| Value::String(s.to_owned())).unwrap_or(Value::Null),
+            "timestamp": Value::Null,
+            "app": safe_lowercase_slug(doc.get("app"), 40),
+            "tool": safe_lowercase_ident(doc.get("tool"), 64, true),
+            "studyState": safe_enum_str(doc.get("studyState"), &["EXPLORATORY", "LOCKED", "UNBLINDED"]).unwrap_or(Value::Null),
+            "attemptIndex": doc.get("attemptIndex").and_then(Value::as_u64),
+            "attemptCount": doc.get("attemptCount").and_then(Value::as_u64),
+            "calibration": safe_calibration,
+            "styleContract": safe_style,
             "data": {
                 "assetId": osi_core::privacy::asset_id(),
                 "metrics": safe_metrics,
             },
             "artifacts": safe_artifacts,
             "qc": {
-                "auto": doc.pointer("/qc/auto").cloned().unwrap_or_else(|| json!("pass")),
+                "auto": safe_enum_str(doc.pointer("/qc/auto"), &["pass", "flagged", "failed"]).unwrap_or_else(|| json!("pass")),
             },
         });
     }
 
-    if doc.get("schemaVersion").and_then(Value::as_str) == Some("design.v1") {
+    if doc.get("schemaVersion").and_then(Value::as_str) == Some("design.v1")
+        && osi_core::schema_gate::validate_contract(&osi_core::schema_gate::DESIGN, doc).is_ok()
+    {
         let count = doc
             .get("samples")
             .and_then(Value::as_array)
@@ -2060,9 +2343,9 @@ fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool)
         return json!({
             "format": "json",
             "schemaVersion": "design.v1",
-            "experimentalUnit": doc.get("experimentalUnit").cloned().unwrap_or(Value::Null),
-            "unitVsCondition": doc.get("unitVsCondition").cloned().unwrap_or(Value::Null),
-            "source": doc.get("source").cloned().unwrap_or(Value::Null),
+            "experimentalUnit": safe_lowercase_ident(doc.get("experimentalUnit"), 24, false),
+            "unitVsCondition": safe_enum_str(doc.get("unitVsCondition"), &["nested", "crossed"]).unwrap_or(Value::Null),
+            "source": safe_enum_str(doc.get("source"), &["user_confirmed", "inferred_from_filename"]).unwrap_or(Value::Null),
             "sampleCount": count,
         });
     }
