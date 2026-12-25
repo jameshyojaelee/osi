@@ -3,7 +3,7 @@
  * for the tests and to check the apps against the real engines.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,10 +44,22 @@ export function resolveSafeSessionFile(workspace, name) {
     throw new Error(`Session file path escapes workspace: "${name}"`);
   }
   let cur = realRoot;
-  for (const part of rel.split(path.sep)) {
-    cur = path.join(cur, part);
-    if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) {
-      throw new Error(`Refusing symlink in session workspace path: "${name}"`);
+  const parts = rel.split(path.sep);
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = path.join(cur, parts[i]);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink in session workspace path: "${name}"`);
+      }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        throw new Error(`Refusing non-directory ancestor in session workspace path: "${name}"`);
+      }
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        continue;
+      }
+      throw err;
     }
   }
   return candidate;
@@ -103,10 +115,14 @@ export async function openEngine(app, workspace) {
     async writeFile(name, content) {
       const file = resolveSafeSessionFile(workspace, name);
       mkdirSync(path.dirname(file), { recursive: true });
-      if (lstatSync(path.dirname(file)).isSymbolicLink()) {
-        throw new Error(`Refusing symlink directory in session workspace: "${name}"`);
+      const verifiedFile = resolveSafeSessionFile(workspace, name);
+      const noFollow = constants.O_NOFOLLOW ?? 0;
+      const fd = openSync(verifiedFile, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | noFollow, 0o600);
+      try {
+        writeFileSync(fd, content, 'utf8');
+      } finally {
+        closeSync(fd);
       }
-      writeFileSync(file, content, { mode: 0o600 });
     },
     async call(capability, callArgs) {
       const cap = pack.capabilities.find((c) => c.id === capability);

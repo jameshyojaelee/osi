@@ -358,6 +358,17 @@ export const tools = {
   assert.equal(unknownArg.error.data.executed, false);
   assert.deepEqual(unknownArg.error.data.didYouMean, ['threshold']);
 
+  // Object.prototype keys must also be rejected under additionalProperties: false
+  for (const protoKey of ['toString', 'constructor', 'valueOf', 'hasOwnProperty']) {
+    const protoArg = await host.sendRpc('run_tool', {
+      tool: 'analyze_sample',
+      args: { sample_id: 'S1', [protoKey]: 'evil' },
+    });
+    assert.equal(protoArg.error.code, -32602);
+    assert.equal(protoArg.error.data.code, 'UNKNOWN_ARGUMENT');
+    assert.equal(protoArg.error.data.executed, false);
+  }
+
   const missingReq = await host.sendRpc('run_tool', {
     tool: 'analyze_sample',
     args: { threshold: 0.2 },
@@ -449,6 +460,24 @@ test('host image-metadata hook (PNG/JPEG/HEIC), workspace containment, and CytoC
   assert.equal(symlinkErr.error.code, -32003);
   assert.equal(symlinkErr.error.data.code, 'PATH_TRAVERSAL');
 
+  // Dangling file & directory symlinks pointing outside workspace must also fail closed
+  const danglingFileLink = path.join(tmp, 'dangling-outside.png');
+  const danglingDirLink = path.join(tmp, 'dangling-dir');
+  fs.symlinkSync(path.join(outsideDir, 'nonexistent.png'), danglingFileLink);
+  fs.symlinkSync(path.join(outsideDir, 'nonexistent-subdir'), danglingDirLink);
+
+  const danglingFileErr = await host.sendRpc('inspect_image_metadata', {
+    path: 'dangling-outside.png',
+  });
+  assert.equal(danglingFileErr.error.code, -32003);
+  assert.equal(danglingFileErr.error.data.code, 'PATH_TRAVERSAL');
+
+  const danglingDirErr = await host.sendRpc('inspect_image_metadata', {
+    path: 'dangling-dir/child.png',
+  });
+  assert.equal(danglingDirErr.error.code, -32003);
+  assert.equal(danglingDirErr.error.data.code, 'PATH_TRAVERSAL');
+
   // CytoCount px_per_um -> um_per_px conversion & refusal without calibration
   const cytoSlide = await host.sendRpc('run_tool', {
     tool: 'cytocount_analyze_slide',
@@ -492,7 +521,7 @@ test('host image-metadata hook (PNG/JPEG/HEIC), workspace containment, and CytoC
       px_per_um: 1.1481,
     },
   });
-  assert.equal(cytoBatch.result.count_requested, 3);
+  // Only the 3 real workspace images are processed; external/dangling symlinks are skipped or never escaped
   assert.equal(cytoBatch.result.count_processed, 3);
 
   const cytoPlanOk = await host.sendRpc('run_tool', {

@@ -224,6 +224,42 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(() =>
       createHandoff({ ...validReq, calibration: { status: 'refused', umPerPx: 0.5 } as unknown as Calibration }),
     ).toThrow(AppError);
+    // Optional handoff.v2 calibration fields validated and preserved when valid
+    expect(() =>
+      createHandoff({
+        ...validReq,
+        calibration: { status: 'measured', umPerPx: 0.25, renderedWidthPx: -5 },
+      }),
+    ).toThrow(AppError);
+    expect(() =>
+      createHandoff({
+        ...validReq,
+        calibration: { status: 'measured', umPerPx: 0.25, renderedHeightPx: 1.5 },
+      }),
+    ).toThrow(AppError);
+    expect(() =>
+      createHandoff({
+        ...validReq,
+        calibration: { status: 'measured', umPerPx: 0.25, umPerExportedPx: 0 },
+      }),
+    ).toThrow(AppError);
+    const withCalExtras = createHandoff({
+      ...validReq,
+      calibration: {
+        status: 'measured',
+        umPerPx: 0.25,
+        renderedWidthPx: 1024,
+        renderedHeightPx: 768,
+        umPerExportedPx: 0.5,
+      },
+    });
+    expect(withCalExtras.envelope.calibration).toEqual({
+      status: 'measured',
+      umPerPx: 0.25,
+      renderedWidthPx: 1024,
+      renderedHeightPx: 768,
+      umPerExportedPx: 0.5,
+    });
   });
 
   it('P0-3: refused/meanOf/scale/cvPercent/overallQc never fabricate finite numbers or empty pass', () => {
@@ -252,6 +288,16 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(parsedRows[2]).toEqual(["'\r=1+1", '0']);
     expect(parsedRows[3]).toEqual(["' =SUM(A1:A2)", '4.2']);
     expect(parsedRows[4]).toEqual(["''=CMD()", '1']);
+
+    // Linear-time O(n) ReDoS guard on long leading spaces/quotes without formula character
+    const t0 = performance.now();
+    const longPaddedCsv = toCsv([
+      ['col'],
+      [`${' '.repeat(1000)}a`],
+      [`'${' '.repeat(1000)}a`],
+    ]);
+    expect(parseCsv(longPaddedCsv)[1]?.[0]).toBe(`${' '.repeat(1000)}a`);
+    expect(performance.now() - t0).toBeLessThan(100);
 
     // Round-trip plate CSV and TSV
     let plate = createPlate('CSV_SAFE', 'CSV Formula Safe', 24);
@@ -344,10 +390,19 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
       const mode = statSync(path.join(ws, 'Stats/ok/file.txt')).mode & 0o777;
       expect(mode).toBe(0o600);
 
-      // Symlink refusal on read and write (including EEXIST idempotence branch)
+      // Symlink refusal on read and write (including EEXIST idempotence branch and dangling file/dir symlinks)
       symlinkSync(outside, path.join(ws, 'Stats/ok/link.txt'));
       expect(() => readText(ctx, 'Stats/ok/link.txt')).toThrow(AppError);
       expect(() => writeText(ctx, 'Stats/ok/link.txt', 'secret')).toThrow(AppError);
+
+      const pwnedFile = path.join(dir, 'outside-pwned.json');
+      const pwnedDir = path.join(dir, 'outside-new-dir');
+      symlinkSync(pwnedFile, path.join(ws, 'Stats/ok/dangling.json'));
+      symlinkSync(pwnedDir, path.join(ws, 'Stats/evil_dir'));
+      expect(() => writeText(ctx, 'Stats/ok/dangling.json', '{}')).toThrow(AppError);
+      expect(() => writeText(ctx, 'Stats/evil_dir/sub/out.json', '{}')).toThrow(AppError);
+      expect(existsSync(pwnedFile)).toBe(false);
+      expect(existsSync(pwnedDir)).toBe(false);
 
       // writePlan rejects plan.files escaping Stats/
       const badPlan: EnginePlan = {
@@ -360,9 +415,11 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
       };
       expect(() => writePlan(ctx, 'Stats/ok', badPlan)).toThrow(AppError);
 
-      // engine-session resolveSafeSessionFile blocks traversal and symlinks
+      // engine-session resolveSafeSessionFile blocks traversal, live symlinks, and dangling file/dir symlinks
       expect(() => resolveSafeSessionFile(ws, '../outside.txt')).toThrow();
       expect(() => resolveSafeSessionFile(ws, 'Stats/ok/link.txt')).toThrow(/symlink/i);
+      expect(() => resolveSafeSessionFile(ws, 'Stats/ok/dangling.json')).toThrow(/symlink/i);
+      expect(() => resolveSafeSessionFile(ws, 'Stats/evil_dir/child.json')).toThrow(/symlink/i);
 
       // shims/js-host.mjs over real JSON-RPC 2.0 stdio against all 5 built worker bundles
       const workerSlugs = [
@@ -403,7 +460,16 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
             },
           },
         }),
-        JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'shutdown' }),
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'run_tool',
+          params: {
+            tool: 'validate_plate',
+            args: { platePath: 'plate.json', outDir: 'Stats/x', toString: 'evil' },
+          },
+        }),
+        JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'shutdown' }),
       ].join('\n') + '\n';
 
       const rpcRun = spawnSync(
@@ -430,6 +496,9 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
 
       const nestedUnknownResp = rpcResponses.find((r) => r.id === 3);
       expect(nestedUnknownResp?.error?.data?.code).toBe('UNKNOWN_ARGUMENT');
+
+      const protoUnknownResp = rpcResponses.find((r) => r.id === 4);
+      expect(protoUnknownResp?.error?.data?.code).toBe('UNKNOWN_ARGUMENT');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

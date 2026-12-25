@@ -230,7 +230,7 @@ function validateValueAgainstSchema(val, propSchema, label, isTopLevel = false) 
 
     if (Array.isArray(propSchema.required)) {
       for (const reqKey of propSchema.required) {
-        if (!(reqKey in val) || val[reqKey] === undefined) {
+        if (!Object.hasOwn(val, reqKey) || val[reqKey] === undefined) {
           throw new HostError(
             -32602,
             'MISSING_REQUIRED_ARGUMENT',
@@ -243,7 +243,7 @@ function validateValueAgainstSchema(val, propSchema, label, isTopLevel = false) 
 
     if (propSchema.additionalProperties === false) {
       for (const key of Object.keys(val)) {
-        const matchesNamed = key in properties;
+        const matchesNamed = Object.hasOwn(properties, key);
         const matchesPattern = patternEntries.some(([rx]) => rx.test(key));
         if (!matchesNamed && !matchesPattern) {
           const didYouMean = suggestKeys(key, validKeys);
@@ -260,7 +260,7 @@ function validateValueAgainstSchema(val, propSchema, label, isTopLevel = false) 
     for (const [key, keyValue] of Object.entries(val)) {
       if (keyValue === undefined) continue;
       const childLabel = isTopLevel ? key : `${label}.${key}`;
-      if (key in properties) {
+      if (Object.hasOwn(properties, key)) {
         validateValueAgainstSchema(keyValue, properties[key], childLabel, false);
       }
       for (const [rx, patSchema] of patternEntries) {
@@ -316,26 +316,34 @@ export function resolveWorkspacePath(targetPath, workspaceRoot) {
 
   for (let i = 0; i < parts.length; i += 1) {
     const nextPath = path.join(current, parts[i]);
-    if (fs.existsSync(nextPath)) {
-      const stat = fs.lstatSync(nextPath);
-      const real = fs.realpathSync(nextPath);
-      if (!isPathInside(canonicalRoot, real)) {
-        throw new HostError(-32003, 'PATH_TRAVERSAL', 'Symlink target escapes configured workspace root');
+    let stat;
+    try {
+      stat = fs.lstatSync(nextPath);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        const remaining = parts.slice(i);
+        const unresolved = path.resolve(current, ...remaining);
+        if (!isPathInside(canonicalRoot, unresolved)) {
+          throw new HostError(-32003, 'PATH_TRAVERSAL', 'Path escapes configured workspace root');
+        }
+        return unresolved;
       }
-      if (i === parts.length - 1 && stat.isSymbolicLink()) {
-        // Symlink inside root is permitted only if it resolves inside root; real already checked above.
-        current = real;
-      } else {
-        current = real;
-      }
-    } else {
-      const remaining = parts.slice(i);
-      const unresolved = path.resolve(current, ...remaining);
-      if (!isPathInside(canonicalRoot, unresolved)) {
-        throw new HostError(-32003, 'PATH_TRAVERSAL', 'Path escapes configured workspace root');
-      }
-      return unresolved;
+      throw err;
     }
+
+    let real;
+    try {
+      real = fs.realpathSync(nextPath);
+    } catch (err) {
+      if (stat.isSymbolicLink() || (err && err.code === 'ENOENT')) {
+        throw new HostError(-32003, 'PATH_TRAVERSAL', 'Dangling or unresolvable symlink in workspace path');
+      }
+      throw err;
+    }
+    if (!isPathInside(canonicalRoot, real)) {
+      throw new HostError(-32003, 'PATH_TRAVERSAL', 'Symlink target escapes configured workspace root');
+    }
+    current = real;
   }
 
   return current;

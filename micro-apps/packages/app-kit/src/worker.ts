@@ -71,6 +71,30 @@ function validateRelativeTarget(target: string, requireStatsPrefix: boolean): st
   return clean;
 }
 
+function assertNoSymlinkAncestors(ctx: WorkerContext, cleanRel: string): string {
+  const rootDir = path.resolve(ctx.host.resolveWorkspacePath('.'));
+  let cur = rootDir;
+  const parts = cleanRel.split('/');
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = path.join(cur, parts[i]!);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) {
+        invalid(`Refusing symlink in workspace path "${cleanRel}"`);
+      }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        invalid(`Ancestor "${parts.slice(0, i + 1).join('/')}" is not a directory`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        continue;
+      }
+      throw err;
+    }
+  }
+  return ctx.host.resolveWorkspacePath(cleanRel);
+}
+
 function readRegularFileNoFollow(filePath: string): string {
   const st = lstatSync(filePath);
   if (st.isSymbolicLink() || !st.isFile()) {
@@ -87,7 +111,7 @@ function readRegularFileNoFollow(filePath: string): string {
 
 export function readText(ctx: WorkerContext, target: string): string {
   const clean = validateRelativeTarget(target, false);
-  const resolved = ctx.host.resolveWorkspacePath(clean);
+  const resolved = assertNoSymlinkAncestors(ctx, clean);
   return readRegularFileNoFollow(resolved);
 }
 
@@ -100,15 +124,13 @@ export function readJson(ctx: WorkerContext, target: string): unknown {
   }
 }
 
-/** Write below `Stats/`, the folder these apps may write to. Symlinks are never followed and existing content is immutable. */
+/** Write below `Stats/`, the folder these apps may write to. Symlinks (live or dangling) are never followed and existing content is immutable. */
 export function writeText(ctx: WorkerContext, target: string, content: string): void {
   const clean = validateRelativeTarget(target, true);
-  const file = ctx.host.resolveWorkspacePath(clean);
-  const parent = path.dirname(file);
+  const preResolved = assertNoSymlinkAncestors(ctx, clean);
+  const parent = path.dirname(preResolved);
   mkdirSync(parent, { recursive: true });
-  if (lstatSync(parent).isSymbolicLink()) {
-    invalid('Refusing to write inside a symlinked directory');
-  }
+  const file = assertNoSymlinkAncestors(ctx, clean);
   try {
     const existing = lstatSync(file);
     if (existing.isSymbolicLink() || !existing.isFile()) {
@@ -118,8 +140,14 @@ export function writeText(ctx: WorkerContext, target: string, content: string): 
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
 
+  const noFollow = constants.O_NOFOLLOW ?? 0;
   try {
-    writeFileSync(file, content, { flag: 'wx', mode: 0o600 });
+    const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
+    try {
+      writeFileSync(fd, content, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     if (readRegularFileNoFollow(file) !== content) {

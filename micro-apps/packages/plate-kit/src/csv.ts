@@ -20,8 +20,8 @@ const VALID_READING_HEADERS = new Set([
 ]);
 
 const PLAIN_NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
-const FORMULA_PREFIX_RE = /^(?:[\t\r ]*'*)*[=+\-@\t\r]/;
-const ESCAPED_FORMULA_RE = /^'(?:[\t\r ]*'*)*[=+\-@\t\r]/;
+const FORMULA_PREFIX_RE = /^[\t\r ']*[=+\-@\t\r]/;
+const ESCAPED_FORMULA_RE = /^'[\t\r ']*[=+\-@\t\r]/;
 
 export function detectDelimiter(source: string): ',' | '\t' {
   let inQuotes = false;

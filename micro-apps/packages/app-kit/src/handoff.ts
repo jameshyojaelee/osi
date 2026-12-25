@@ -2,10 +2,16 @@ import { canonicalJson, OKABE_ITO, PLATE_MIME, plateToJson, type PlateDocument }
 import { invalid } from './errors.ts';
 import { sha256Hex, uuidV4, uuidV7 } from './hash.ts';
 
+export interface CalibrationExtras {
+  renderedWidthPx?: number;
+  renderedHeightPx?: number;
+  umPerExportedPx?: number;
+}
+
 export type Calibration =
-  | { status: 'measured'; umPerPx: number }
-  | { status: 'bound'; umPerPx: number }
-  | { status: 'refused'; umPerPx: null };
+  | ({ status: 'measured'; umPerPx: number } & CalibrationExtras)
+  | ({ status: 'bound'; umPerPx: number } & CalibrationExtras)
+  | ({ status: 'refused'; umPerPx: null } & CalibrationExtras);
 
 /** A missing scale is refused. It never becomes 1. */
 export function calibrationFrom(umPerPx: number | null | undefined): Calibration {
@@ -87,15 +93,34 @@ function validateCalibration(cal: Calibration): Calibration {
   for (const key of Object.keys(cal)) {
     if (!ALLOWED_CALIBRATION_KEYS.has(key)) invalid(`calibration has unknown field "${key}"`);
   }
+  const extras: CalibrationExtras = {};
+  if (cal.renderedWidthPx !== undefined) {
+    if (typeof cal.renderedWidthPx !== 'number' || !Number.isInteger(cal.renderedWidthPx) || cal.renderedWidthPx < 1) {
+      invalid('calibration.renderedWidthPx must be an integer >= 1');
+    }
+    extras.renderedWidthPx = cal.renderedWidthPx;
+  }
+  if (cal.renderedHeightPx !== undefined) {
+    if (typeof cal.renderedHeightPx !== 'number' || !Number.isInteger(cal.renderedHeightPx) || cal.renderedHeightPx < 1) {
+      invalid('calibration.renderedHeightPx must be an integer >= 1');
+    }
+    extras.renderedHeightPx = cal.renderedHeightPx;
+  }
+  if (cal.umPerExportedPx !== undefined) {
+    if (typeof cal.umPerExportedPx !== 'number' || !Number.isFinite(cal.umPerExportedPx) || cal.umPerExportedPx <= 0) {
+      invalid('calibration.umPerExportedPx must be a finite number above 0');
+    }
+    extras.umPerExportedPx = cal.umPerExportedPx;
+  }
   if (cal.status === 'refused') {
     if (cal.umPerPx !== null) invalid('calibration.umPerPx must be null when status is refused');
-    return { status: 'refused', umPerPx: null };
+    return { status: 'refused', umPerPx: null, ...extras };
   }
   if (cal.status === 'measured' || cal.status === 'bound') {
     if (typeof cal.umPerPx !== 'number' || !Number.isFinite(cal.umPerPx) || cal.umPerPx <= 0) {
       invalid(`calibration.umPerPx must be a finite number above 0 when status is ${cal.status}`);
     }
-    return { status: cal.status, umPerPx: cal.umPerPx };
+    return { status: cal.status, umPerPx: cal.umPerPx, ...extras };
   }
   invalid('calibration.status must be measured, bound, or refused');
 }
@@ -116,7 +141,7 @@ export function createHandoff(request: HandoffRequest): { envelope: HandoffEnvel
   if (!PAYLOAD_CONTRACTS.has(request.payloadContract)) {
     invalid(`Unsupported payloadContract "${String(request.payloadContract)}"`);
   }
-  if (typeof request.mimeType !== 'string' || !MIME_RE.test(request.mimeType)) {
+  if (typeof request.mimeType !== 'string' || request.mimeType.length > 255 || !MIME_RE.test(request.mimeType)) {
     invalid(`Invalid mimeType "${String(request.mimeType)}"`);
   }
   if (
