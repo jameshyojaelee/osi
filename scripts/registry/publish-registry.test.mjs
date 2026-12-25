@@ -7,20 +7,28 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   OSI_DETACHED_SIG_SCHEMA,
+  OSI_EXPIRY_CHECK_SCHEMA,
   OSI_R2_UPLOAD_PLAN_SCHEMA,
   OSI_TUF_SPEC_VERSION,
   assertProductionUploadKeyset,
   buildSignedRegistry,
   canonicalJson,
+  checkBundleExpiryHorizon,
+  collectPackAppEntries,
   computeRootFingerprint,
+  delegationPrefixAllowsAppIdNode,
+  delegationPrefixAllowsNode,
   executeR2UploadPlan,
   generateTufKeyset,
+  parseCliArgs,
+  parseStrictRfc3339Ms,
   refreshTimestampMetadata,
   sha256Hex,
   signEd25519Hex,
   signTufMetadata,
   verifyEd25519Hex,
   verifyPublishedBundle,
+  verifyPublishedDirectory,
 } from './publish-registry.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -51,13 +59,19 @@ test('generateTufKeyset --keygen is deterministic with seed and writes keyset fi
       assert.equal(bytes.length, 32);
     }
 
-    // Ed25519 round-trip
+    // Ed25519 round-trip & unique content-addressed keyIds across distinct seeds/rotations (P1-TUF-1)
     const msg = Buffer.from('hello-osi-tuf');
-    const kp = k1.keys['osi-targets-1'];
+    const targetsKeyId = k1.roles.targets.keyIds[0];
+    assert.match(targetsKeyId, /^osi-targets-1-[0-9a-f]{12}$/);
+    const kp = k1.keys[targetsKeyId];
     const sig = signEd25519Hex(kp.privateKeySeedHex, msg);
     assert.match(sig, /^[0-9a-f]{128}$/);
     assert.equal(verifyEd25519Hex(kp.publicKeyHex, msg, sig), true);
     assert.equal(verifyEd25519Hex(kp.publicKeyHex, Buffer.from('tampered'), sig), false);
+
+    const kOther = generateTufKeyset({ seed: 'rotated-seed-2027' });
+    const overlap = Object.keys(k1.keys).filter((id) => Object.prototype.hasOwnProperty.call(kOther.keys, id));
+    assert.deepEqual(overlap, [], 'rotated keysets must have globally unique non-colliding keyIds');
   } finally {
     fs.rmSync(dir1, { recursive: true, force: true });
     fs.rmSync(dir2, { recursive: true, force: true });
@@ -231,14 +245,16 @@ test('verifyPublishedBundle rejects tampered registry.json, duplicate keyId thre
     const targetsObj = JSON.parse(base.targetsBytes.toString('utf8'));
     targetsObj.signatures = [targetsObj.signatures[0], targetsObj.signatures[0]];
     const dupTargetsBytes = Buffer.from(canonicalJson(targetsObj), 'utf8');
+    const snapKeyId = keyset.roles.snapshot.keyIds[0];
+    const tsKeyId = keyset.roles.timestamp.keyIds[0];
     const snapObj = JSON.parse(base.snapshotBytes.toString('utf8'));
     snapObj.signed.meta['targets.json'].sha256 = sha256Hex(dupTargetsBytes);
     snapObj.signed.meta['targets.json'].length = dupTargetsBytes.length;
     snapObj.signatures = [
       {
-        keyId: 'osi-snapshot-1',
+        keyId: snapKeyId,
         sigHex: signEd25519Hex(
-          keyset.keys['osi-snapshot-1'].privateKeySeedHex,
+          keyset.keys[snapKeyId].privateKeySeedHex,
           Buffer.from(canonicalJson(snapObj.signed), 'utf8'),
         ),
       },
@@ -249,9 +265,9 @@ test('verifyPublishedBundle rejects tampered registry.json, duplicate keyId thre
     tsObj.signed.snapshot.length = reSnapBytes.length;
     tsObj.signatures = [
       {
-        keyId: 'osi-timestamp-1',
+        keyId: tsKeyId,
         sigHex: signEd25519Hex(
-          keyset.keys['osi-timestamp-1'].privateKeySeedHex,
+          keyset.keys[tsKeyId].privateKeySeedHex,
           Buffer.from(canonicalJson(tsObj.signed), 'utf8'),
         ),
       },
@@ -340,11 +356,13 @@ test('CLI --upload refuses missing --keys-dir, nonexistent dir, deterministic ke
     assert.notEqual(detRun.status, 0);
     assert.match(detRun.stderr, /deterministic/i);
 
-    // 4. Hardcoded dev-seed keyset with `deterministic` manually flipped to false
+    // 4. Hardcoded dev-seed keyset with `deterministic` manually flipped to false (strict 0600 so we hit dev-seed check)
     const spoofDir = path.join(tmp, 'spoof-keys');
     const devKeys = generateTufKeyset({ seed: 'osi-dev-ephemeral', outDir: spoofDir });
     devKeys.deterministic = false;
-    fs.writeFileSync(path.join(spoofDir, 'keyset.private.json'), JSON.stringify(devKeys, null, 2));
+    const spoofPrivPath = path.join(spoofDir, 'keyset.private.json');
+    fs.writeFileSync(spoofPrivPath, JSON.stringify(devKeys, null, 2), { mode: 0o600 });
+    fs.chmodSync(spoofPrivPath, 0o600);
     assert.throws(() => assertProductionUploadKeyset(devKeys), /hardcoded dev seed/i);
     const spoofRun = spawnSync(
       'node',
@@ -353,6 +371,18 @@ test('CLI --upload refuses missing --keys-dir, nonexistent dir, deterministic ke
     );
     assert.notEqual(spoofRun.status, 0);
     assert.match(spoofRun.stderr, /hardcoded dev seed/i);
+
+    // 5. World-readable (0644) non-deterministic private keyset MUST be rejected for --upload (P0-TUF-4)
+    const looseDir = path.join(tmp, 'loose-keys');
+    generateTufKeyset({ outDir: looseDir });
+    fs.chmodSync(path.join(looseDir, 'keyset.private.json'), 0o644);
+    const looseRun = spawnSync(
+      'node',
+      [SCRIPT_PATH, '--out-dir', outDir, '--keys-dir', looseDir, '--upload'],
+      { encoding: 'utf8', env },
+    );
+    assert.notEqual(looseRun.status, 0);
+    assert.match(looseRun.stderr, /0600|permissions/i);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -363,7 +393,7 @@ test('delegations serialize explicit terminating boolean and pin every delegated
   try {
     const keyset = generateTufKeyset({ seed: 'deleg-root-seed' });
     const pubKeyset = generateTufKeyset({ seed: 'deleg-pub-a-seed' });
-    const pubSigner = pubKeyset.keys['osi-targets-1'];
+    const pubSigner = pubKeyset.keys[pubKeyset.roles.targets.keyIds[0]];
     const nowIso = '2026-12-23T12:00:00Z';
 
     const delegations = {
@@ -554,6 +584,385 @@ test('stable root reuse, --rotate-root, and --refresh-timestamp lifecycle', () =
     );
     assert.equal(fs.readFileSync(path.join(outDir, 'tuf/4.targets.json')).equals(targetsV4Before), true);
     assert.equal(fs.readFileSync(path.join(outDir, 'tuf/4.snapshot.json')).equals(snapshotV4Before), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('P0-TUF-1 & P0-TUF-2: strict RFC3339 expiry, threshold >= 1, duplicate/omitted snapshot delegation, and target hygiene', () => {
+  assert.throws(() => parseStrictRfc3339Ms('NEVER-EXPIRES-INVALID'), /Invalid RFC 3339/);
+  assert.throws(() => parseStrictRfc3339Ms('2026-02-30T00:00:00Z'), /Out-of-range/);
+  assert.throws(() => parseStrictRfc3339Ms(''), /Invalid RFC 3339/);
+
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-p0-12-'));
+  try {
+    const keyset = generateTufKeyset({ seed: 'p0-12-seed' });
+    const pubKeyset = generateTufKeyset({ seed: 'p0-12-pub-seed' });
+    const pubSigner = pubKeyset.keys[pubKeyset.roles.targets.keyIds[0]];
+    const nowIso = '2026-12-25T12:00:00Z';
+
+    const delegations = {
+      keys: { 'pub-a-key': pubSigner.publicKeyHex },
+      roles: [
+        {
+          name: 'publisher-a',
+          keyIds: ['pub-a-key'],
+          threshold: 1,
+          prefixes: ['pub-a/'],
+          terminating: false,
+        },
+      ],
+    };
+    const delEnv = signTufMetadata(
+      {
+        specVersion: OSI_TUF_SPEC_VERSION,
+        role: 'publisher-a',
+        version: 1,
+        expires: '2027-03-25T12:00:00Z',
+        targets: {},
+        revoked: [{ appId: 'pub-a-compromised' }],
+      },
+      [{ keyId: 'pub-a-key', privateKeySeedHex: pubSigner.privateKeySeedHex }],
+    );
+
+    // Declaring a delegated role without supplying its signed metadata must fail at build time
+    assert.throws(
+      () =>
+        buildSignedRegistry({
+          packsDir: null,
+          microAppsFragment: null,
+          keyset,
+          outDir,
+          version: 1,
+          nowIso,
+          delegations,
+          delegatedTargets: {},
+        }),
+      /missing its signed delegatedTargets/i,
+    );
+
+    buildSignedRegistry({
+      packsDir: null,
+      microAppsFragment: null,
+      keyset,
+      outDir,
+      version: 1,
+      nowIso,
+      delegations,
+      delegatedTargets: { 'publisher-a': delEnv },
+    });
+
+    const load = (rel) => fs.readFileSync(path.join(outDir, rel));
+    const base = {
+      rootBytes: load('tuf/root.json'),
+      timestampBytes: load('tuf/timestamp.json'),
+      snapshotBytes: load('tuf/snapshot.json'),
+      targetsBytes: load('tuf/targets.json'),
+      delegatedTargetsBytes: { 'publisher-a': load('tuf/delegations/publisher-a.json') },
+      registryBytes: load('registry.json'),
+      detachedSigBytes: load('registry.json.sig'),
+      nowIso,
+    };
+    assert.equal(verifyPublishedBundle(base).ok, true);
+
+    const snapKey = keyset.keys[keyset.roles.snapshot.keyIds[0]];
+    const tsKey = keyset.keys[keyset.roles.timestamp.keyIds[0]];
+    const rePinSnapAndTs = (snapSignedObj, tsExpires = '2026-12-26T12:00:00Z') => {
+      const snapEnv = signTufMetadata(snapSignedObj, [snapKey]);
+      const snapBytes = Buffer.from(canonicalJson(snapEnv), 'utf8');
+      const tsEnv = signTufMetadata(
+        {
+          specVersion: OSI_TUF_SPEC_VERSION,
+          role: 'timestamp',
+          version: 2,
+          expires: tsExpires,
+          snapshot: {
+            version: snapSignedObj.version,
+            sha256: sha256Hex(snapBytes),
+            length: snapBytes.length,
+          },
+        },
+        [tsKey],
+      );
+      return {
+        snapshotBytes: snapBytes,
+        timestampBytes: Buffer.from(canonicalJson(tsEnv), 'utf8'),
+      };
+    };
+
+    // 1. Malformed expires ("NEVER-EXPIRES-INVALID") on timestamp AND root MUST throw Invalid RFC 3339
+    const badExp = rePinSnapAndTs(
+      JSON.parse(base.snapshotBytes.toString('utf8')).signed,
+      'NEVER-EXPIRES-INVALID',
+    );
+    assert.throws(
+      () =>
+        verifyPublishedBundle({
+          ...base,
+          ...badExp,
+          nowIso: '2026-12-25T13:00:00Z',
+        }),
+      /Invalid RFC 3339/,
+    );
+    const badRootExp = JSON.parse(base.rootBytes.toString('utf8'));
+    badRootExp.signed.expires = 'NEVER-EXPIRES-INVALID';
+    assert.throws(
+      () =>
+        verifyPublishedBundle({
+          ...base,
+          rootBytes: Buffer.from(canonicalJson(badRootExp), 'utf8'),
+          nowIso: '2099-01-01T00:00:00Z',
+        }),
+      /Invalid RFC 3339/,
+    );
+
+    // 2. threshold: 0 with signatures: [] on root MUST throw
+    const zeroThreshRoot = JSON.parse(base.rootBytes.toString('utf8'));
+    zeroThreshRoot.signed.roles.root.threshold = 0;
+    zeroThreshRoot.signatures = [];
+    assert.throws(
+      () =>
+        verifyPublishedBundle({
+          ...base,
+          rootBytes: Buffer.from(canonicalJson(zeroThreshRoot), 'utf8'),
+        }),
+      /Invalid TUF threshold/,
+    );
+
+    // 3. Duplicate delegated role entries ("publisher-a.json" + "delegations/publisher-a.json") MUST throw
+    const dupSnapSigned = JSON.parse(base.snapshotBytes.toString('utf8')).signed;
+    dupSnapSigned.version = 2;
+    dupSnapSigned.meta['publisher-a.json'] = {
+      ...dupSnapSigned.meta['delegations/publisher-a.json'],
+    };
+    const dupRepinned = rePinSnapAndTs(dupSnapSigned);
+    assert.throws(
+      () => verifyPublishedBundle({ ...base, ...dupRepinned }),
+      /Duplicate delegated role entry/,
+    );
+
+    // 4. Omitting declared delegated role from snapshot.meta MUST throw (P0-TUF-2)
+    const strippedSnapSigned = JSON.parse(base.snapshotBytes.toString('utf8')).signed;
+    strippedSnapSigned.version = 2;
+    delete strippedSnapSigned.meta['delegations/publisher-a.json'];
+    const strippedRepinned = rePinSnapAndTs(strippedSnapSigned);
+    assert.throws(
+      () =>
+        verifyPublishedBundle({
+          ...base,
+          ...strippedRepinned,
+          delegatedTargetsBytes: {},
+        }),
+      /Declared delegated role missing from snapshot metadata/,
+    );
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('P0-TUF-3 & P0-TUF-4: anti-rollback, corrupt timestamp fail-closed, 24h TTL cap, and symlink overwrite protection', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-p0-34-'));
+  try {
+    const outDir = path.join(tmp, 'out');
+    const keyset = generateTufKeyset({ seed: 'p0-34-seed' });
+    const nowIso = '2026-12-25T12:00:00Z';
+
+    // 1. > 24h timestamp TTL rejected by default
+    assert.throws(
+      () =>
+        buildSignedRegistry({
+          packsDir: null,
+          microAppsFragment: null,
+          keyset,
+          outDir,
+          version: 5,
+          nowIso,
+          timestampTtlHours: 8760,
+        }),
+      /exceeds maximum 24h/,
+    );
+
+    // Valid v5 build succeeds
+    buildSignedRegistry({
+      packsDir: null,
+      microAppsFragment: null,
+      keyset,
+      outDir,
+      version: 5,
+      nowIso,
+    });
+
+    // 2. Rollback v5 -> v3 MUST be rejected without mutating targets.json/snapshot.json
+    assert.throws(
+      () =>
+        buildSignedRegistry({
+          packsDir: null,
+          microAppsFragment: null,
+          keyset,
+          outDir,
+          version: 3,
+          nowIso: '2026-12-25T13:00:00Z',
+        }),
+      /Refusing targets version rollback/,
+    );
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(outDir, 'tuf/targets.json'), 'utf8')).signed.version,
+      5,
+    );
+
+    // 3. Symlink victim inside outDir MUST be refused without overwriting victim file (P0-TUF-4)
+    const victimPath = path.join(tmp, 'victim.txt');
+    fs.writeFileSync(victimPath, 'SACRED-OUTSIDE-FILE');
+    const regPath = path.join(outDir, 'registry.json');
+    fs.unlinkSync(regPath);
+    fs.symlinkSync(victimPath, regPath);
+    assert.throws(
+      () =>
+        buildSignedRegistry({
+          packsDir: null,
+          microAppsFragment: null,
+          keyset,
+          outDir,
+          version: 6,
+          nowIso: '2026-12-25T14:00:00Z',
+        }),
+      /symlink/i,
+    );
+    assert.equal(fs.readFileSync(victimPath, 'utf8'), 'SACRED-OUTSIDE-FILE');
+    fs.unlinkSync(regPath);
+
+    // 4. Corrupt/truncated existing timestamp.json MUST fail closed instead of resetting version to 0
+    fs.writeFileSync(path.join(outDir, 'tuf/timestamp.json'), '{truncated-corrupt');
+    assert.throws(
+      () =>
+        buildSignedRegistry({
+          packsDir: null,
+          microAppsFragment: null,
+          keyset,
+          outDir,
+          version: 6,
+          nowIso: '2026-12-25T14:00:00Z',
+        }),
+      /Corrupt existing timestamp metadata/,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('P1-TUF-2/3, P2-TUF-1/2 & --check-expiry-days preflight audit CLI and API', () => {
+  // Delimited non-slash prefix enforcement
+  assert.equal(delegationPrefixAllowsAppIdNode('pub', 'pub'), true);
+  assert.equal(delegationPrefixAllowsAppIdNode('pub', 'pub-tool'), true);
+  assert.equal(delegationPrefixAllowsAppIdNode('pub', 'public-core'), false);
+  assert.equal(delegationPrefixAllowsNode('pub', 'public-core/1.0.0/a.tgz', 'public-core'), false);
+
+  // CLI parser rejects boolean flag swallowing & NaN versions
+  assert.throws(() => parseCliArgs(['--upload', 'unexpected-arg']), /Unexpected positional/);
+  assert.throws(() => parseCliArgs(['--version', '0']), /positive integer/);
+  assert.throws(() => parseCliArgs(['--unknown-flag']), /Unknown CLI flag/);
+
+  // R2 upload plan rejects unsafe bucket names and flag-injection keys
+  assert.throws(
+    () => executeR2UploadPlan({ bucket: '--evil-flag', objects: [] }, { upload: false }),
+    /Invalid R2 bucket name/,
+  );
+  assert.throws(
+    () =>
+      executeR2UploadPlan(
+        {
+          bucket: 'osi-registry',
+          objects: [
+            {
+              key: '-bad-key.json',
+              localPath: '/tmp/a.json',
+              contentType: 'application/json',
+              cacheControl: 'no-cache',
+            },
+          ],
+        },
+        { upload: false },
+      ),
+    /Unsafe R2 object key/,
+  );
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-expiry-'));
+  try {
+    // Missing keyset.private.json in --keys-dir (even without --upload) fails closed without writing dev keys
+    const emptyKeysDir = path.join(tmp, 'empty-keys');
+    fs.mkdirSync(emptyKeysDir);
+    const noPrivRun = spawnSync(
+      'node',
+      [SCRIPT_PATH, '--keys-dir', emptyKeysDir, '--out-dir', path.join(tmp, 'never-built')],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(noPrivRun.status, 0);
+    assert.equal(fs.existsSync(path.join(emptyKeysDir, 'keyset.private.json')), false);
+
+    // Symlinked pack manifest rejected by collectPackAppEntries
+    const fakePacks = path.join(tmp, 'fake-packs');
+    fs.mkdirSync(path.join(fakePacks, 'evil-pack'), { recursive: true });
+    const outsideFile = path.join(tmp, 'outside.json');
+    fs.writeFileSync(outsideFile, '{}');
+    fs.symlinkSync(outsideFile, path.join(fakePacks, 'evil-pack', 'osi-app.json'));
+    assert.throws(() => collectPackAppEntries({ packsDir: fakePacks }), /symlinked/i);
+
+    // Build real bundle and run --verify + --check-expiry-days
+    const outDir = path.join(tmp, 'bundle');
+    const keyset = generateTufKeyset({ seed: 'expiry-horizon-seed' });
+    const nowIso = '2026-12-25T12:00:00Z';
+    buildSignedRegistry({
+      packsDir: null,
+      microAppsFragment: null,
+      keyset,
+      outDir,
+      version: 2,
+      nowIso,
+    });
+
+    // verifyPublishedDirectory succeeds on clean bundle
+    assert.equal(verifyPublishedDirectory({ dir: outDir, nowIso }).ok, true);
+
+    // --check-expiry-days 5 passes (snapshot=7d, targets=90d, root=365d, timestamp=24h valid)
+    const ok5 = checkBundleExpiryHorizon({ dir: outDir, minDays: 5, nowIso });
+    assert.equal(ok5.schemaVersion, OSI_EXPIRY_CHECK_SCHEMA);
+    assert.equal(ok5.ok, true);
+    assert.deepEqual(ok5.expiringRoles, []);
+
+    const cliOk = spawnSync(
+      'node',
+      [SCRIPT_PATH, '--check-expiry-days', '5', '--dir', outDir, '--now-iso', nowIso],
+      { encoding: 'utf8' },
+    );
+    assert.equal(cliOk.status, 0, cliOk.stderr);
+    assert.equal(JSON.parse(cliOk.stdout).ok, true);
+
+    // --check-expiry-days 8 flags snapshot (7d < 8d) and exits code 1
+    const cliFail8 = spawnSync(
+      'node',
+      [SCRIPT_PATH, '--check-expiry-days', '8', '--dir', outDir, '--now-iso', nowIso],
+      { encoding: 'utf8' },
+    );
+    assert.equal(cliFail8.status, 1);
+    const parsedFail8 = JSON.parse(cliFail8.stdout);
+    assert.equal(parsedFail8.ok, false);
+    assert.deepEqual(parsedFail8.expiringRoles, ['snapshot']);
+
+    // Sub-day check (--check-expiry-days 0.5 at +20h -> timestamp has 4h = 0.1667d left) exits code 1
+    const failSubDay = checkBundleExpiryHorizon({
+      dir: outDir,
+      minDays: 0.5,
+      nowIso: '2026-12-26T08:00:00Z',
+    });
+    assert.equal(failSubDay.ok, false);
+    assert.deepEqual(failSubDay.expiringRoles, ['timestamp']);
+
+    // Tampering consistent-snapshot 2.targets.json is caught by verifyPublishedDirectory / --verify
+    fs.writeFileSync(path.join(outDir, 'tuf/2.targets.json'), '{"tampered":true}');
+    assert.throws(
+      () => verifyPublishedDirectory({ dir: outDir, nowIso }),
+      /Consistent-snapshot file tuf\/2\.targets\.json differs/,
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

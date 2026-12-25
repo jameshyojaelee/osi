@@ -22,19 +22,39 @@ import { fileURLToPath } from 'node:url';
 export const OSI_TUF_SPEC_VERSION = 'osi-tuf.v1';
 export const OSI_DETACHED_SIG_SCHEMA = 'osi-detached-sig.v1';
 export const OSI_R2_UPLOAD_PLAN_SCHEMA = 'osi-r2-upload-plan.v1';
+export const OSI_EXPIRY_CHECK_SCHEMA = 'osi-tuf-expiry-check.v1';
 export const DEFAULT_REGISTRY_ORIGIN = 'https://registry.openscienceinfra.com';
 export const DEFAULT_BUNDLES_ORIGIN = 'https://bundles.openscienceinfra.com';
 export const DEFAULT_R2_BUCKET = 'osi-registry';
+export const DEFAULT_MAX_TIMESTAMP_TTL_HOURS = 24;
+export const DEFAULT_MAX_TIMESTAMP_TTL_SECS = DEFAULT_MAX_TIMESTAMP_TTL_HOURS * 3_600;
 
 const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const HARDCODED_DEV_SEEDS = ['osi-dev-ephemeral', 'osi-r2-bundles-dev'];
+const TUF_KEY_SLOTS = [
+  'osi-root-1',
+  'osi-root-2',
+  'osi-root-3',
+  'osi-targets-1',
+  'osi-targets-2',
+  'osi-targets-3',
+  'osi-snapshot-1',
+  'osi-timestamp-1',
+];
 const SAFE_ROLE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const SAFE_APP_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SAFE_APP_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
+const SAFE_R2_BUCKET_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const VALID_TIERS = new Set(['A', 'B', 'C']);
+const STRICT_RFC3339_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // -------------------------------------------------------------------------------------------------
-// RFC 8785 Canonical JSON & Crypto Primitives
+// RFC 8785 Canonical JSON, Strict RFC 3339 Timestamps, Symlink-Safe FS & Crypto Primitives
 // -------------------------------------------------------------------------------------------------
 
 /**
@@ -68,12 +88,65 @@ export function sha256Hex(data) {
   return crypto.createHash('sha256').update(data).digest('hex');
 }
 
+function daysInMonthUtc(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Strictly parse an RFC 3339 timestamp into epoch milliseconds.
+ * Rejects non-RFC3339 strings, calendar rollovers (e.g. Feb 30), and `NaN` so `Date.parse(...)`
+ * can never return `NaN` and silently bypass `>` expiry/TTL comparisons.
+ */
+export function parseStrictRfc3339Ms(value, label = 'timestamp') {
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid RFC 3339 ${label}: expected string, got ${typeof value}`);
+  }
+  const m = STRICT_RFC3339_RE.exec(value);
+  if (!m) {
+    throw new Error(`Invalid RFC 3339 ${label}: ${JSON.stringify(value)}`);
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonthUtc(year, month) ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 60
+  ) {
+    throw new Error(`Out-of-range RFC 3339 calendar fields in ${label}: ${JSON.stringify(value)}`);
+  }
+  if (m[8] !== 'Z') {
+    const offHour = Number(m[10]);
+    const offMin = Number(m[11]);
+    if (offHour > 23 || offMin > 59) {
+      throw new Error(`Out-of-range RFC 3339 timezone offset in ${label}: ${JSON.stringify(value)}`);
+    }
+  }
+  // Sub-millisecond fractional digits: normalize to 3 digits for Date.parse determinism
+  const normalized =
+    m[7] && m[7].length > 3
+      ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7].slice(0, 3)}${m[8]}`
+      : value;
+  const ms = Date.parse(normalized);
+  if (!Number.isFinite(ms)) {
+    throw new Error(`Unparseable RFC 3339 ${label}: ${JSON.stringify(value)}`);
+  }
+  return ms;
+}
+
 /** Construct a Node.js Ed25519 PrivateKeyObject from a 32-byte seed hex string. */
 function privateKeyFromSeedHex(seedHex) {
-  const seed = Buffer.from(seedHex, 'hex');
-  if (seed.length !== 32) {
+  if (typeof seedHex !== 'string' || !/^[0-9a-f]{64}$/i.test(seedHex)) {
     throw new Error('Ed25519 private seed must be 32 bytes (64 hex chars)');
   }
+  const seed = Buffer.from(seedHex, 'hex');
   return crypto.createPrivateKey({
     key: Buffer.concat([ED25519_PKCS8_PREFIX, seed]),
     format: 'der',
@@ -83,10 +156,10 @@ function privateKeyFromSeedHex(seedHex) {
 
 /** Construct a Node.js Ed25519 PublicKeyObject from a 32-byte public key hex string. */
 function publicKeyFromHex(pubkeyHex) {
-  const raw = Buffer.from(pubkeyHex, 'hex');
-  if (raw.length !== 32) {
+  if (typeof pubkeyHex !== 'string' || !/^[0-9a-f]{64}$/i.test(pubkeyHex)) {
     throw new Error('Ed25519 public key must be 32 bytes (64 hex chars)');
   }
+  const raw = Buffer.from(pubkeyHex, 'hex');
   return crypto.createPublicKey({
     key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
     format: 'der',
@@ -94,11 +167,11 @@ function publicKeyFromHex(pubkeyHex) {
   });
 }
 
-/** Derive a deterministic Ed25519 keypair from `(seed, keyId)` for reproducible dev/CI keygen. */
-export function deriveEd25519Keypair(seed, keyId) {
+/** Derive a deterministic Ed25519 keypair from `(seed, slotOrKeyId)` for reproducible dev/CI keygen. */
+export function deriveEd25519Keypair(seed, slotOrKeyId) {
   const seedBytes = crypto
     .createHash('sha256')
-    .update(`osi-tuf-ed25519-v1:${seed}:${keyId}`)
+    .update(`osi-tuf-ed25519-v1:${seed}:${slotOrKeyId}`)
     .digest();
   const privateKey = crypto.createPrivateKey({
     key: Buffer.concat([ED25519_PKCS8_PREFIX, seedBytes]),
@@ -109,7 +182,7 @@ export function deriveEd25519Keypair(seed, keyId) {
   const spki = publicKey.export({ format: 'der', type: 'spki' });
   const rawPub = spki.subarray(spki.length - 32);
   return {
-    keyId,
+    keyId: slotOrKeyId,
     publicKeyHex: rawPub.toString('hex'),
     privateKeySeedHex: seedBytes.toString('hex'),
   };
@@ -124,7 +197,12 @@ export function signEd25519Hex(privateKeySeedHex, data) {
 
 /** Verify a 128-char hex Ed25519 signature over raw bytes. */
 export function verifyEd25519Hex(publicKeyHex, data, sigHex) {
-  if (!/^[0-9a-f]{64}$/i.test(publicKeyHex) || !/^[0-9a-f]{128}$/i.test(sigHex)) {
+  if (
+    typeof publicKeyHex !== 'string' ||
+    typeof sigHex !== 'string' ||
+    !/^[0-9a-f]{64}$/i.test(publicKeyHex) ||
+    !/^[0-9a-f]{128}$/i.test(sigHex)
+  ) {
     return false;
   }
   try {
@@ -136,27 +214,133 @@ export function verifyEd25519Hex(publicKeyHex, data, sigHex) {
   }
 }
 
-function pathExistsStrict(filePath) {
+function lstatIfExists(targetPath) {
   try {
-    fs.lstatSync(filePath);
-    return true;
+    return fs.lstatSync(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return false;
+    if (err && err.code === 'ENOENT') return null;
     throw err;
   }
 }
 
+function pathExistsStrict(filePath) {
+  return lstatIfExists(filePath) !== null;
+}
+
 /**
- * Atomically write a file via unique temp file in the same directory + `chmod` + `rename`.
- * When `strictMode` is set (e.g. `0o600` for private keys), guarantees final permissions even if
- * an older file existed with looser permissions.
+ * Ensure `dirPath` exists and is a real directory (not a symlink), and ensure every relative
+ * subdirectory created beneath `rootDir` is also non-symlinked.
  */
-function writeFileAtomic(filePath, content, { mode = null, force = true } = {}) {
-  if (!force && pathExistsStrict(filePath)) {
-    throw new Error(`Refusing to overwrite existing file ${filePath}; pass --force to overwrite`);
+function ensureSafeDir(dirPath, { rootDir = null, mode = null } = {}) {
+  const existing = lstatIfExists(dirPath);
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      throw new Error(`Refusing to traverse symlinked directory: ${dirPath}`);
+    }
+    if (!existing.isDirectory()) {
+      throw new Error(`Expected directory but found non-directory: ${dirPath}`);
+    }
+  } else {
+    if (rootDir) {
+      ensureSafeDir(rootDir);
+      const rel = path.relative(rootDir, dirPath);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        throw new Error(`Path escapes output root directory: ${dirPath}`);
+      }
+      let cur = rootDir;
+      for (const seg of rel.split(path.sep).filter(Boolean)) {
+        cur = path.join(cur, seg);
+        const st = lstatIfExists(cur);
+        if (st) {
+          if (st.isSymbolicLink()) {
+            throw new Error(`Refusing to traverse symlinked subdirectory: ${cur}`);
+          }
+          if (!st.isDirectory()) {
+            throw new Error(`Expected directory but found non-directory: ${cur}`);
+          }
+        } else {
+          fs.mkdirSync(cur, mode !== null ? { mode } : undefined);
+        }
+      }
+    } else {
+      fs.mkdirSync(dirPath, mode !== null ? { recursive: true, mode } : { recursive: true });
+    }
   }
+  if (mode !== null && process.platform !== 'win32') {
+    fs.chmodSync(dirPath, mode);
+  }
+}
+
+/**
+ * Read a regular file strictly after verifying with `lstatSync` that neither the file nor any
+ * intermediate directory beneath `rootDir` (if given) is a symlink.
+ */
+function readRegularFileStrict(filePath, { rootDir = null } = {}) {
+  if (rootDir) {
+    const rootStat = lstatIfExists(rootDir);
+    if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      throw new Error(`Unsafe or missing root directory: ${rootDir}`);
+    }
+    const rel = path.relative(rootDir, filePath);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error(`Path escapes root directory: ${filePath}`);
+    }
+    const parts = rel.split(path.sep).filter(Boolean);
+    let cur = rootDir;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      cur = path.join(cur, parts[i]);
+      const dirSt = lstatIfExists(cur);
+      if (!dirSt || dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
+        throw new Error(`Refusing symlink or non-directory ancestor: ${cur}`);
+      }
+    }
+  }
+  const st = lstatIfExists(filePath);
+  if (!st) {
+    throw new Error(`Required file not found: ${filePath}`);
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing to read symlink: ${filePath}`);
+  }
+  if (!st.isFile()) {
+    throw new Error(`Expected regular file: ${filePath}`);
+  }
+  const openFlags =
+    fs.constants.O_RDONLY | (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
+  const fd = fs.openSync(filePath, openFlags);
+  try {
+    const fdStat = fs.fstatSync(fd);
+    if (!fdStat.isFile()) {
+      throw new Error(`Opened descriptor is not a regular file: ${filePath}`);
+    }
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Atomically write a file via unique temp file in the same non-symlinked directory + `chmod` + `rename`.
+ * Rejects symlinked parent directories and symlinked destination paths so an attacker or stale link
+ * inside `outDir` can NEVER redirect writes outside `outDir`.
+ */
+function writeFileAtomic(filePath, content, { mode = null, force = true, rootDir = null } = {}) {
   const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
+  ensureSafeDir(dir, { rootDir });
+
+  const existing = lstatIfExists(filePath);
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite symlink target: ${filePath}`);
+    }
+    if (!existing.isFile()) {
+      throw new Error(`Refusing to overwrite non-regular file: ${filePath}`);
+    }
+    if (!force) {
+      throw new Error(`Refusing to overwrite existing file ${filePath}; pass --force to overwrite`);
+    }
+  }
+
   const tmpPath = path.join(
     dir,
     `.${path.basename(filePath)}.tmp.${process.pid}.${crypto.randomBytes(8).toString('hex')}`,
@@ -164,11 +348,16 @@ function writeFileAtomic(filePath, content, { mode = null, force = true } = {}) 
   try {
     const writeOpts = mode !== null ? { mode, flag: 'wx' } : { flag: 'wx' };
     fs.writeFileSync(tmpPath, content, writeOpts);
-    if (mode !== null) {
+    if (mode !== null && process.platform !== 'win32') {
       fs.chmodSync(tmpPath, mode);
     }
+    // Re-check right before rename to minimize race window on platforms where rename replaces symlinks
+    const preRename = lstatIfExists(filePath);
+    if (preRename && preRename.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite symlink target: ${filePath}`);
+    }
     fs.renameSync(tmpPath, filePath);
-    if (mode !== null) {
+    if (mode !== null && process.platform !== 'win32') {
       fs.chmodSync(filePath, mode);
     }
   } catch (err) {
@@ -187,14 +376,22 @@ export function isDerivedFromDevSeed(keyset) {
     return false;
   }
   for (const devSeed of HARDCODED_DEV_SEEDS) {
+    const knownPubs = new Set();
+    const knownPrivs = new Set();
+    for (const slot of TUF_KEY_SLOTS) {
+      const derived = deriveEd25519Keypair(devSeed, slot);
+      knownPubs.add(derived.publicKeyHex.toLowerCase());
+      knownPrivs.add(derived.privateKeySeedHex.toLowerCase());
+    }
     for (const [keyId, kp] of Object.entries(keyset.keys)) {
       if (!kp || typeof kp !== 'object') continue;
-      const derived = deriveEd25519Keypair(devSeed, keyId);
+      const byKeyId = deriveEd25519Keypair(devSeed, keyId);
+      const pub = typeof kp.publicKeyHex === 'string' ? kp.publicKeyHex.toLowerCase() : '';
+      const priv =
+        typeof kp.privateKeySeedHex === 'string' ? kp.privateKeySeedHex.toLowerCase() : '';
       if (
-        (typeof kp.publicKeyHex === 'string' &&
-          kp.publicKeyHex.toLowerCase() === derived.publicKeyHex.toLowerCase()) ||
-        (typeof kp.privateKeySeedHex === 'string' &&
-          kp.privateKeySeedHex.toLowerCase() === derived.privateKeySeedHex.toLowerCase())
+        (pub && (knownPubs.has(pub) || pub === byKeyId.publicKeyHex.toLowerCase())) ||
+        (priv && (knownPrivs.has(priv) || priv === byKeyId.privateKeySeedHex.toLowerCase()))
       ) {
         return true;
       }
@@ -205,8 +402,8 @@ export function isDerivedFromDevSeed(keyset) {
 
 /**
  * Validate that a keyset (and optional CLI `--keys-dir`) is safe for `--upload`.
- * Refuses missing `--keys-dir`, missing `keyset.private.json`, deterministic test keysets,
- * and keysets derived from hardcoded dev seeds.
+ * Refuses missing `--keys-dir`, symlinked directories or private key files, group/world-accessible
+ * permissions (`> 0600` on POSIX), deterministic test keysets, and hardcoded dev-seed keysets.
  */
 export function assertProductionUploadKeyset(keyset, { keysDir } = {}) {
   if (keysDir !== undefined) {
@@ -216,12 +413,30 @@ export function assertProductionUploadKeyset(keyset, { keysDir } = {}) {
       );
     }
     const resolvedDir = path.resolve(keysDir);
-    const privPath = path.join(resolvedDir, 'keyset.private.json');
-    if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
-      throw new Error(`Refusing --upload: --keys-dir does not exist: ${resolvedDir}`);
+    const dirStat = lstatIfExists(resolvedDir);
+    if (!dirStat) {
+      throw new Error(`Refusing --upload: --keys-dir not found: ${resolvedDir}`);
     }
-    if (!fs.existsSync(privPath) || !fs.statSync(privPath).isFile()) {
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new Error(
+        `Refusing --upload: --keys-dir must be a real non-symlinked directory: ${resolvedDir}`,
+      );
+    }
+    const privPath = path.join(resolvedDir, 'keyset.private.json');
+    const privStat = lstatIfExists(privPath);
+    if (!privStat) {
       throw new Error(`Refusing --upload: keyset.private.json not found in ${resolvedDir}`);
+    }
+    if (privStat.isSymbolicLink() || !privStat.isFile()) {
+      throw new Error(
+        `Refusing --upload: keyset.private.json must be a regular non-symlinked file: ${privPath}`,
+      );
+    }
+    if (process.platform !== 'win32' && (privStat.mode & 0o077) !== 0) {
+      const octal = (privStat.mode & 0o777).toString(8).padStart(4, '0');
+      throw new Error(
+        `Refusing --upload: keyset.private.json has unsafe group/world permissions (${octal}); chmod 0600 required`,
+      );
     }
   }
   if (!keyset || typeof keyset !== 'object' || !keyset.keys || !keyset.roles) {
@@ -240,27 +455,27 @@ export function assertProductionUploadKeyset(keyset, { keysDir } = {}) {
 }
 
 /**
- * Generate a complete TUF Ed25519 keyset (2-of-3 root, 2-of-3 targets, 1-of-1 snapshot, 1-of-1 timestamp).
+ * Generate a complete TUF Ed25519 keyset (2-of-3 root, 2-of-3 targets, 1-of-1 snapshot, 1-of-1 timestamp)
+ * with content-addressed unique `keyId`s (`<slot>-<12hex-pubkey-prefix>`) so key rotations never
+ * collide on `keyId`.
  * Deterministic when `seed` is provided; cryptographically random when omitted.
  * Refuses to overwrite an existing `keyset.private.json` unless `force: true`.
  */
 export function generateTufKeyset({ seed = null, outDir = null, force = false } = {}) {
   const masterSeed = seed ?? crypto.randomBytes(32).toString('hex');
-  const keyIds = [
-    'osi-root-1',
-    'osi-root-2',
-    'osi-root-3',
-    'osi-targets-1',
-    'osi-targets-2',
-    'osi-targets-3',
-    'osi-snapshot-1',
-    'osi-timestamp-1',
-  ];
 
   const keys = {};
   const publicKeys = {};
-  for (const keyId of keyIds) {
-    const kp = deriveEd25519Keypair(masterSeed, keyId);
+  const slotToKeyId = {};
+  for (const slot of TUF_KEY_SLOTS) {
+    const raw = deriveEd25519Keypair(masterSeed, slot);
+    const keyId = `${slot}-${raw.publicKeyHex.slice(0, 12)}`;
+    const kp = {
+      keyId,
+      publicKeyHex: raw.publicKeyHex,
+      privateKeySeedHex: raw.privateKeySeedHex,
+    };
+    slotToKeyId[slot] = keyId;
     keys[keyId] = kp;
     publicKeys[keyId] = kp.publicKeyHex;
   }
@@ -269,17 +484,28 @@ export function generateTufKeyset({ seed = null, outDir = null, force = false } 
     schemaVersion: 'osi-tuf-keyset.v1',
     deterministic: seed !== null,
     roles: {
-      root: { keyIds: ['osi-root-1', 'osi-root-2', 'osi-root-3'], threshold: 2 },
-      targets: { keyIds: ['osi-targets-1', 'osi-targets-2', 'osi-targets-3'], threshold: 2 },
-      snapshot: { keyIds: ['osi-snapshot-1'], threshold: 1 },
-      timestamp: { keyIds: ['osi-timestamp-1'], threshold: 1 },
+      root: {
+        keyIds: [slotToKeyId['osi-root-1'], slotToKeyId['osi-root-2'], slotToKeyId['osi-root-3']],
+        threshold: 2,
+      },
+      targets: {
+        keyIds: [
+          slotToKeyId['osi-targets-1'],
+          slotToKeyId['osi-targets-2'],
+          slotToKeyId['osi-targets-3'],
+        ],
+        threshold: 2,
+      },
+      snapshot: { keyIds: [slotToKeyId['osi-snapshot-1']], threshold: 1 },
+      timestamp: { keyIds: [slotToKeyId['osi-timestamp-1']], threshold: 1 },
     },
     keys,
   };
 
   if (outDir) {
-    fs.mkdirSync(outDir, { recursive: true });
-    const privPath = path.join(outDir, 'keyset.private.json');
+    const resolvedOut = path.resolve(outDir);
+    ensureSafeDir(resolvedOut, { mode: 0o700 });
+    const privPath = path.join(resolvedOut, 'keyset.private.json');
     if (!force && pathExistsStrict(privPath)) {
       throw new Error(
         `Refusing to overwrite existing keyset at ${privPath}; pass --force to overwrite`,
@@ -288,20 +514,21 @@ export function generateTufKeyset({ seed = null, outDir = null, force = false } 
     writeFileAtomic(privPath, JSON.stringify(keyset, null, 2) + '\n', {
       mode: 0o600,
       force,
+      rootDir: resolvedOut,
     });
     writeFileAtomic(
-      path.join(outDir, 'keyset.public.json'),
+      path.join(resolvedOut, 'keyset.public.json'),
       JSON.stringify(
         { schemaVersion: 'osi-tuf-public-keys.v1', roles: keyset.roles, keys: publicKeys },
         null,
         2,
       ) + '\n',
-      { force: true },
+      { force: true, rootDir: resolvedOut },
     );
     writeFileAtomic(
-      path.join(outDir, 'trusted_keys.json'),
+      path.join(resolvedOut, 'trusted_keys.json'),
       JSON.stringify(buildTrustedKeysByteMap(keyset), null, 2) + '\n',
-      { force: true },
+      { force: true, rootDir: resolvedOut },
     );
   }
 
@@ -348,6 +575,15 @@ function readGitCommit(dir) {
   }
 }
 
+function assertSafeAppSlugAndVersion(id, version, sourceLabel) {
+  if (typeof id !== 'string' || !SAFE_APP_ID_RE.test(id) || id.includes('..')) {
+    throw new Error(`Invalid app id in ${sourceLabel}: ${JSON.stringify(id)}`);
+  }
+  if (typeof version !== 'string' || !SAFE_APP_VERSION_RE.test(version) || version.includes('..')) {
+    throw new Error(`Invalid app version for ${id} in ${sourceLabel}: ${JSON.stringify(version)}`);
+  }
+}
+
 /**
  * Scan `packs/*` and build strict `registry.v2` app entries conforming to `schemas/registry.v2.schema.json`.
  */
@@ -357,24 +593,52 @@ export function collectPackAppEntries({
   repoName = 'OpenScienceInfra',
   commit = null,
 } = {}) {
-  if (!packsDir || !fs.existsSync(packsDir)) return [];
+  if (!packsDir) return [];
+  const packsStat = lstatIfExists(packsDir);
+  if (!packsStat) return [];
+  if (packsStat.isSymbolicLink() || !packsStat.isDirectory()) {
+    throw new Error(`Refusing symlinked or non-directory packsDir: ${packsDir}`);
+  }
   const origin = registryOrigin.replace(/\/+$/, '');
   const resolvedCommit = commit ?? readGitCommit(path.dirname(packsDir));
   const entries = [];
 
-  const folders = fs
-    .readdirSync(packsDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
-    .map((d) => d.name)
-    .sort();
+  const dirEntries = fs.readdirSync(packsDir, { withFileTypes: true });
+  const folders = [];
+  for (const d of dirEntries) {
+    if (d.name.startsWith('.')) continue;
+    if (d.isSymbolicLink()) {
+      throw new Error(`Refusing symlinked pack directory: ${path.join(packsDir, d.name)}`);
+    }
+    if (d.isDirectory()) {
+      folders.push(d.name);
+    }
+  }
+  folders.sort();
 
   for (const folder of folders) {
     const manifestPath = path.join(packsDir, folder, 'osi-app.json');
-    if (!fs.existsSync(manifestPath)) continue;
-    const rawManifest = fs.readFileSync(manifestPath);
+    const manifestStat = lstatIfExists(manifestPath);
+    if (!manifestStat) continue;
+    if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+      throw new Error(`Refusing symlinked or non-regular pack manifest: ${manifestPath}`);
+    }
+    const rawManifest = readRegularFileStrict(manifestPath);
     const manifest = JSON.parse(rawManifest.toString('utf8'));
+    assertSafeAppSlugAndVersion(manifest.id, manifest.version, manifestPath);
+    if (!VALID_TIERS.has(manifest.tier)) {
+      throw new Error(`Invalid tier ${JSON.stringify(manifest.tier)} in ${manifestPath}`);
+    }
+
     const schemasPath = path.join(packsDir, folder, 'schemas.json');
-    const rawSchemas = fs.existsSync(schemasPath) ? fs.readFileSync(schemasPath) : rawManifest;
+    const schemasStat = lstatIfExists(schemasPath);
+    let rawSchemas = rawManifest;
+    if (schemasStat) {
+      if (schemasStat.isSymbolicLink() || !schemasStat.isFile()) {
+        throw new Error(`Refusing symlinked or non-regular pack schemas.json: ${schemasPath}`);
+      }
+      rawSchemas = readRegularFileStrict(schemasPath);
+    }
 
     const manifestSha256 = sha256Hex(rawManifest);
     const toolManifestSha256 = sha256Hex(rawSchemas);
@@ -430,11 +694,18 @@ export function collectPackAppEntries({
  * Load `micro-apps/dist/registry-fragment.json` and sanitize each entry to strict `registry.v2` schema.
  */
 export function loadMicroAppFragment(fragmentPath) {
-  if (!fragmentPath || !fs.existsSync(fragmentPath)) return [];
-  const doc = JSON.parse(fs.readFileSync(fragmentPath, 'utf8'));
+  if (!fragmentPath) return [];
+  const st = lstatIfExists(fragmentPath);
+  if (!st) return [];
+  const raw = readRegularFileStrict(fragmentPath);
+  const doc = JSON.parse(raw.toString('utf8'));
   const apps = Array.isArray(doc.apps) ? doc.apps : [];
   return apps.map((app) => {
-    const clean = {
+    assertSafeAppSlugAndVersion(app.id, app.version, fragmentPath);
+    if (!VALID_TIERS.has(app.tier)) {
+      throw new Error(`Invalid tier ${JSON.stringify(app.tier)} for ${app.id} in ${fragmentPath}`);
+    }
+    return {
       id: app.id,
       version: app.version,
       tier: app.tier,
@@ -450,7 +721,6 @@ export function loadMicroAppFragment(fragmentPath) {
       ...(app.provenance ? { provenance: app.provenance } : {}),
       revoked: Boolean(app.revoked),
     };
-    return clean;
   });
 }
 
@@ -458,12 +728,54 @@ export function loadMicroAppFragment(fragmentPath) {
 // TUF Verification (Node parity with `osi-core::tuf::TufVerifier`)
 // -------------------------------------------------------------------------------------------------
 
-function verifyThresholdNode(payloadBytes, signatures, keysMap, roleSpec) {
+function validateRoleSpecNode(roleSpec, keysMap, roleLabel = 'role') {
+  if (!roleSpec || typeof roleSpec !== 'object') {
+    throw new Error(`Missing or invalid TUF role specification for ${roleLabel}`);
+  }
+  if (!Array.isArray(roleSpec.keyIds) || roleSpec.keyIds.length === 0) {
+    throw new Error(`TUF ${roleLabel} role must list at least one keyId`);
+  }
+  if (
+    !Number.isSafeInteger(roleSpec.threshold) ||
+    roleSpec.threshold < 1 ||
+    roleSpec.threshold > roleSpec.keyIds.length
+  ) {
+    throw new Error(
+      `Invalid TUF threshold for ${roleLabel}: threshold=${roleSpec.threshold}, keyIds=${roleSpec.keyIds.length}`,
+    );
+  }
+  if (!keysMap || typeof keysMap !== 'object' || Array.isArray(keysMap)) {
+    throw new Error(`Missing keys map for ${roleLabel}`);
+  }
+  const seenKeyIds = new Set();
+  for (const keyId of roleSpec.keyIds) {
+    if (typeof keyId !== 'string' || keyId.length === 0) {
+      throw new Error(`Empty or non-string keyId in ${roleLabel} role`);
+    }
+    if (seenKeyIds.has(keyId)) {
+      throw new Error(`Duplicate keyId ${keyId} in ${roleLabel} roleSpec`);
+    }
+    seenKeyIds.add(keyId);
+    const pubHex = keysMap[keyId];
+    if (typeof pubHex !== 'string' || !/^[0-9a-f]{64}$/i.test(pubHex)) {
+      throw new Error(`Role ${roleLabel} references unknown or malformed public key: ${keyId}`);
+    }
+  }
+}
+
+function verifyThresholdNode(payloadBytes, signatures, keysMap, roleSpec, roleLabel = 'role') {
+  validateRoleSpecNode(roleSpec, keysMap, roleLabel);
+  if (!Array.isArray(signatures)) {
+    throw new Error(`Signatures for ${roleLabel} must be an array`);
+  }
+
   const authorized = new Set(roleSpec.keyIds);
   const seenIds = new Set();
   const seenPubs = new Set();
 
-  for (const sig of signatures ?? []) {
+  for (const sig of signatures) {
+    if (!sig || typeof sig !== 'object') continue;
+    if (typeof sig.keyId !== 'string' || typeof sig.sigHex !== 'string') continue;
     if (!authorized.has(sig.keyId)) continue;
     if (seenIds.has(sig.keyId)) continue;
     const pubHex = keysMap[sig.keyId];
@@ -475,21 +787,111 @@ function verifyThresholdNode(payloadBytes, signatures, keysMap, roleSpec) {
   }
   if (seenPubs.size < roleSpec.threshold) {
     throw new Error(
-      `Threshold verification failed: got ${seenPubs.size} distinct valid signatures, need ${roleSpec.threshold}`,
+      `Threshold verification failed for ${roleLabel}: got ${seenPubs.size} distinct valid signatures, need ${roleSpec.threshold}`,
     );
   }
 }
 
-function delegationPrefixAllowsAppIdNode(prefix, appId) {
+export function validateTargetPathNode(targetPath) {
   if (
+    typeof targetPath !== 'string' ||
+    targetPath.length === 0 ||
+    targetPath.startsWith('/') ||
+    targetPath.endsWith('/') ||
+    targetPath.includes('\\') ||
+    targetPath.includes('//') ||
+    CONTROL_CHAR_RE.test(targetPath)
+  ) {
+    throw new Error(`Unsafe TUF target path: ${JSON.stringify(targetPath)}`);
+  }
+  for (const seg of targetPath.split('/')) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw new Error(`Unsafe TUF target path segment in: ${JSON.stringify(targetPath)}`);
+    }
+  }
+}
+
+function validateTargetEntryNode(targetPath, entry) {
+  validateTargetPathNode(targetPath);
+  if (!entry || typeof entry !== 'object') {
+    throw new Error(`Invalid target entry for ${targetPath}`);
+  }
+  if (!Number.isSafeInteger(entry.length) || entry.length < 0) {
+    throw new Error(`Invalid target length for ${targetPath}: ${entry.length}`);
+  }
+  if (typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+    throw new Error(`Invalid lowercase SHA-256 for ${targetPath}: ${entry.sha256}`);
+  }
+  if (
+    typeof entry.appId !== 'string' ||
+    entry.appId.length === 0 ||
+    CONTROL_CHAR_RE.test(entry.appId) ||
+    typeof entry.appVersion !== 'string' ||
+    entry.appVersion.length === 0 ||
+    CONTROL_CHAR_RE.test(entry.appVersion)
+  ) {
+    throw new Error(`Invalid appId/appVersion in target ${targetPath}`);
+  }
+  if (!VALID_TIERS.has(entry.tier)) {
+    throw new Error(`Invalid tier ${JSON.stringify(entry.tier)} in target ${targetPath}`);
+  }
+}
+
+function validateSnapshotPinNode(pin, label) {
+  if (!pin || typeof pin !== 'object') {
+    throw new Error(`Missing snapshot pin for ${label}`);
+  }
+  if (!Number.isSafeInteger(pin.version) || pin.version < 1) {
+    throw new Error(`Invalid pinned version for ${label}: ${pin.version}`);
+  }
+  if (typeof pin.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(pin.sha256)) {
+    throw new Error(`Invalid pinned SHA-256 for ${label}: ${pin.sha256}`);
+  }
+  if (pin.length !== undefined && (!Number.isSafeInteger(pin.length) || pin.length < 0)) {
+    throw new Error(`Invalid pinned length for ${label}: ${pin.length}`);
+  }
+}
+
+function validateTufEnvelopeHeader(env, expectedRole) {
+  if (
+    !env ||
+    typeof env !== 'object' ||
+    !env.signed ||
+    typeof env.signed !== 'object' ||
+    !Array.isArray(env.signatures)
+  ) {
+    throw new Error(`Malformed TUF envelope for ${expectedRole}`);
+  }
+  if (env.signed.specVersion !== OSI_TUF_SPEC_VERSION) {
+    throw new Error(
+      `Unsupported TUF specVersion for ${expectedRole}: ${JSON.stringify(env.signed.specVersion)}`,
+    );
+  }
+  if (env.signed.role !== expectedRole) {
+    throw new Error(
+      `TUF role mismatch: expected ${JSON.stringify(expectedRole)}, got ${JSON.stringify(env.signed.role)}`,
+    );
+  }
+  if (!Number.isSafeInteger(env.signed.version) || env.signed.version < 1) {
+    throw new Error(`Invalid TUF version for ${expectedRole}: ${env.signed.version}`);
+  }
+  return parseStrictRfc3339Ms(env.signed.expires, `${expectedRole}.expires`);
+}
+
+export function delegationPrefixAllowsAppIdNode(prefix, appId) {
+  if (
+    typeof prefix !== 'string' ||
+    typeof appId !== 'string' ||
     !prefix ||
     prefix.startsWith('/') ||
     prefix.includes('\\') ||
     prefix.includes('..') ||
+    CONTROL_CHAR_RE.test(prefix) ||
     !appId ||
     appId.startsWith('/') ||
     appId.includes('\\') ||
-    appId.includes('..')
+    appId.includes('..') ||
+    CONTROL_CHAR_RE.test(appId)
   ) {
     return false;
   }
@@ -498,33 +900,62 @@ function delegationPrefixAllowsAppIdNode(prefix, appId) {
     if (!stem) return false;
     return appId === stem || appId.startsWith(`${stem}-`) || appId.startsWith(prefix);
   }
-  return appId.startsWith(prefix);
+  if (prefix.endsWith('-') || prefix.endsWith('.') || prefix.endsWith('_')) {
+    return appId.startsWith(prefix) && appId.length > prefix.length;
+  }
+  if (appId === prefix) return true;
+  if (!appId.startsWith(prefix)) return false;
+  const next = appId[prefix.length];
+  return next === '-' || next === '.' || next === '/' || next === '_';
 }
 
-function delegationPrefixAllowsNode(prefix, targetPath, appId) {
-  if (
-    !targetPath ||
-    targetPath.startsWith('/') ||
-    targetPath.endsWith('/') ||
-    targetPath.includes('\\') ||
-    targetPath.includes('..') ||
-    targetPath.includes('//')
-  ) {
+export function delegationPrefixAllowsNode(prefix, targetPath, appId) {
+  try {
+    validateTargetPathNode(targetPath);
+  } catch {
     return false;
   }
-  return delegationPrefixAllowsAppIdNode(prefix, appId) && targetPath.startsWith(prefix);
+  if (!delegationPrefixAllowsAppIdNode(prefix, appId)) {
+    return false;
+  }
+  if (
+    prefix.endsWith('/') ||
+    prefix.endsWith('-') ||
+    prefix.endsWith('.') ||
+    prefix.endsWith('_')
+  ) {
+    return targetPath.startsWith(prefix) && targetPath.length > prefix.length;
+  }
+  if (targetPath === prefix) return true;
+  if (!targetPath.startsWith(prefix)) return false;
+  const next = targetPath[prefix.length];
+  return next === '-' || next === '.' || next === '/' || next === '_';
 }
 
 function parseDelegatedMetaPath(metaPath) {
-  if (!metaPath || metaPath.startsWith('/') || metaPath.includes('\\') || metaPath.includes('..')) {
+  if (
+    typeof metaPath !== 'string' ||
+    !metaPath ||
+    metaPath.startsWith('/') ||
+    metaPath.includes('\\') ||
+    metaPath.includes('..') ||
+    CONTROL_CHAR_RE.test(metaPath)
+  ) {
     throw new Error(`Unsafe delegated metadata path in snapshot.meta: ${metaPath}`);
   }
-  const stripped = metaPath.startsWith('delegations/') ? metaPath.slice('delegations/'.length) : metaPath;
+  const stripped = metaPath.startsWith('delegations/')
+    ? metaPath.slice('delegations/'.length)
+    : metaPath;
   if (!stripped.endsWith('.json')) {
     throw new Error(`Delegated metadata path in snapshot.meta must end with .json: ${metaPath}`);
   }
   const roleName = stripped.slice(0, -'.json'.length);
-  if (!roleName || roleName.includes('/') || ['targets', 'root', 'snapshot', 'timestamp'].includes(roleName)) {
+  if (
+    !roleName ||
+    roleName.includes('/') ||
+    !SAFE_ROLE_NAME_RE.test(roleName) ||
+    ['targets', 'root', 'snapshot', 'timestamp'].includes(roleName)
+  ) {
     throw new Error(`Invalid delegated role path in snapshot.meta: ${metaPath}`);
   }
   return roleName;
@@ -532,7 +963,7 @@ function parseDelegatedMetaPath(metaPath) {
 
 /**
  * Verify a complete TUF metadata bundle + `registry.json` + detached `registry.json.sig`
- * + any snapshot-pinned delegated targets metadata.
+ * + any snapshot-pinned delegated targets metadata with full Rust `TufVerifier` parity.
  */
 export function verifyPublishedBundle({
   rootBytes,
@@ -542,45 +973,75 @@ export function verifyPublishedBundle({
   delegatedTargetsBytes = {},
   registryBytes,
   detachedSigBytes,
-  nowIso = new Date().toISOString(),
-  maxTimestampTtlSecs = 86_400,
+  nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  maxTimestampTtlSecs = DEFAULT_MAX_TIMESTAMP_TTL_SECS,
+  checkExpiry = true,
 }) {
-  const nowMs = Date.parse(nowIso);
-  if (Number.isNaN(nowMs)) throw new Error(`Invalid nowIso: ${nowIso}`);
+  const nowMs = parseStrictRfc3339Ms(nowIso, 'nowIso');
+  if (
+    maxTimestampTtlSecs !== null &&
+    (typeof maxTimestampTtlSecs !== 'number' ||
+      !Number.isFinite(maxTimestampTtlSecs) ||
+      maxTimestampTtlSecs <= 0)
+  ) {
+    throw new Error(`Invalid maxTimestampTtlSecs: ${maxTimestampTtlSecs}`);
+  }
 
   const root = JSON.parse(Buffer.from(rootBytes).toString('utf8'));
   const timestamp = JSON.parse(Buffer.from(timestampBytes).toString('utf8'));
   const snapshot = JSON.parse(Buffer.from(snapshotBytes).toString('utf8'));
   const targets = JSON.parse(Buffer.from(targetsBytes).toString('utf8'));
 
-  // 1. Root self-signatures & expiry
+  // 1. Root schema, role definitions, self-signatures & expiry
+  const rootExpiresMs = validateTufEnvelopeHeader(root, 'root');
+  if (root.signed.consistentSnapshot !== true) {
+    throw new Error('Root metadata must enable consistentSnapshot: true');
+  }
+  if (!root.signed.roles || typeof root.signed.roles !== 'object') {
+    throw new Error('Root metadata missing roles definition');
+  }
+  for (const rName of ['root', 'targets', 'snapshot', 'timestamp']) {
+    validateRoleSpecNode(root.signed.roles[rName], root.signed.keys, rName);
+  }
   verifyThresholdNode(
     Buffer.from(canonicalJson(root.signed), 'utf8'),
     root.signatures,
     root.signed.keys,
     root.signed.roles.root,
+    'root',
   );
-  if (nowMs > Date.parse(root.signed.expires)) throw new Error('Root metadata expired');
+  if (checkExpiry && nowMs > rootExpiresMs) throw new Error('Root metadata expired');
 
-  // 2. Timestamp signatures, expiry & TTL cap
+  // 2. Timestamp schema, signatures, expiry & TTL cap
+  const tsExpiresMs = validateTufEnvelopeHeader(timestamp, 'timestamp');
+  validateSnapshotPinNode(timestamp.signed.snapshot, 'timestamp.snapshot');
   verifyThresholdNode(
     Buffer.from(canonicalJson(timestamp.signed), 'utf8'),
     timestamp.signatures,
     root.signed.keys,
     root.signed.roles.timestamp,
+    'timestamp',
   );
-  const tsExpiresMs = Date.parse(timestamp.signed.expires);
-  if (nowMs > tsExpiresMs) throw new Error('Timestamp metadata expired');
-  if (maxTimestampTtlSecs !== null && tsExpiresMs - nowMs > maxTimestampTtlSecs * 1000) {
+  if (checkExpiry && nowMs > tsExpiresMs) throw new Error('Timestamp metadata expired');
+  if (
+    checkExpiry &&
+    maxTimestampTtlSecs !== null &&
+    tsExpiresMs - nowMs > maxTimestampTtlSecs * 1000
+  ) {
     throw new Error('Timestamp expiry exceeds maximum allowed TTL');
   }
 
-  // 3. Snapshot pin, signatures & expiry
+  // 3. Snapshot schema, pin, signatures & expiry
+  const snapExpiresMs = validateTufEnvelopeHeader(snapshot, 'snapshot');
+  if (!snapshot.signed.meta || typeof snapshot.signed.meta !== 'object' || Array.isArray(snapshot.signed.meta)) {
+    throw new Error('Snapshot metadata missing meta map');
+  }
   const snapBuf = Buffer.from(snapshotBytes);
   if (
     snapshot.signed.version !== timestamp.signed.snapshot.version ||
     sha256Hex(snapBuf) !== timestamp.signed.snapshot.sha256 ||
-    (timestamp.signed.snapshot.length !== undefined && snapBuf.length !== timestamp.signed.snapshot.length)
+    (timestamp.signed.snapshot.length !== undefined &&
+      snapBuf.length !== timestamp.signed.snapshot.length)
   ) {
     throw new Error('Snapshot metadata does not match timestamp pin');
   }
@@ -589,42 +1050,92 @@ export function verifyPublishedBundle({
     snapshot.signatures,
     root.signed.keys,
     root.signed.roles.snapshot,
+    'snapshot',
   );
-  if (nowMs > Date.parse(snapshot.signed.expires)) throw new Error('Snapshot metadata expired');
+  if (checkExpiry && nowMs > snapExpiresMs) throw new Error('Snapshot metadata expired');
 
-  // 4. Targets pin, signatures & expiry
+  // 4. Targets schema, pin, target entries, signatures & expiry
+  const targetsExpiresMs = validateTufEnvelopeHeader(targets, 'targets');
   const targetsBuf = Buffer.from(targetsBytes);
   const targetsPin = snapshot.signed.meta['targets.json'];
+  validateSnapshotPinNode(targetsPin, 'snapshot.meta[targets.json]');
   if (
-    !targetsPin ||
     targets.signed.version !== targetsPin.version ||
     sha256Hex(targetsBuf) !== targetsPin.sha256 ||
     (targetsPin.length !== undefined && targetsBuf.length !== targetsPin.length)
   ) {
     throw new Error('Targets metadata does not match snapshot pin');
   }
+  if (!targets.signed.targets || typeof targets.signed.targets !== 'object' || Array.isArray(targets.signed.targets)) {
+    throw new Error('Targets metadata missing targets map');
+  }
+  for (const [tPath, entry] of Object.entries(targets.signed.targets)) {
+    validateTargetEntryNode(tPath, entry);
+  }
+  if (targets.signed.delegations !== undefined) {
+    const del = targets.signed.delegations;
+    if (!del || typeof del !== 'object' || !Array.isArray(del.roles)) {
+      throw new Error('Malformed targets.delegations definition');
+    }
+    const seenRoleNames = new Set();
+    for (const r of del.roles) {
+      if (
+        !r ||
+        typeof r.name !== 'string' ||
+        !SAFE_ROLE_NAME_RE.test(r.name) ||
+        ['root', 'targets', 'snapshot', 'timestamp'].includes(r.name)
+      ) {
+        throw new Error(`Invalid delegated role name: ${JSON.stringify(r?.name)}`);
+      }
+      if (seenRoleNames.has(r.name)) {
+        throw new Error(`Duplicate delegated role declaration: ${r.name}`);
+      }
+      seenRoleNames.add(r.name);
+      validateRoleSpecNode({ keyIds: r.keyIds, threshold: r.threshold }, del.keys, r.name);
+      if (!Array.isArray(r.prefixes) || r.prefixes.length === 0) {
+        throw new Error(`Delegated role ${r.name} must declare at least one prefix`);
+      }
+    }
+  }
   verifyThresholdNode(
     Buffer.from(canonicalJson(targets.signed), 'utf8'),
     targets.signatures,
     root.signed.keys,
     root.signed.roles.targets,
+    'targets',
   );
-  if (nowMs > Date.parse(targets.signed.expires)) throw new Error('Targets metadata expired');
+  if (checkExpiry && nowMs > targetsExpiresMs) throw new Error('Targets metadata expired');
 
-  // 4b. Verify EVERY delegated metadata file pinned in snapshot.meta (completeness check)
+  // 4b. Verify EVERY delegated metadata file pinned in snapshot.meta AND enforce uniqueness +
+  //     completeness against `targets.signed.delegations.roles`.
   const suppliedDelegated = delegatedTargetsBytes ?? {};
   const verifiedDelegatedKeys = new Set();
+  const seenDelegatedRoles = new Set();
+  const delegatedExpiries = {};
+
   for (const [metaPath, pin] of Object.entries(snapshot.signed.meta)) {
     if (metaPath === 'targets.json') continue;
+    validateSnapshotPinNode(pin, `snapshot.meta[${metaPath}]`);
     const roleName = parseDelegatedMetaPath(metaPath);
-    const rawDelegated = suppliedDelegated[roleName] ?? suppliedDelegated[metaPath];
+    if (seenDelegatedRoles.has(roleName)) {
+      throw new Error(`Duplicate delegated role entry pinned in snapshot metadata: ${roleName}`);
+    }
+    seenDelegatedRoles.add(roleName);
+
+    const hasByRole = Object.prototype.hasOwnProperty.call(suppliedDelegated, roleName);
+    const hasByPath = Object.prototype.hasOwnProperty.call(suppliedDelegated, metaPath);
+    const rawDelegated = hasByRole
+      ? suppliedDelegated[roleName]
+      : hasByPath
+        ? suppliedDelegated[metaPath]
+        : null;
     if (!rawDelegated) {
       throw new Error(`Snapshot-pinned delegated targets metadata missing from bundle: ${metaPath}`);
     }
     const delBuf = Buffer.from(rawDelegated);
     const delObj = JSON.parse(delBuf.toString('utf8'));
+    const delExpiresMs = validateTufEnvelopeHeader(delObj, roleName);
     if (
-      delObj.signed.role !== roleName ||
       delObj.signed.version !== pin.version ||
       sha256Hex(delBuf) !== pin.sha256 ||
       (pin.length !== undefined && delBuf.length !== pin.length)
@@ -640,22 +1151,43 @@ export function verifyPublishedBundle({
       delObj.signatures,
       targets.signed.delegations.keys,
       { keyIds: roleDef.keyIds, threshold: roleDef.threshold },
+      `delegated:${roleName}`,
     );
-    if (nowMs > Date.parse(delObj.signed.expires)) {
+    if (checkExpiry && nowMs > delExpiresMs) {
       throw new Error(`Delegated targets metadata expired: ${roleName}`);
     }
     for (const [tPath, entry] of Object.entries(delObj.signed.targets ?? {})) {
+      validateTargetEntryNode(tPath, entry);
       if (!roleDef.prefixes.some((p) => delegationPrefixAllowsNode(p, tPath, entry.appId))) {
         throw new Error(`Delegated target violates prefix restriction: ${roleName} -> ${tPath}`);
       }
     }
     for (const rev of delObj.signed.revoked ?? []) {
-      if (!roleDef.prefixes.some((p) => delegationPrefixAllowsAppIdNode(p, rev.appId))) {
-        throw new Error(`Delegated revocation violates prefix restriction: ${roleName} -> ${rev.appId}`);
+      if (
+        !rev ||
+        typeof rev.appId !== 'string' ||
+        !roleDef.prefixes.some((p) => delegationPrefixAllowsAppIdNode(p, rev.appId))
+      ) {
+        throw new Error(
+          `Delegated revocation violates prefix restriction: ${roleName} -> ${rev?.appId}`,
+        );
       }
     }
-    verifiedDelegatedKeys.add(suppliedDelegated[roleName] ? roleName : metaPath);
+    delegatedExpiries[roleName] = {
+      version: delObj.signed.version,
+      expires: delObj.signed.expires,
+      expiresMs: delExpiresMs,
+    };
+    verifiedDelegatedKeys.add(hasByRole ? roleName : metaPath);
   }
+
+  // Enforce completeness: every role declared in `targets.delegations.roles` MUST appear in `snapshot.meta`.
+  for (const declared of targets.signed.delegations?.roles ?? []) {
+    if (!seenDelegatedRoles.has(declared.name)) {
+      throw new Error(`Declared delegated role missing from snapshot metadata: ${declared.name}`);
+    }
+  }
+
   for (const suppliedKey of Object.keys(suppliedDelegated)) {
     if (!verifiedDelegatedKeys.has(suppliedKey)) {
       throw new Error(`Delegated targets file is not pinned in snapshot metadata: ${suppliedKey}`);
@@ -663,6 +1195,7 @@ export function verifyPublishedBundle({
   }
 
   // 5. Verify registry.json inside targets.json + registry.v2 inline signing + detached registry.json.sig
+  let registryExpiryInfo = null;
   if (registryBytes) {
     const regBuf = Buffer.from(registryBytes);
     const regPin = targets.signed.targets['registry.json'];
@@ -673,6 +1206,22 @@ export function verifyPublishedBundle({
     const regDoc = JSON.parse(regBuf.toString('utf8'));
     if (regDoc.schemaVersion !== 'registry.v2') {
       throw new Error(`Unexpected registry schemaVersion: ${regDoc.schemaVersion}`);
+    }
+    if (
+      !regDoc.signing ||
+      typeof regDoc.signing !== 'object' ||
+      regDoc.signing.targetsVersion !== targets.signed.version
+    ) {
+      throw new Error(
+        `registry.json signing.targetsVersion (${regDoc.signing?.targetsVersion}) does not match TUF targets.version (${targets.signed.version})`,
+      );
+    }
+    const regExpiresMs = parseStrictRfc3339Ms(
+      regDoc.signing.expiresIso,
+      'registry.signing.expiresIso',
+    );
+    if (checkExpiry && nowMs > regExpiresMs) {
+      throw new Error('registry.json signing metadata expired');
     }
     const registryTargetsPayload = Buffer.from(
       canonicalJson({
@@ -687,18 +1236,31 @@ export function verifyPublishedBundle({
       regDoc.signing.signatures,
       root.signed.keys,
       root.signed.roles.targets,
+      'registry.signing',
     );
+    registryExpiryInfo = {
+      version: regDoc.signing.targetsVersion,
+      expires: regDoc.signing.expiresIso,
+      expiresMs: regExpiresMs,
+    };
 
     if (detachedSigBytes) {
       const detached = JSON.parse(Buffer.from(detachedSigBytes).toString('utf8'));
       if (
         detached.schemaVersion !== OSI_DETACHED_SIG_SCHEMA ||
+        detached.file !== 'registry.json' ||
         detached.length !== regBuf.length ||
         detached.sha256 !== sha256Hex(regBuf)
       ) {
-        throw new Error('Detached registry.json.sig digest/length mismatch');
+        throw new Error('Detached registry.json.sig schema/file/digest/length mismatch');
       }
-      verifyThresholdNode(regBuf, detached.signatures, root.signed.keys, root.signed.roles.targets);
+      verifyThresholdNode(
+        regBuf,
+        detached.signatures,
+        root.signed.keys,
+        root.signed.roles.targets,
+        'registry.json.sig',
+      );
     }
   }
 
@@ -710,7 +1272,213 @@ export function verifyPublishedBundle({
     snapshotVersion: snapshot.signed.version,
     targetsVersion: targets.signed.version,
     targetCount: Object.keys(targets.signed.targets).length,
-    delegatedCount: verifiedDelegatedKeys.size,
+    delegatedCount: seenDelegatedRoles.size,
+    expiries: {
+      root: { version: root.signed.version, expires: root.signed.expires, expiresMs: rootExpiresMs },
+      timestamp: {
+        version: timestamp.signed.version,
+        expires: timestamp.signed.expires,
+        expiresMs: tsExpiresMs,
+      },
+      snapshot: {
+        version: snapshot.signed.version,
+        expires: snapshot.signed.expires,
+        expiresMs: snapExpiresMs,
+      },
+      targets: {
+        version: targets.signed.version,
+        expires: targets.signed.expires,
+        expiresMs: targetsExpiresMs,
+      },
+      delegated: delegatedExpiries,
+      ...(registryExpiryInfo ? { registry: registryExpiryInfo } : {}),
+    },
+  };
+}
+
+/**
+ * Verify an on-disk published registry directory, including symlink checks, cryptographic TUF
+ * verification, consistent-snapshot immutable copies (`<v>.root.json`, `<v>.targets.json`,
+ * `<v>.snapshot.json`, `delegations/<v>.<role>.json`), `root.fingerprint.txt`, and `trusted_keys.json`.
+ */
+export function verifyPublishedDirectory({
+  dir,
+  nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  maxTimestampTtlSecs = DEFAULT_MAX_TIMESTAMP_TTL_SECS,
+  checkExpiry = true,
+}) {
+  if (!dir) throw new Error('dir is required');
+  const resolvedDir = path.resolve(dir);
+  const rootBytes = readRegularFileStrict(path.join(resolvedDir, 'tuf', 'root.json'), {
+    rootDir: resolvedDir,
+  });
+  const timestampBytes = readRegularFileStrict(path.join(resolvedDir, 'tuf', 'timestamp.json'), {
+    rootDir: resolvedDir,
+  });
+  const snapshotBytes = readRegularFileStrict(path.join(resolvedDir, 'tuf', 'snapshot.json'), {
+    rootDir: resolvedDir,
+  });
+  const targetsBytes = readRegularFileStrict(path.join(resolvedDir, 'tuf', 'targets.json'), {
+    rootDir: resolvedDir,
+  });
+  const registryBytes = readRegularFileStrict(path.join(resolvedDir, 'registry.json'), {
+    rootDir: resolvedDir,
+  });
+  const detachedSigBytes = readRegularFileStrict(path.join(resolvedDir, 'registry.json.sig'), {
+    rootDir: resolvedDir,
+  });
+
+  const snapObj = JSON.parse(snapshotBytes.toString('utf8'));
+  const delegatedTargetsBytes = {};
+  for (const metaPath of Object.keys(snapObj?.signed?.meta ?? {})) {
+    if (metaPath === 'targets.json') continue;
+    const roleName = parseDelegatedMetaPath(metaPath);
+    const delPath = path.join(resolvedDir, 'tuf', metaPath);
+    if (pathExistsStrict(delPath)) {
+      delegatedTargetsBytes[roleName] = readRegularFileStrict(delPath, { rootDir: resolvedDir });
+    }
+  }
+
+  const verified = verifyPublishedBundle({
+    rootBytes,
+    timestampBytes,
+    snapshotBytes,
+    targetsBytes,
+    delegatedTargetsBytes,
+    registryBytes,
+    detachedSigBytes,
+    nowIso,
+    maxTimestampTtlSecs,
+    checkExpiry,
+  });
+
+  // Consistent-snapshot parity checks
+  const consistentPairs = [
+    [`tuf/${verified.rootVersion}.root.json`, rootBytes],
+    [`tuf/${verified.targetsVersion}.targets.json`, targetsBytes],
+    [`tuf/${verified.snapshotVersion}.snapshot.json`, snapshotBytes],
+  ];
+  for (const [roleName, info] of Object.entries(verified.expiries.delegated)) {
+    consistentPairs.push([
+      `tuf/delegations/${info.version}.${roleName}.json`,
+      delegatedTargetsBytes[roleName],
+    ]);
+  }
+  for (const [relPath, expectedBuf] of consistentPairs) {
+    const verBuf = readRegularFileStrict(path.join(resolvedDir, relPath), { rootDir: resolvedDir });
+    if (!verBuf.equals(expectedBuf)) {
+      throw new Error(`Consistent-snapshot file ${relPath} differs from unversioned metadata`);
+    }
+  }
+
+  // root.fingerprint.txt parity
+  const fpText = readRegularFileStrict(path.join(resolvedDir, 'root.fingerprint.txt'), {
+    rootDir: resolvedDir,
+  })
+    .toString('utf8')
+    .trim();
+  if (fpText !== verified.rootFingerprint) {
+    throw new Error(
+      `root.fingerprint.txt (${fpText}) does not match active root.json fingerprint (${verified.rootFingerprint})`,
+    );
+  }
+
+  // trusted_keys.json parity against active root targets role
+  const rootObj = JSON.parse(rootBytes.toString('utf8'));
+  const expectedTrusted = {};
+  for (const keyId of rootObj.signed.roles.targets.keyIds) {
+    expectedTrusted[keyId] = Array.from(Buffer.from(rootObj.signed.keys[keyId], 'hex'));
+  }
+  const actualTrusted = JSON.parse(
+    readRegularFileStrict(path.join(resolvedDir, 'trusted_keys.json'), {
+      rootDir: resolvedDir,
+    }).toString('utf8'),
+  );
+  if (canonicalJson(actualTrusted) !== canonicalJson(expectedTrusted)) {
+    throw new Error('trusted_keys.json does not match active root.json targets keys');
+  }
+
+  return verified;
+}
+
+/**
+ * Preflight expiry-horizon audit (`--check-expiry-days <N>`):
+ * Cryptographically verifies the published bundle on disk and inspects remaining lifetime for
+ * `root`, `targets`, `snapshot`, `timestamp`, all delegated roles, and `registry.json`.
+ *
+ * Note on `timestamp.json`: TUF freeze-protection caps `timestamp` TTL at 24h (`1` day). Therefore,
+ * for multi-day ceremony checks (`minDays > 1`), `timestamp` is required to be currently valid
+ * (`remainingMs >= 0`) unless `includeTimestampHorizon: true` is requested; when `minDays <= 1`
+ * (sub-day heartbeat checks, e.g. `0.5` days = 12h), `timestamp` is checked against `minDays` too.
+ */
+export function checkBundleExpiryHorizon({
+  dir,
+  minDays = 14,
+  nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  includeTimestampHorizon = false,
+} = {}) {
+  if (typeof minDays !== 'number' || !Number.isFinite(minDays) || minDays < 0) {
+    throw new Error(`minDays must be a finite non-negative number, got ${minDays}`);
+  }
+  const nowMs = parseStrictRfc3339Ms(nowIso, 'nowIso');
+  const verified = verifyPublishedDirectory({
+    dir,
+    nowIso,
+    maxTimestampTtlSecs: null,
+    checkExpiry: false,
+  });
+
+  const entries = [
+    { role: 'root', ...verified.expiries.root, isHeartbeat: false },
+    { role: 'targets', ...verified.expiries.targets, isHeartbeat: false },
+    { role: 'snapshot', ...verified.expiries.snapshot, isHeartbeat: false },
+    { role: 'timestamp', ...verified.expiries.timestamp, isHeartbeat: true },
+  ];
+  for (const [roleName, info] of Object.entries(verified.expiries.delegated)) {
+    entries.push({ role: `delegations/${roleName}`, ...info, isHeartbeat: false });
+  }
+  if (verified.expiries.registry) {
+    entries.push({ role: 'registry.json', ...verified.expiries.registry, isHeartbeat: false });
+  }
+
+  const roles = [];
+  const expiringRoles = [];
+  for (const item of entries) {
+    const remainingMs = item.expiresMs - nowMs;
+    const remainingHours = Number((remainingMs / 3_600_000).toFixed(4));
+    const remainingDays = Number((remainingMs / 86_400_000).toFixed(4));
+    const requiredMinDays =
+      item.isHeartbeat && !includeTimestampHorizon && minDays > 1 ? 0 : minDays;
+    const requiredMinMs = requiredMinDays * 86_400_000;
+    const expired = remainingMs < 0;
+    const ok = !expired && remainingMs >= requiredMinMs;
+    if (!ok) {
+      expiringRoles.push(item.role);
+    }
+    roles.push({
+      role: item.role,
+      version: item.version,
+      expires: item.expires,
+      remainingHours,
+      remainingDays,
+      requiredMinDays,
+      expired,
+      ok,
+    });
+  }
+
+  return {
+    schemaVersion: OSI_EXPIRY_CHECK_SCHEMA,
+    ok: expiringRoles.length === 0,
+    minDays,
+    nowIso,
+    rootVersion: verified.rootVersion,
+    rootFingerprint: verified.rootFingerprint,
+    targetsVersion: verified.targetsVersion,
+    snapshotVersion: verified.snapshotVersion,
+    timestampVersion: verified.timestampVersion,
+    expiringRoles,
+    roles,
   };
 }
 
@@ -719,15 +1487,32 @@ export function verifyPublishedBundle({
 // -------------------------------------------------------------------------------------------------
 
 function addSecondsIso(baseIso, seconds) {
-  const ms = Date.parse(baseIso);
-  if (Number.isNaN(ms)) throw new Error(`Invalid base ISO timestamp: ${baseIso}`);
-  return new Date(ms + seconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error(`TTL/expiry duration must be a finite positive number of seconds, got ${seconds}`);
+  }
+  const ms = parseStrictRfc3339Ms(baseIso, 'baseIso');
+  return new Date(ms + Math.round(seconds * 1000)).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function assertPositiveFiniteNumber(val, name) {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+    throw new Error(`${name} must be a finite positive number, got ${val}`);
+  }
+}
+
+function assertTimestampTtlHoursAllowed(timestampTtlHours, allowLongTimestampTtl) {
+  assertPositiveFiniteNumber(timestampTtlHours, 'timestampTtlHours');
+  if (!allowLongTimestampTtl && timestampTtlHours > DEFAULT_MAX_TIMESTAMP_TTL_HOURS) {
+    throw new Error(
+      `timestampTtlHours (${timestampTtlHours}) exceeds maximum ${DEFAULT_MAX_TIMESTAMP_TTL_HOURS}h TUF freeze-protection cap; pass allowLongTimestampTtl: true / --allow-long-timestamp-ttl to override`,
+    );
+  }
 }
 
 function normalizeUrlToTargetPath(url, fallback) {
   try {
     const parsed = new URL(url);
-    const clean = parsed.pathname.replace(/^\/+/, '');
+    const clean = decodeURIComponent(parsed.pathname).replace(/^\/+/, '');
     return clean || fallback;
   } catch {
     return fallback;
@@ -735,6 +1520,7 @@ function normalizeUrlToTargetPath(url, fallback) {
 }
 
 function selectAuthorizedSigners(keyset, roleSpec, trustedKeysMap, roleLabel) {
+  validateRoleSpecNode(roleSpec, trustedKeysMap, roleLabel);
   const signers = [];
   const seenPubs = new Set();
   for (const keyId of roleSpec.keyIds) {
@@ -744,7 +1530,7 @@ function selectAuthorizedSigners(keyset, roleSpec, trustedKeysMap, roleLabel) {
     if (kp.publicKeyHex.toLowerCase() !== expectedPub.toLowerCase()) continue;
     if (seenPubs.has(expectedPub.toLowerCase())) continue;
     seenPubs.add(expectedPub.toLowerCase());
-    signers.push(kp);
+    signers.push({ ...kp, keyId });
     if (signers.length >= roleSpec.threshold) break;
   }
   if (signers.length < roleSpec.threshold) {
@@ -769,17 +1555,34 @@ function normalizeDelegations(delegations) {
   };
 }
 
+function readExistingSignedVersionStrict(filePath, roleName, rootDir) {
+  if (!pathExistsStrict(filePath)) return null;
+  const raw = readRegularFileStrict(filePath, { rootDir });
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch (err) {
+    throw new Error(
+      `Corrupt existing ${roleName} metadata at ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const v = parsed?.signed?.version;
+  if (!Number.isSafeInteger(v) || v < 1) {
+    throw new Error(`Invalid signed.version in existing ${roleName} metadata at ${filePath}: ${v}`);
+  }
+  return { version: v, bytes: raw, parsed };
+}
+
 /**
  * Build canonical `registry.json`, detached `registry.json.sig`, full TUF metadata
  * (`root.json`, `targets.json`, `snapshot.json`, `timestamp.json` + consistent-snapshot copies),
  * `trusted_keys.json`, and `r2-upload-manifest.json`.
  *
- * Root lifecycle guarantees:
- * - If an existing signed `root.json` exists in `outDir/tuf/root.json` (or `existingRootPath`)
- *   and `rotateRoot` is false, reuses that exact signed `root.json` byte-for-byte and keeps
- *   `tuf/<v>.root.json` immutable.
- * - When `rotateRoot: true`, increments `rootVersion` (`v -> v + 1`), signs with BOTH old and
- *   new root thresholds, writes `tuf/<v+1>.root.json`, and keeps `tuf/<v>.root.json` untouched.
+ * Root & version lifecycle guarantees:
+ * - Rejects symlinked `outDir` / `tuf` / destination files and writes every file atomically.
+ * - Enforces monotonic anti-rollback against existing `tuf/targets.json`, `tuf/snapshot.json`,
+ *   and `tuf/timestamp.json` (failing closed if any prior file is corrupt).
+ * - Enforces `timestampTtlHours <= 24` by default (matching Rust `TufVerifier::default()`).
  */
 export function buildSignedRegistry({
   packsDir = path.join(REPO_ROOT, 'packs'),
@@ -796,7 +1599,8 @@ export function buildSignedRegistry({
   rootExpiryDays = 365,
   targetsExpiryDays = 90,
   snapshotExpiryDays = 7,
-  timestampTtlHours = 24,
+  timestampTtlHours = DEFAULT_MAX_TIMESTAMP_TTL_HOURS,
+  allowLongTimestampTtl = false,
   revoked = [],
   delegations = null,
   delegatedTargets = null,
@@ -808,16 +1612,54 @@ export function buildSignedRegistry({
   if (!Number.isSafeInteger(version) || version < 1) {
     throw new Error(`version must be a positive integer, got ${version}`);
   }
+  const nowMs = parseStrictRfc3339Ms(nowIso, 'nowIso');
+  assertPositiveFiniteNumber(rootExpiryDays, 'rootExpiryDays');
+  assertPositiveFiniteNumber(targetsExpiryDays, 'targetsExpiryDays');
+  assertPositiveFiniteNumber(snapshotExpiryDays, 'snapshotExpiryDays');
+  assertTimestampTtlHoursAllowed(timestampTtlHours, allowLongTimestampTtl);
+  if (!SAFE_R2_BUCKET_RE.test(r2Bucket)) {
+    throw new Error(`Invalid R2 bucket name: ${JSON.stringify(r2Bucket)}`);
+  }
 
-  fs.mkdirSync(outDir, { recursive: true });
-  const tufDir = path.join(outDir, 'tuf');
-  fs.mkdirSync(tufDir, { recursive: true });
+  const resolvedOutDir = path.resolve(outDir);
+  ensureSafeDir(resolvedOutDir);
+  const tufDir = path.join(resolvedOutDir, 'tuf');
+  ensureSafeDir(tufDir, { rootDir: resolvedOutDir });
+
+  // Monotonic anti-rollback preflight against existing targets.json, snapshot.json, timestamp.json
+  const existingTargets = readExistingSignedVersionStrict(
+    path.join(tufDir, 'targets.json'),
+    'targets',
+    resolvedOutDir,
+  );
+  if (existingTargets && version < existingTargets.version) {
+    throw new Error(
+      `Refusing targets version rollback: requested version=${version} < existing targets.version=${existingTargets.version}`,
+    );
+  }
+  const existingSnapshot = readExistingSignedVersionStrict(
+    path.join(tufDir, 'snapshot.json'),
+    'snapshot',
+    resolvedOutDir,
+  );
+  if (existingSnapshot && version < existingSnapshot.version) {
+    throw new Error(
+      `Refusing snapshot version rollback: requested version=${version} < existing snapshot.version=${existingSnapshot.version}`,
+    );
+  }
+  const existingTimestamp = readExistingSignedVersionStrict(
+    path.join(tufDir, 'timestamp.json'),
+    'timestamp',
+    resolvedOutDir,
+  );
+  const prevTimestampVersion = existingTimestamp ? existingTimestamp.version : 0;
 
   // 1. Collect & deduplicate apps from packs/ + micro-apps fragment + any caller-provided apps
   const packApps = packsDir ? collectPackAppEntries({ packsDir, registryOrigin }) : [];
   const microApps = microAppsFragment ? loadMicroAppFragment(microAppsFragment) : [];
   const combinedMap = new Map();
   for (const app of [...packApps, ...microApps, ...extraApps]) {
+    assertSafeAppSlugAndVersion(app.id, app.version, 'extraApps/registry');
     const key = `${app.id}@${app.version}`;
     if (!combinedMap.has(key)) {
       combinedMap.set(key, app);
@@ -834,7 +1676,9 @@ export function buildSignedRegistry({
       : r,
   );
   const isRevoked = (id, ver) =>
-    revokedList.some((r) => r.appId === id && (!r.appVersion || r.appVersion === '*' || r.appVersion === ver));
+    revokedList.some(
+      (r) => r.appId === id && (!r.appVersion || r.appVersion === '*' || r.appVersion === ver),
+    );
 
   const apps = Array.from(combinedMap.values())
     .sort((a, b) => (a.id === b.id ? a.version.localeCompare(b.version) : a.id.localeCompare(b.id)))
@@ -851,13 +1695,15 @@ export function buildSignedRegistry({
   // 2. Resolve TUF root.json: reuse existing root immutably, rotate v -> v+1, or bootstrap fresh root
   const defaultOutRootPath = path.join(tufDir, 'root.json');
   let resolvedExistingRootPath = null;
+  let existingRootInOutDir = false;
   if (existingRootPath) {
     resolvedExistingRootPath = path.resolve(existingRootPath);
-    if (!fs.existsSync(resolvedExistingRootPath)) {
+    if (!pathExistsStrict(resolvedExistingRootPath)) {
       throw new Error(`Existing root.json not found: ${resolvedExistingRootPath}`);
     }
-  } else if (fs.existsSync(defaultOutRootPath)) {
+  } else if (pathExistsStrict(defaultOutRootPath)) {
     resolvedExistingRootPath = defaultOutRootPath;
+    existingRootInOutDir = true;
   }
 
   const publicKeysMap = {};
@@ -877,13 +1723,17 @@ export function buildSignedRegistry({
         'Cannot use --rotate-root without an existing root.json in --out-dir or --existing-root',
       );
     }
-    const oldRootBytes = fs.readFileSync(resolvedExistingRootPath);
+    const oldRootBytes = readRegularFileStrict(resolvedExistingRootPath, {
+      rootDir: existingRootInOutDir ? resolvedOutDir : null,
+    });
     const oldRootEnv = JSON.parse(oldRootBytes.toString('utf8'));
+    validateTufEnvelopeHeader(oldRootEnv, 'root');
     verifyThresholdNode(
       Buffer.from(canonicalJson(oldRootEnv.signed), 'utf8'),
       oldRootEnv.signatures,
       oldRootEnv.signed.keys,
       oldRootEnv.signed.roles.root,
+      'previous root',
     );
     effectiveRootVersion = oldRootEnv.signed.version + 1;
     rootSigned = {
@@ -924,18 +1774,19 @@ export function buildSignedRegistry({
       }
     }
     const rotatedEnvelope = { signed: rootSigned, signatures };
-    // Self-verify BOTH old and new thresholds
     verifyThresholdNode(
       canonicalNewRootBytes,
       rotatedEnvelope.signatures,
       oldRootEnv.signed.keys,
       oldRootEnv.signed.roles.root,
+      'previous root',
     );
     verifyThresholdNode(
       canonicalNewRootBytes,
       rotatedEnvelope.signatures,
       rootSigned.keys,
       rootSigned.roles.root,
+      'new root',
     );
     rootBytes = Buffer.from(canonicalJson(rotatedEnvelope), 'utf8');
     preservedOldRoot = {
@@ -943,15 +1794,19 @@ export function buildSignedRegistry({
       bytes: oldRootBytes,
     };
   } else if (resolvedExistingRootPath) {
-    const existingRootBytes = fs.readFileSync(resolvedExistingRootPath);
+    const existingRootBytes = readRegularFileStrict(resolvedExistingRootPath, {
+      rootDir: existingRootInOutDir ? resolvedOutDir : null,
+    });
     const existingRootEnv = JSON.parse(existingRootBytes.toString('utf8'));
+    const existingRootExpiresMs = validateTufEnvelopeHeader(existingRootEnv, 'root');
     verifyThresholdNode(
       Buffer.from(canonicalJson(existingRootEnv.signed), 'utf8'),
       existingRootEnv.signatures,
       existingRootEnv.signed.keys,
       existingRootEnv.signed.roles.root,
+      'existing root',
     );
-    if (Date.parse(nowIso) > Date.parse(existingRootEnv.signed.expires)) {
+    if (nowMs > existingRootExpiresMs) {
       throw new Error('Existing root.json is expired; pass --rotate-root to publish a fresh root');
     }
     rootSigned = existingRootEnv.signed;
@@ -1009,7 +1864,7 @@ export function buildSignedRegistry({
     'timestamp',
   );
 
-  // 3. Sign registry.v2 (`{ targetsVersion, expiresIso, apps }` — exact bytes `osi-core::manifest::Registry::targets_bytes` checks)
+  // 3. Sign registry.v2 (`{ targetsVersion, expiresIso, apps }`)
   const registryTargetsPayload = Buffer.from(
     canonicalJson({ targetsVersion: version, expiresIso: targetsExpiresIso, apps }),
     'utf8',
@@ -1059,15 +1914,19 @@ export function buildSignedRegistry({
         artifact.url,
         `apps/${app.id}/${app.version}/${platform}`,
       );
-      if (!targetEntries[targetPath]) {
-        targetEntries[targetPath] = {
-          length: artifact.sizeBytes,
-          sha256: artifact.sha256,
-          appId: app.id,
-          appVersion: app.version,
-          tier: app.tier,
-        };
+      validateTargetPathNode(targetPath);
+      if (Object.prototype.hasOwnProperty.call(targetEntries, targetPath)) {
+        throw new Error(
+          `Duplicate targetPath collision in targets.json: ${targetPath} (${app.id}@${app.version})`,
+        );
       }
+      targetEntries[targetPath] = {
+        length: artifact.sizeBytes,
+        sha256: artifact.sha256,
+        appId: app.id,
+        appVersion: app.version,
+        tier: app.tier,
+      };
     }
   }
   const normalizedDelegations = normalizeDelegations(delegations);
@@ -1084,7 +1943,7 @@ export function buildSignedRegistry({
   const targetsBytes = Buffer.from(canonicalJson(targetsEnvelope), 'utf8');
   const targetsSha256 = sha256Hex(targetsBytes);
 
-  // 5b. Normalize & pin every emitted delegated targets file into snapshot.meta
+  // 5b. Normalize & pin every declared delegated targets file into snapshot.meta
   const snapshotMeta = {
     'targets.json': {
       version,
@@ -1095,12 +1954,13 @@ export function buildSignedRegistry({
   const delegatedFilesToWrite = [];
   const delegatedTargetsBytesForVerify = {};
 
-  if (delegatedTargets && Object.keys(delegatedTargets).length > 0) {
-    if (!normalizedDelegations) {
-      throw new Error('delegatedTargets supplied without delegations definition');
-    }
+  if (delegatedTargets && Object.keys(delegatedTargets).length > 0 && !normalizedDelegations) {
+    throw new Error('delegatedTargets supplied without delegations definition');
+  }
+  if (normalizedDelegations) {
     const declaredRoles = new Set(normalizedDelegations.roles.map((r) => r.name));
-    for (const [roleName, rawOrObj] of Object.entries(delegatedTargets)) {
+    const suppliedMap = delegatedTargets ?? {};
+    for (const [roleName, rawOrObj] of Object.entries(suppliedMap)) {
       if (!SAFE_ROLE_NAME_RE.test(roleName) || !declaredRoles.has(roleName)) {
         throw new Error(`Undeclared or invalid delegated role name: ${roleName}`);
       }
@@ -1112,15 +1972,8 @@ export function buildSignedRegistry({
             ? Buffer.from(rawOrObj, 'utf8')
             : Buffer.from(canonicalJson(rawOrObj), 'utf8');
       const parsedDel = JSON.parse(delBytes.toString('utf8'));
-      if (parsedDel.signed?.role !== roleName) {
-        throw new Error(
-          `Delegated targets role mismatch for ${roleName}: got ${parsedDel.signed?.role}`,
-        );
-      }
+      validateTufEnvelopeHeader(parsedDel, roleName);
       const delVersion = parsedDel.signed.version;
-      if (!Number.isSafeInteger(delVersion) || delVersion < 1) {
-        throw new Error(`Invalid delegated targets version for ${roleName}: ${delVersion}`);
-      }
       const metaKey = `delegations/${roleName}.json`;
       snapshotMeta[metaKey] = {
         version: delVersion,
@@ -1145,9 +1998,16 @@ export function buildSignedRegistry({
         },
       );
     }
+    for (const role of normalizedDelegations.roles) {
+      if (!Object.prototype.hasOwnProperty.call(delegatedTargetsBytesForVerify, role.name)) {
+        throw new Error(
+          `Declared delegated role ${role.name} is missing its signed delegatedTargets metadata`,
+        );
+      }
+    }
   }
 
-  // 6. TUF snapshot.json (pins exact targets.json + every emitted delegated targets file)
+  // 6. TUF snapshot.json (pins exact targets.json + every declared delegated targets file)
   const snapshotSigned = {
     specVersion: OSI_TUF_SPEC_VERSION,
     role: 'snapshot',
@@ -1159,21 +2019,6 @@ export function buildSignedRegistry({
   const snapshotBytes = Buffer.from(canonicalJson(snapshotEnvelope), 'utf8');
   const snapshotSha256 = sha256Hex(snapshotBytes);
 
-  // Read any existing timestamp.json version in outDir so timestamp.version stays strictly monotonic
-  // even when publishing or rotating root after one or more --refresh-timestamp runs.
-  let prevTimestampVersion = 0;
-  const existingTimestampPath = path.join(tufDir, 'timestamp.json');
-  if (fs.existsSync(existingTimestampPath)) {
-    try {
-      const existingTs = JSON.parse(fs.readFileSync(existingTimestampPath, 'utf8'));
-      const v = existingTs?.signed?.version;
-      if (Number.isSafeInteger(v) && v >= 1) {
-        prevTimestampVersion = v;
-      }
-    } catch {
-      // Ignore corrupt prior file; immutability check below will still guard versioned artifacts.
-    }
-  }
   const effectiveTimestampVersion = Math.max(version, prevTimestampVersion + 1);
 
   // 7. TUF timestamp.json (24h TTL freeze-attack protection, pins snapshot.json)
@@ -1192,6 +2037,9 @@ export function buildSignedRegistry({
   const timestampBytes = Buffer.from(canonicalJson(timestampEnvelope), 'utf8');
 
   // 8. Self-verify before writing any outputs or upload plan
+  const maxTimestampTtlSecs = allowLongTimestampTtl
+    ? timestampTtlHours * 3_600
+    : DEFAULT_MAX_TIMESTAMP_TTL_SECS;
   const verification = verifyPublishedBundle({
     rootBytes,
     timestampBytes,
@@ -1201,28 +2049,31 @@ export function buildSignedRegistry({
     registryBytes,
     detachedSigBytes,
     nowIso,
-    maxTimestampTtlSecs: timestampTtlHours * 3_600,
+    maxTimestampTtlSecs,
   });
 
-  // 9. Preserve versioned root files immutably & write all artifacts cleanly
+  // 9. Preserve versioned root files immutably & write all artifacts atomically without following symlinks
   if (preservedOldRoot) {
     const oldVersionedPath = path.join(tufDir, `${preservedOldRoot.version}.root.json`);
-    if (fs.existsSync(oldVersionedPath)) {
-      const onDisk = fs.readFileSync(oldVersionedPath);
+    if (pathExistsStrict(oldVersionedPath)) {
+      const onDisk = readRegularFileStrict(oldVersionedPath, { rootDir: resolvedOutDir });
       if (!onDisk.equals(preservedOldRoot.bytes)) {
         throw new Error(
           `Existing immutable ${preservedOldRoot.version}.root.json differs from rotated source root`,
         );
       }
     } else {
-      fs.writeFileSync(oldVersionedPath, preservedOldRoot.bytes);
+      writeFileAtomic(oldVersionedPath, preservedOldRoot.bytes, {
+        force: false,
+        rootDir: resolvedOutDir,
+      });
     }
   }
 
   const versionedRootRel = `tuf/${effectiveRootVersion}.root.json`;
-  const versionedRootAbs = path.join(outDir, versionedRootRel);
-  if (rootReused && fs.existsSync(versionedRootAbs)) {
-    const existingVersioned = fs.readFileSync(versionedRootAbs);
+  const versionedRootAbs = path.join(resolvedOutDir, versionedRootRel);
+  if (rootReused && pathExistsStrict(versionedRootAbs)) {
+    const existingVersioned = readRegularFileStrict(versionedRootAbs, { rootDir: resolvedOutDir });
     if (!existingVersioned.equals(rootBytes)) {
       throw new Error(
         `Refusing to mutate existing ${versionedRootRel} at same rootVersion=${effectiveRootVersion}`,
@@ -1231,45 +2082,103 @@ export function buildSignedRegistry({
   }
 
   const filesToWrite = [
-    { rel: 'registry.json', bytes: registryBytes, contentType: 'application/json', cacheControl: 'public, max-age=60, must-revalidate', immutable: false },
-    { rel: 'registry.json.sig', bytes: detachedSigBytes, contentType: 'application/json', cacheControl: 'public, max-age=60, must-revalidate', immutable: false },
-    { rel: 'tuf/root.json', bytes: rootBytes, contentType: 'application/json', cacheControl: 'public, max-age=300, must-revalidate', immutable: false, preserveIfEqual: rootReused },
-    { rel: versionedRootRel, bytes: rootBytes, contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable', immutable: true, preserveIfEqual: rootReused },
-    { rel: 'tuf/targets.json', bytes: targetsBytes, contentType: 'application/json', cacheControl: 'public, max-age=300, must-revalidate', immutable: false },
-    { rel: `tuf/${version}.targets.json`, bytes: targetsBytes, contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable', immutable: true },
+    {
+      rel: 'registry.json',
+      bytes: registryBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=60, must-revalidate',
+      immutable: false,
+    },
+    {
+      rel: 'registry.json.sig',
+      bytes: detachedSigBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=60, must-revalidate',
+      immutable: false,
+    },
+    {
+      rel: 'tuf/root.json',
+      bytes: rootBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=300, must-revalidate',
+      immutable: false,
+      preserveIfEqual: rootReused,
+    },
+    {
+      rel: versionedRootRel,
+      bytes: rootBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=31536000, immutable',
+      immutable: true,
+      preserveIfEqual: rootReused,
+    },
+    {
+      rel: 'tuf/targets.json',
+      bytes: targetsBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=300, must-revalidate',
+      immutable: false,
+    },
+    {
+      rel: `tuf/${version}.targets.json`,
+      bytes: targetsBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=31536000, immutable',
+      immutable: true,
+    },
     ...delegatedFilesToWrite,
-    { rel: 'tuf/snapshot.json', bytes: snapshotBytes, contentType: 'application/json', cacheControl: 'public, max-age=300, must-revalidate', immutable: false },
-    { rel: `tuf/${version}.snapshot.json`, bytes: snapshotBytes, contentType: 'application/json', cacheControl: 'public, max-age=31536000, immutable', immutable: true },
-    { rel: 'tuf/timestamp.json', bytes: timestampBytes, contentType: 'application/json', cacheControl: 'no-cache, max-age=0, must-revalidate', immutable: false },
+    {
+      rel: 'tuf/snapshot.json',
+      bytes: snapshotBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=300, must-revalidate',
+      immutable: false,
+    },
+    {
+      rel: `tuf/${version}.snapshot.json`,
+      bytes: snapshotBytes,
+      contentType: 'application/json',
+      cacheControl: 'public, max-age=31536000, immutable',
+      immutable: true,
+    },
+    {
+      rel: 'tuf/timestamp.json',
+      bytes: timestampBytes,
+      contentType: 'application/json',
+      cacheControl: 'no-cache, max-age=0, must-revalidate',
+      immutable: false,
+    },
   ];
 
-  // Preflight immutability guard BEFORE writing any files: never overwrite any existing
-  // versioned `<v>.*.json` metadata file with different bytes.
+  // Preflight immutability + symlink guard BEFORE writing any files
   for (const item of filesToWrite) {
-    if (!item.immutable) continue;
-    const absPath = path.join(outDir, item.rel);
-    if (fs.existsSync(absPath)) {
-      const existing = fs.readFileSync(absPath);
-      if (!existing.equals(item.bytes)) {
-        throw new Error(
-          `Refusing to overwrite immutable versioned TUF file ${item.rel} with different bytes; bump --version`,
-        );
+    const absPath = path.join(resolvedOutDir, item.rel);
+    const st = lstatIfExists(absPath);
+    if (st) {
+      if (st.isSymbolicLink() || !st.isFile()) {
+        throw new Error(`Refusing to overwrite symlink or non-regular file: ${absPath}`);
+      }
+      if (item.immutable) {
+        const existing = readRegularFileStrict(absPath, { rootDir: resolvedOutDir });
+        if (!existing.equals(item.bytes)) {
+          throw new Error(
+            `Refusing to overwrite immutable versioned TUF file ${item.rel} with different bytes; bump --version`,
+          );
+        }
       }
     }
   }
 
   const uploadObjects = [];
   for (const item of filesToWrite) {
-    const absPath = path.join(outDir, item.rel);
-    fs.mkdirSync(path.dirname(absPath), { recursive: true });
-    if (
-      !(
-        (item.preserveIfEqual || item.immutable) &&
-        fs.existsSync(absPath) &&
-        fs.readFileSync(absPath).equals(item.bytes)
-      )
-    ) {
-      fs.writeFileSync(absPath, item.bytes);
+    const absPath = path.join(resolvedOutDir, item.rel);
+    ensureSafeDir(path.dirname(absPath), { rootDir: resolvedOutDir });
+    const skipIdentical =
+      (item.preserveIfEqual || item.immutable) &&
+      pathExistsStrict(absPath) &&
+      readRegularFileStrict(absPath, { rootDir: resolvedOutDir }).equals(item.bytes);
+    if (!skipIdentical) {
+      writeFileAtomic(absPath, item.bytes, { force: true, rootDir: resolvedOutDir });
     }
     uploadObjects.push({
       key: item.rel,
@@ -1283,16 +2192,20 @@ export function buildSignedRegistry({
     });
   }
 
-  // Write helper files for desktop host / institutional UpdateSiteConfig pinning
+  // Write helper files atomically
   const trustedFromRoot = {};
   for (const keyId of rootSigned.roles.targets.keyIds) {
     trustedFromRoot[keyId] = Array.from(Buffer.from(rootSigned.keys[keyId], 'hex'));
   }
-  fs.writeFileSync(
-    path.join(outDir, 'trusted_keys.json'),
+  writeFileAtomic(
+    path.join(resolvedOutDir, 'trusted_keys.json'),
     JSON.stringify(trustedFromRoot, null, 2) + '\n',
+    { force: true, rootDir: resolvedOutDir },
   );
-  fs.writeFileSync(path.join(outDir, 'root.fingerprint.txt'), rootFingerprint + '\n');
+  writeFileAtomic(path.join(resolvedOutDir, 'root.fingerprint.txt'), rootFingerprint + '\n', {
+    force: true,
+    rootDir: resolvedOutDir,
+  });
 
   const keysetDeterministic = Boolean(keyset.deterministic) || isDerivedFromDevSeed(keyset);
   const uploadPlan = {
@@ -1309,11 +2222,14 @@ export function buildSignedRegistry({
     appCount: apps.length,
     objects: uploadObjects,
   };
-  const uploadPlanPath = path.join(outDir, 'r2-upload-manifest.json');
-  fs.writeFileSync(uploadPlanPath, JSON.stringify(uploadPlan, null, 2) + '\n');
+  const uploadPlanPath = path.join(resolvedOutDir, 'r2-upload-manifest.json');
+  writeFileAtomic(uploadPlanPath, JSON.stringify(uploadPlan, null, 2) + '\n', {
+    force: true,
+    rootDir: resolvedOutDir,
+  });
 
   return {
-    outDir,
+    outDir: resolvedOutDir,
     uploadPlanPath,
     uploadPlan,
     verification,
@@ -1333,29 +2249,54 @@ export function refreshTimestampMetadata({
   outDir,
   keyset,
   nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-  timestampTtlHours = 24,
+  timestampTtlHours = DEFAULT_MAX_TIMESTAMP_TTL_HOURS,
+  allowLongTimestampTtl = false,
   timestampVersion = null,
   registryOrigin = DEFAULT_REGISTRY_ORIGIN,
   r2Bucket = DEFAULT_R2_BUCKET,
 } = {}) {
   if (!outDir) throw new Error('outDir is required');
   if (!keyset) throw new Error('keyset is required');
+  parseStrictRfc3339Ms(nowIso, 'nowIso');
+  assertTimestampTtlHoursAllowed(timestampTtlHours, allowLongTimestampTtl);
+  if (!SAFE_R2_BUCKET_RE.test(r2Bucket)) {
+    throw new Error(`Invalid R2 bucket name: ${JSON.stringify(r2Bucket)}`);
+  }
 
-  const tufDir = path.join(outDir, 'tuf');
-  const rootBytes = fs.readFileSync(path.join(tufDir, 'root.json'));
-  const targetsBytes = fs.readFileSync(path.join(tufDir, 'targets.json'));
-  const snapshotBytes = fs.readFileSync(path.join(tufDir, 'snapshot.json'));
-  const prevTimestampBytes = fs.readFileSync(path.join(tufDir, 'timestamp.json'));
-  const registryPath = path.join(outDir, 'registry.json');
-  const detachedSigPath = path.join(outDir, 'registry.json.sig');
-  const registryBytes = fs.existsSync(registryPath) ? fs.readFileSync(registryPath) : undefined;
-  const detachedSigBytes = fs.existsSync(detachedSigPath) ? fs.readFileSync(detachedSigPath) : undefined;
+  const resolvedOutDir = path.resolve(outDir);
+  ensureSafeDir(resolvedOutDir);
+  const tufDir = path.join(resolvedOutDir, 'tuf');
+  ensureSafeDir(tufDir, { rootDir: resolvedOutDir });
+
+  const rootBytes = readRegularFileStrict(path.join(tufDir, 'root.json'), {
+    rootDir: resolvedOutDir,
+  });
+  const targetsBytes = readRegularFileStrict(path.join(tufDir, 'targets.json'), {
+    rootDir: resolvedOutDir,
+  });
+  const snapshotBytes = readRegularFileStrict(path.join(tufDir, 'snapshot.json'), {
+    rootDir: resolvedOutDir,
+  });
+  const prevTimestampBytes = readRegularFileStrict(path.join(tufDir, 'timestamp.json'), {
+    rootDir: resolvedOutDir,
+  });
+  const registryPath = path.join(resolvedOutDir, 'registry.json');
+  const detachedSigPath = path.join(resolvedOutDir, 'registry.json.sig');
+  const registryBytes = pathExistsStrict(registryPath)
+    ? readRegularFileStrict(registryPath, { rootDir: resolvedOutDir })
+    : undefined;
+  const detachedSigBytes = pathExistsStrict(detachedSigPath)
+    ? readRegularFileStrict(detachedSigPath, { rootDir: resolvedOutDir })
+    : undefined;
 
   const rootEnv = JSON.parse(rootBytes.toString('utf8'));
   const snapshotEnv = JSON.parse(snapshotBytes.toString('utf8'));
   const prevTimestampEnv = JSON.parse(prevTimestampBytes.toString('utf8'));
 
-  const prevVersion = prevTimestampEnv.signed.version;
+  const prevVersion = prevTimestampEnv?.signed?.version;
+  if (!Number.isSafeInteger(prevVersion) || prevVersion < 1) {
+    throw new Error(`Corrupt previous timestamp.version: ${prevVersion}`);
+  }
   const nextVersion = timestampVersion ?? prevVersion + 1;
   if (!Number.isSafeInteger(nextVersion) || nextVersion <= prevVersion) {
     throw new Error(
@@ -1363,14 +2304,15 @@ export function refreshTimestampMetadata({
     );
   }
 
-  // Load any snapshot-pinned delegated targets files so verification covers the full bundle
   const delegatedTargetsBytes = {};
   for (const metaPath of Object.keys(snapshotEnv.signed.meta ?? {})) {
     if (metaPath === 'targets.json') continue;
     const roleName = parseDelegatedMetaPath(metaPath);
     const fullDelPath = path.join(tufDir, metaPath);
-    if (fs.existsSync(fullDelPath)) {
-      delegatedTargetsBytes[roleName] = fs.readFileSync(fullDelPath);
+    if (pathExistsStrict(fullDelPath)) {
+      delegatedTargetsBytes[roleName] = readRegularFileStrict(fullDelPath, {
+        rootDir: resolvedOutDir,
+      });
     }
   }
 
@@ -1395,6 +2337,9 @@ export function refreshTimestampMetadata({
   const timestampEnvelope = signTufMetadata(timestampSigned, timestampSigners);
   const timestampBytes = Buffer.from(canonicalJson(timestampEnvelope), 'utf8');
 
+  const maxTimestampTtlSecs = allowLongTimestampTtl
+    ? timestampTtlHours * 3_600
+    : DEFAULT_MAX_TIMESTAMP_TTL_SECS;
   const verification = verifyPublishedBundle({
     rootBytes,
     timestampBytes,
@@ -1404,11 +2349,11 @@ export function refreshTimestampMetadata({
     registryBytes,
     detachedSigBytes,
     nowIso,
-    maxTimestampTtlSecs: timestampTtlHours * 3_600,
+    maxTimestampTtlSecs,
   });
 
   const tsPath = path.join(tufDir, 'timestamp.json');
-  writeFileAtomic(tsPath, timestampBytes, { force: true });
+  writeFileAtomic(tsPath, timestampBytes, { force: true, rootDir: resolvedOutDir });
 
   const uploadObjects = [
     {
@@ -1438,11 +2383,14 @@ export function refreshTimestampMetadata({
     timestampVersion: nextVersion,
     objects: uploadObjects,
   };
-  const uploadPlanPath = path.join(outDir, 'r2-upload-manifest.json');
-  fs.writeFileSync(uploadPlanPath, JSON.stringify(uploadPlan, null, 2) + '\n');
+  const uploadPlanPath = path.join(resolvedOutDir, 'r2-upload-manifest.json');
+  writeFileAtomic(uploadPlanPath, JSON.stringify(uploadPlan, null, 2) + '\n', {
+    force: true,
+    rootDir: resolvedOutDir,
+  });
 
   return {
-    outDir,
+    outDir: resolvedOutDir,
     uploadPlanPath,
     uploadPlan,
     verification,
@@ -1452,18 +2400,51 @@ export function refreshTimestampMetadata({
   };
 }
 
+function validateR2UploadPlan(uploadPlan) {
+  if (!uploadPlan || typeof uploadPlan !== 'object') {
+    throw new Error('Missing or invalid R2 upload plan');
+  }
+  if (typeof uploadPlan.bucket !== 'string' || !SAFE_R2_BUCKET_RE.test(uploadPlan.bucket)) {
+    throw new Error(`Invalid R2 bucket name in upload plan: ${JSON.stringify(uploadPlan.bucket)}`);
+  }
+  if (!Array.isArray(uploadPlan.objects)) {
+    throw new Error('R2 upload plan objects must be an array');
+  }
+  for (const obj of uploadPlan.objects) {
+    if (!obj || typeof obj !== 'object') {
+      throw new Error('Invalid object entry in R2 upload plan');
+    }
+    validateTargetPathNode(obj.key);
+    if (obj.key.startsWith('-')) {
+      throw new Error(`Unsafe R2 object key starting with '-': ${obj.key}`);
+    }
+    for (const [field, val] of [
+      ['localPath', obj.localPath],
+      ['contentType', obj.contentType],
+      ['cacheControl', obj.cacheControl],
+    ]) {
+      if (
+        typeof val !== 'string' ||
+        val.length === 0 ||
+        val.startsWith('-') ||
+        CONTROL_CHAR_RE.test(val)
+      ) {
+        throw new Error(`Unsafe R2 upload plan ${field}: ${JSON.stringify(val)}`);
+      }
+    }
+  }
+}
+
 /**
  * Execute R2 upload plan using `wrangler r2 object put` (dry-run by default).
- * Safe without Cloudflare credentials in dry-run mode.
+ * Validates `bucket` and every object `key` / CLI flag value against injection in both modes.
  */
 export function executeR2UploadPlan(
   uploadPlan,
-  {
-    upload = false,
-    env = process.env,
-    execFileFn = execFileSync,
-  } = {},
+  { upload = false, env = process.env, execFileFn = execFileSync } = {},
 ) {
+  validateR2UploadPlan(uploadPlan);
+
   if (!upload) {
     return {
       dryRun: true,
@@ -1528,19 +2509,94 @@ export function executeR2UploadPlan(
 // CLI Entrypoint
 // -------------------------------------------------------------------------------------------------
 
-function parseArgs(argv) {
+const STRICT_BOOLEAN_FLAGS = new Set([
+  'keygen',
+  'upload',
+  'force',
+  'rotate-root',
+  'refresh-timestamp',
+  'allow-long-timestamp-ttl',
+  'check-timestamp-horizon',
+]);
+
+const VALUE_FLAGS = new Set([
+  'keys-dir',
+  'old-keys-dir',
+  'seed',
+  'dir',
+  'out-dir',
+  'packs-dir',
+  'micro-apps-fragment',
+  'existing-root',
+  'version',
+  'root-version',
+  'timestamp-version',
+  'timestamp-ttl-hours',
+  'now-iso',
+  'revoked',
+  'bucket',
+  'check-expiry-days',
+]);
+
+export function parseCliArgs(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (!arg.startsWith('--')) continue;
-    const key = arg.slice(2);
-    const next = argv[i + 1];
-    if (next && !next.startsWith('--')) {
-      opts[key] = next;
-      i += 1;
-    } else {
-      opts[key] = true;
+    if (!arg.startsWith('--')) {
+      throw new Error(`Unexpected positional argument: ${arg}`);
     }
+    const key = arg.slice(2);
+    if (STRICT_BOOLEAN_FLAGS.has(key)) {
+      opts[key] = true;
+      continue;
+    }
+    if (key === 'verify') {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        opts.verify = next;
+        i += 1;
+      } else {
+        opts.verify = true;
+      }
+      continue;
+    }
+    if (!VALUE_FLAGS.has(key)) {
+      throw new Error(`Unknown CLI flag: --${key}`);
+    }
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) {
+      throw new Error(`Flag --${key} requires a value`);
+    }
+    opts[key] = next;
+    i += 1;
+  }
+
+  for (const intKey of ['version', 'root-version', 'timestamp-version']) {
+    if (opts[intKey] !== undefined) {
+      const n = Number(opts[intKey]);
+      if (!Number.isSafeInteger(n) || n < 1) {
+        throw new Error(`--${intKey} must be a positive integer, got ${JSON.stringify(opts[intKey])}`);
+      }
+      opts[intKey] = n;
+    }
+  }
+  if (opts['timestamp-ttl-hours'] !== undefined) {
+    const n = Number(opts['timestamp-ttl-hours']);
+    if (!Number.isFinite(n) || n <= 0) {
+      throw new Error(
+        `--timestamp-ttl-hours must be a positive number, got ${JSON.stringify(opts['timestamp-ttl-hours'])}`,
+      );
+    }
+    opts['timestamp-ttl-hours'] = n;
+  }
+  if (opts['check-expiry-days'] !== undefined) {
+    const n = Number(opts['check-expiry-days']);
+    if (!Number.isFinite(n) || n < 0) {
+      throw new Error(
+        `--check-expiry-days must be a non-negative number, got ${JSON.stringify(opts['check-expiry-days'])}`,
+      );
+    }
+    opts['check-expiry-days'] = n;
   }
   return opts;
 }
@@ -1559,34 +2615,41 @@ function resolveCliKeyset(opts) {
       );
     }
     const resolvedDir = path.resolve(keysDirOpt);
+    assertProductionUploadKeyset(
+      { keys: {}, roles: {}, deterministic: false },
+      { keysDir: resolvedDir },
+    );
     const privPath = path.join(resolvedDir, 'keyset.private.json');
-    if (!fs.existsSync(privPath)) {
-      throw new Error(`Refusing --upload: keyset.private.json not found in ${resolvedDir}`);
-    }
-    const loaded = JSON.parse(fs.readFileSync(privPath, 'utf8'));
+    const loaded = JSON.parse(readRegularFileStrict(privPath).toString('utf8'));
     assertProductionUploadKeyset(loaded, { keysDir: resolvedDir });
     return loaded;
   }
 
   if (keysDirOpt) {
     const resolvedDir = path.resolve(keysDirOpt);
-    const privPath = path.join(resolvedDir, 'keyset.private.json');
-    if (fs.existsSync(privPath)) {
-      return JSON.parse(fs.readFileSync(privPath, 'utf8'));
+    const dirStat = lstatIfExists(resolvedDir);
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new Error(`--keys-dir not found or is a symlink: ${resolvedDir}`);
     }
+    const privPath = path.join(resolvedDir, 'keyset.private.json');
+    if (!pathExistsStrict(privPath)) {
+      throw new Error(
+        `keyset.private.json not found in ${resolvedDir}; generate keys explicitly with --keygen --keys-dir ${resolvedDir}`,
+      );
+    }
+    return JSON.parse(readRegularFileStrict(privPath).toString('utf8'));
   }
 
   const seed = typeof opts.seed === 'string' ? opts.seed : 'osi-dev-ephemeral';
   return generateTufKeyset({
     seed,
-    outDir: keysDirOpt ? path.resolve(keysDirOpt) : null,
-    force: Boolean(opts.force),
+    outDir: null,
   });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const opts = parseArgs(process.argv.slice(2));
+    const opts = parseCliArgs(process.argv.slice(2));
 
     if (opts.keygen) {
       const keysDir = path.resolve(String(opts['keys-dir'] || path.join(REPO_ROOT, '.osi-keys')));
@@ -1598,27 +2661,33 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.exit(0);
     }
 
-    if (opts.verify) {
-      const dir = path.resolve(String(opts.dir || opts.verify));
-      const snapObj = JSON.parse(fs.readFileSync(path.join(dir, 'tuf', 'snapshot.json'), 'utf8'));
-      const delegatedTargetsBytes = {};
-      for (const metaPath of Object.keys(snapObj.signed.meta ?? {})) {
-        if (metaPath === 'targets.json') continue;
-        const roleName = parseDelegatedMetaPath(metaPath);
-        const delPath = path.join(dir, 'tuf', metaPath);
-        if (fs.existsSync(delPath)) {
-          delegatedTargetsBytes[roleName] = fs.readFileSync(delPath);
-        }
-      }
-      const result = verifyPublishedBundle({
-        rootBytes: fs.readFileSync(path.join(dir, 'tuf', 'root.json')),
-        timestampBytes: fs.readFileSync(path.join(dir, 'tuf', 'timestamp.json')),
-        snapshotBytes: fs.readFileSync(path.join(dir, 'tuf', 'snapshot.json')),
-        targetsBytes: fs.readFileSync(path.join(dir, 'tuf', 'targets.json')),
-        delegatedTargetsBytes,
-        registryBytes: fs.readFileSync(path.join(dir, 'registry.json')),
-        detachedSigBytes: fs.readFileSync(path.join(dir, 'registry.json.sig')),
+    if (opts['check-expiry-days'] !== undefined) {
+      const dir = path.resolve(
+        String(opts.dir || opts['out-dir'] || path.join(REPO_ROOT, 'dist', 'registry')),
+      );
+      const report = checkBundleExpiryHorizon({
+        dir,
+        minDays: opts['check-expiry-days'],
         nowIso: typeof opts['now-iso'] === 'string' ? opts['now-iso'] : undefined,
+        includeTimestampHorizon: Boolean(opts['check-timestamp-horizon']),
+      });
+      console.log(JSON.stringify(report, null, 2));
+      process.exit(report.ok ? 0 : 1);
+    }
+
+    if (opts.verify) {
+      const dir = path.resolve(
+        String(
+          opts.dir ||
+            (typeof opts.verify === 'string' ? opts.verify : path.join(REPO_ROOT, 'dist', 'registry')),
+        ),
+      );
+      const result = verifyPublishedDirectory({
+        dir,
+        nowIso: typeof opts['now-iso'] === 'string' ? opts['now-iso'] : undefined,
+        maxTimestampTtlSecs: opts['allow-long-timestamp-ttl']
+          ? null
+          : DEFAULT_MAX_TIMESTAMP_TTL_SECS,
       });
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
@@ -1632,11 +2701,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         outDir,
         keyset,
         nowIso: typeof opts['now-iso'] === 'string' ? opts['now-iso'] : undefined,
-        timestampTtlHours: opts['timestamp-ttl-hours'] ? Number(opts['timestamp-ttl-hours']) : 24,
-        timestampVersion: opts['timestamp-version'] ? Number(opts['timestamp-version']) : null,
+        timestampTtlHours: opts['timestamp-ttl-hours'] ?? DEFAULT_MAX_TIMESTAMP_TTL_HOURS,
+        allowLongTimestampTtl: Boolean(opts['allow-long-timestamp-ttl']),
+        timestampVersion: opts['timestamp-version'] ?? null,
         r2Bucket: typeof opts.bucket === 'string' ? opts.bucket : DEFAULT_R2_BUCKET,
       });
-      const uploadResult = executeR2UploadPlan(refreshed.uploadPlan, { upload: Boolean(opts.upload) });
+      const uploadResult = executeR2UploadPlan(refreshed.uploadPlan, {
+        upload: Boolean(opts.upload),
+      });
       console.log(
         `[publish-registry] Refreshed timestamp.json v${refreshed.previousTimestampVersion} -> v${refreshed.timestampVersion} (rootFp=${refreshed.rootFingerprint.slice(0, 12)}, dryRun=${uploadResult.dryRun}) -> ${outDir}`,
       );
@@ -1646,30 +2718,38 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     let oldKeyset = null;
     if (typeof opts['old-keys-dir'] === 'string') {
       const oldPrivPath = path.join(path.resolve(opts['old-keys-dir']), 'keyset.private.json');
-      if (!fs.existsSync(oldPrivPath)) {
+      if (!pathExistsStrict(oldPrivPath)) {
         throw new Error(`Old keyset not found at ${oldPrivPath}`);
       }
-      oldKeyset = JSON.parse(fs.readFileSync(oldPrivPath, 'utf8'));
+      oldKeyset = JSON.parse(readRegularFileStrict(oldPrivPath).toString('utf8'));
     }
 
-    const revoked = typeof opts.revoked === 'string'
-      ? opts.revoked.split(',').map((s) => s.trim()).filter(Boolean)
-      : [];
+    const revoked =
+      typeof opts.revoked === 'string'
+        ? opts.revoked
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
 
     const result = buildSignedRegistry({
-      packsDir: opts['packs-dir'] ? path.resolve(String(opts['packs-dir'])) : path.join(REPO_ROOT, 'packs'),
+      packsDir: opts['packs-dir']
+        ? path.resolve(String(opts['packs-dir']))
+        : path.join(REPO_ROOT, 'packs'),
       microAppsFragment: opts['micro-apps-fragment']
         ? path.resolve(String(opts['micro-apps-fragment']))
         : path.join(REPO_ROOT, 'micro-apps', 'dist', 'registry-fragment.json'),
       keyset,
       oldKeyset,
       outDir,
-      existingRootPath: typeof opts['existing-root'] === 'string' ? path.resolve(opts['existing-root']) : null,
+      existingRootPath:
+        typeof opts['existing-root'] === 'string' ? path.resolve(opts['existing-root']) : null,
       rotateRoot: Boolean(opts['rotate-root']),
-      version: opts.version ? Number(opts.version) : 1,
-      rootVersion: opts['root-version'] ? Number(opts['root-version']) : 1,
+      version: opts.version ?? 1,
+      rootVersion: opts['root-version'] ?? 1,
       nowIso: typeof opts['now-iso'] === 'string' ? opts['now-iso'] : undefined,
-      timestampTtlHours: opts['timestamp-ttl-hours'] ? Number(opts['timestamp-ttl-hours']) : 24,
+      timestampTtlHours: opts['timestamp-ttl-hours'] ?? DEFAULT_MAX_TIMESTAMP_TTL_HOURS,
+      allowLongTimestampTtl: Boolean(opts['allow-long-timestamp-ttl']),
       revoked,
       r2Bucket: typeof opts.bucket === 'string' ? opts.bucket : DEFAULT_R2_BUCKET,
     });

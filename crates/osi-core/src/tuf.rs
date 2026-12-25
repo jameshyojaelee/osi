@@ -25,7 +25,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::{self, OpenOptions},
+    fs,
     path::Path,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -510,6 +510,8 @@ pub struct TufCheckpoint {
     pub targets_sha256: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub delegated_versions: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub delegated_sha256: BTreeMap<String, String>,
 }
 
 impl TufCheckpoint {
@@ -531,6 +533,11 @@ impl TufCheckpoint {
                 return Err(tuf_error("Malformed delegated role in TUF checkpoint"));
             }
             check_version(ver)?;
+        }
+        for (role, sha) in &self.delegated_sha256 {
+            if role.is_empty() || !valid_sha(sha) || !self.delegated_versions.contains_key(role) {
+                return Err(tuf_error("Malformed delegated SHA-256 in TUF checkpoint"));
+            }
         }
         Ok(())
     }
@@ -681,8 +688,11 @@ fn verify_root_rotation_step(
 ///
 /// - Path-namespace prefix (ending with `/`, e.g. `"pub-a/"`): requires `app_id` to equal
 ///   `"pub-a"`, start with `"pub-a-"`, or start with `"pub-a/"`.
-/// - App-ID prefix (no trailing `/`, e.g. `"pub-a-"` or `"org.lab."`): requires `app_id` to
-///   start with that exact prefix.
+/// - Delimited app-ID prefix (ending with `-`, `.`, or `_`, e.g. `"pub-a-"` or `"org.lab."`):
+///   requires `app_id` to start with `prefix` and have a non-empty suffix.
+/// - Bare app-ID prefix (no trailing delimiter, e.g. `"pub-a"`): requires `app_id == prefix` OR
+///   an immediate namespace delimiter (`-`, `.`, `/`, `_`) after `prefix` so `"pub"` can never
+///   match unrelated publishers like `"public-core"` or `"publisher-b"`.
 pub fn delegation_prefix_allows_app_id(prefix: &str, app_id: &str) -> bool {
     if prefix.is_empty()
         || prefix.starts_with('/')
@@ -704,22 +714,34 @@ pub fn delegation_prefix_allows_app_id(prefix: &str, app_id: &str) -> bool {
         app_id == stem
             || app_id.starts_with(&format!("{stem}-"))
             || app_id.starts_with(prefix)
+    } else if prefix.ends_with(['-', '.', '_']) {
+        app_id.starts_with(prefix) && app_id.len() > prefix.len()
     } else {
-        app_id.starts_with(prefix)
+        app_id == prefix
+            || app_id
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(['-', '.', '/', '_']))
     }
 }
 
 /// Check whether a publisher delegation `prefix` authorizes both `path` and `app_id`.
 ///
 /// - Path-namespace prefix (ending with `/`, e.g. `"pub-a/"`): requires `path` to start with
-///   `"pub-a/"` AND `app_id` to equal `"pub-a"`, start with `"pub-a-"`, or start with `"pub-a/"`.
-/// - App-ID prefix (no trailing `/`, e.g. `"pub-a-"` or `"org.lab."`): requires BOTH `app_id`
-///   and `path` to start with that exact prefix.
+///   `"pub-a/"` AND `app_id` to satisfy [`delegation_prefix_allows_app_id`].
+/// - App-ID prefix (no trailing `/`): requires BOTH `app_id` and `path` to match `prefix` on a
+///   delimiter boundary (`-`, `.`, `/`, `_`) or exact match.
 pub fn delegation_prefix_allows(prefix: &str, path: &str, app_id: &str) -> bool {
     if validate_target_path(path).is_err() || !delegation_prefix_allows_app_id(prefix, app_id) {
         return false;
     }
-    path.starts_with(prefix)
+    if prefix.ends_with(['/', '-', '.', '_']) {
+        path.starts_with(prefix) && path.len() > prefix.len()
+    } else {
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(['-', '.', '/', '_']))
+    }
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -1086,12 +1108,17 @@ impl TufVerifier {
             }
         }
 
-        // 5. Verify EVERY delegated metadata file pinned in `snapshot.meta` (completeness check:
-        //    withholding a delegated targets file must NEVER hide its revocations) AND verify
-        //    every supplied entry in `bundle.delegated_targets`.
+        // 5. Verify EVERY delegated metadata file pinned in `snapshot.meta` AND enforce that
+        //    EVERY delegated role declared in `targets.delegations.roles` is pinned in
+        //    `snapshot.meta` (so a compromised online 1-of-1 `snapshot` key can NEVER omit a
+        //    declared delegated role to suppress its revocations), plus verify every supplied
+        //    entry in `bundle.delegated_targets`.
         let mut delegated_verified = BTreeMap::new();
         let mut delegated_versions = previous
             .map(|p| p.delegated_versions.clone())
+            .unwrap_or_default();
+        let mut delegated_sha256 = previous
+            .map(|p| p.delegated_sha256.clone())
             .unwrap_or_default();
         let mut verified_bundle_keys: HashSet<String> = HashSet::new();
 
@@ -1115,6 +1142,7 @@ impl TufVerifier {
                 role_name,
                 raw_delegated,
                 previous.and_then(|p| p.delegated_versions.get(role_name).copied()),
+                previous.and_then(|p| p.delegated_sha256.get(role_name).map(String::as_str)),
                 now,
             )?;
             if delegated_verified.contains_key(role_name) {
@@ -1124,7 +1152,20 @@ impl TufVerifier {
             }
             verified_bundle_keys.insert(bundle_key);
             delegated_versions.insert(role_name.to_owned(), delegated_meta.version);
+            delegated_sha256.insert(role_name.to_owned(), sha256_hex(raw_delegated));
             delegated_verified.insert(role_name.to_owned(), delegated_meta);
+        }
+
+        // Enforce completeness against `targets.delegations`: a 1-of-1 `snapshot` key must not
+        // drop any delegated role declared by 2-of-3 `targets.json`.
+        if let Some(delegations) = &targets_env.signed.delegations {
+            for role in &delegations.roles {
+                if !delegated_verified.contains_key(&role.name) {
+                    return Err(tuf_error(
+                        "Declared delegated role is missing from snapshot metadata",
+                    ));
+                }
+            }
         }
 
         // Reject any extra unpinned delegated targets documents supplied in `bundle.delegated_targets`.
@@ -1149,6 +1190,7 @@ impl TufVerifier {
             targets_version: targets_env.signed.version,
             targets_sha256,
             delegated_versions,
+            delegated_sha256,
         };
 
         let verified = VerifiedTufRepository {
@@ -1171,20 +1213,17 @@ impl TufVerifier {
         now: OffsetDateTime,
     ) -> Result<VerifiedTufRepository> {
         let parent = state_path.parent().ok_or_else(OsiError::path)?;
+        reject_link(parent)?;
         fs::create_dir_all(parent)?;
+        reject_link(parent)?;
         let lock_path = state_path.with_extension("lock");
-        reject_link(&lock_path)?;
-        let guard = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)?;
+        let guard = crate::vault::open_lock_nofollow(&lock_path)?;
         FileExt::lock_exclusive(&guard)?;
 
-        reject_link(state_path)?;
-        let previous = if state_path.try_exists()? {
-            let loaded: TufCheckpoint = serde_json::from_slice(&fs::read(state_path)?)
+        let previous = if let Some(raw_state) =
+            crate::vault::read_regular_nofollow(state_path, 512 * 1024)?
+        {
+            let loaded: TufCheckpoint = serde_json::from_slice(&raw_state)
                 .map_err(|_| tuf_error("Malformed TUF checkpoint state file"))?;
             loaded.validate()?;
             Some(loaded)
@@ -1238,6 +1277,7 @@ fn verify_delegated_role_bytes(
     role_name: &str,
     raw_bytes: &[u8],
     previous_version: Option<u64>,
+    previous_sha256: Option<&str>,
     now: OffsetDateTime,
 ) -> Result<TargetsMetadata> {
     let delegations = parent_targets
@@ -1277,10 +1317,17 @@ fn verify_delegated_role_bytes(
         "Delegated publisher targets metadata is expired",
     )?;
 
-    if let Some(prev_ver) = previous_version
-        && env.signed.version < prev_ver
-    {
-        return Err(tuf_error("Delegated targets version rollback rejected"));
+    if let Some(prev_ver) = previous_version {
+        if env.signed.version < prev_ver {
+            return Err(tuf_error("Delegated targets version rollback rejected"));
+        }
+        if env.signed.version == prev_ver
+            && previous_sha256.is_some_and(|prev_sha| prev_sha != sha256_hex(raw_bytes))
+        {
+            return Err(tuf_error(
+                "Delegated targets equivocation detected at same version",
+            ));
+        }
     }
 
     // Enforce publisher prefix restriction on EVERY target in the delegated metadata.

@@ -62,6 +62,86 @@ pub(crate) fn reject_link(path: &Path) -> Result<()> {
         _ => Ok(()),
     }
 }
+
+#[cfg(unix)]
+fn apply_nofollow_nonblock(opts: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        opts.custom_flags(0x0100 | 0x0004); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64"
+        )
+    ))]
+    {
+        opts.custom_flags(0x20000 | 0x0800); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm")
+    ))]
+    {
+        opts.custom_flags(0x8000 | 0x0800); // O_NOFOLLOW | O_NONBLOCK
+    }
+}
+
+fn map_nofollow_open_err(err: std::io::Error) -> OsiError {
+    // ELOOP is 62 on macOS/iOS and 40 on Linux when O_NOFOLLOW intercepts a symlink swap.
+    if matches!(err.raw_os_error(), Some(62 | 40)) {
+        return OsiError::path();
+    }
+    err.into()
+}
+
+/// Open or create a lock file without following symlinks (`O_NOFOLLOW | O_NONBLOCK`) and verify
+/// the opened descriptor is a regular file (rejecting FIFOs/devices/directories).
+pub(crate) fn open_lock_nofollow(path: &Path) -> Result<File> {
+    reject_link(path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = opts.open(path).map_err(map_nofollow_open_err)?;
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::path());
+    }
+    Ok(file)
+}
+
+/// Read an optional regular state file without following symlinks (`O_NOFOLLOW | O_NONBLOCK`)
+/// and with an explicit upper bound `max_bytes`.
+pub(crate) fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>> {
+    reject_link(path)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = match opts.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(map_nofollow_open_err(e)),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::path());
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(OsiError::invalid("State file exceeds size limit"));
+    }
+    Ok(Some(buf))
+}
 pub(crate) fn sync_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;

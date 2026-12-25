@@ -3,7 +3,7 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use osi_core::{
-    ErrorCode::SignatureVerificationFailed,
+    ErrorCode::{PathTraversal, SignatureVerificationFailed},
     canonical::{canonical_json, sha256_hex},
     manifest::{TrustedKeys, parse_registry},
     tuf::{
@@ -11,7 +11,8 @@ use osi_core::{
         OSI_DETACHED_SIG_SCHEMA, OSI_TUF_SPEC_VERSION, RevokedApp, RoleSpec, RootMetadata,
         RootRoles, SignedMetadata, SnapshotFileMeta, SnapshotMetadata, TargetEntry,
         TargetsMetadata, TimestampMetadata, TufCheckpoint, TufRawBundle, TufSignature, TufVerifier,
-        TufVerifyOptions, UpdateSiteConfig, verify_root_rotation,
+        TufVerifyOptions, UpdateSiteConfig, delegation_prefix_allows,
+        delegation_prefix_allows_app_id, verify_root_rotation,
     },
 };
 use serde::Serialize;
@@ -1011,6 +1012,21 @@ fn publisher_delegation_prefix_enforcement() {
     .canonical_bytes()
     .unwrap();
 
+    let empty_pub_b = sign_meta(
+        TargetsMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "publisher-b".into(),
+            version: 1,
+            expires: iso(now + Duration::days(30)),
+            targets: BTreeMap::new(),
+            delegations: None,
+            revoked: vec![],
+        },
+        &[("pub-b-key", &pub_b_key)],
+    )
+    .canonical_bytes()
+    .unwrap();
+
     // Valid delegation succeeds
     let built_ok = build_bundle(
         &keys,
@@ -1019,7 +1035,10 @@ fn publisher_delegation_prefix_enforcement() {
         BTreeMap::new(),
         Some(delegations.clone()),
         vec![],
-        BTreeMap::from([("publisher-a".into(), valid_pub_a)]),
+        BTreeMap::from([
+            ("publisher-a".into(), valid_pub_a.clone()),
+            ("publisher-b".into(), empty_pub_b.clone()),
+        ]),
     );
     let mut verifier = TufVerifier::new(built_ok.root_env.clone()).unwrap();
     let raw_ok = TufRawBundle::new(
@@ -1027,7 +1046,8 @@ fn publisher_delegation_prefix_enforcement() {
         &built_ok.snapshot_bytes,
         &built_ok.targets_bytes,
     )
-    .with_delegated("publisher-a", &built_ok.delegated_bytes["publisher-a"]);
+    .with_delegated("publisher-a", &built_ok.delegated_bytes["publisher-a"])
+    .with_delegated("publisher-b", &built_ok.delegated_bytes["publisher-b"]);
     let (repo, _) = verifier.verify_bundle_at(&raw_ok, None, now).unwrap();
     repo.verify_app_install(
         "pub-a-assay",
@@ -1068,14 +1088,18 @@ fn publisher_delegation_prefix_enforcement() {
         BTreeMap::new(),
         Some(delegations.clone()),
         vec![],
-        BTreeMap::from([("publisher-a".into(), evil_path_pub_a)]),
+        BTreeMap::from([
+            ("publisher-a".into(), evil_path_pub_a),
+            ("publisher-b".into(), empty_pub_b.clone()),
+        ]),
     );
     let raw_evil_path = TufRawBundle::new(
         &built_evil_path.timestamp_bytes,
         &built_evil_path.snapshot_bytes,
         &built_evil_path.targets_bytes,
     )
-    .with_delegated("publisher-a", &built_evil_path.delegated_bytes["publisher-a"]);
+    .with_delegated("publisher-a", &built_evil_path.delegated_bytes["publisher-a"])
+    .with_delegated("publisher-b", &built_evil_path.delegated_bytes["publisher-b"]);
     assert_eq!(
         verifier
             .verify_bundle_at(&raw_evil_path, None, now)
@@ -1115,14 +1139,18 @@ fn publisher_delegation_prefix_enforcement() {
         BTreeMap::new(),
         Some(delegations.clone()),
         vec![],
-        BTreeMap::from([("publisher-a".into(), evil_appid_pub_a)]),
+        BTreeMap::from([
+            ("publisher-a".into(), evil_appid_pub_a),
+            ("publisher-b".into(), empty_pub_b),
+        ]),
     );
     let raw_evil_appid = TufRawBundle::new(
         &built_evil_appid.timestamp_bytes,
         &built_evil_appid.snapshot_bytes,
         &built_evil_appid.targets_bytes,
     )
-    .with_delegated("publisher-a", &built_evil_appid.delegated_bytes["publisher-a"]);
+    .with_delegated("publisher-a", &built_evil_appid.delegated_bytes["publisher-a"])
+    .with_delegated("publisher-b", &built_evil_appid.delegated_bytes["publisher-b"]);
     assert_eq!(
         verifier
             .verify_bundle_at(&raw_evil_appid, None, now)
@@ -1162,13 +1190,17 @@ fn publisher_delegation_prefix_enforcement() {
         BTreeMap::new(),
         Some(delegations),
         vec![],
-        BTreeMap::from([("publisher-b".into(), cross_signed)]),
+        BTreeMap::from([
+            ("publisher-a".into(), valid_pub_a),
+            ("publisher-b".into(), cross_signed),
+        ]),
     );
     let raw_cross = TufRawBundle::new(
         &built_cross.timestamp_bytes,
         &built_cross.snapshot_bytes,
         &built_cross.targets_bytes,
     )
+    .with_delegated("publisher-a", &built_cross.delegated_bytes["publisher-a"])
     .with_delegated("publisher-b", &built_cross.delegated_bytes["publisher-b"]);
     assert_eq!(
         verifier
@@ -2088,4 +2120,347 @@ fn day2_publish_reuses_root_immutably_and_passes_rust_verifier_with_checkpoint()
     assert_eq!(verified_day4.targets.version, 4);
     assert_eq!(verified_day4.snapshot.version, 4);
     assert_eq!(verified_day4.timestamp.version, 8);
+}
+
+#[test]
+fn online_snapshot_cannot_omit_declared_delegation_or_equivocate_same_delegated_version() {
+    let keys = TestRepoKeys::new(0);
+    let now = base_time();
+    let pub_a_key = make_key(95);
+
+    let delegations = Delegations {
+        keys: BTreeMap::from([("pub-a-key".into(), pub_hex(&pub_a_key))]),
+        roles: vec![DelegatedRole {
+            name: "publisher-a".into(),
+            key_ids: vec!["pub-a-key".into()],
+            threshold: 1,
+            prefixes: vec!["pub-a/".into()],
+            terminating: false,
+        }],
+    };
+
+    let revoking_pub_a = sign_meta(
+        TargetsMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "publisher-a".into(),
+            version: 1,
+            expires: iso(now + Duration::days(30)),
+            targets: BTreeMap::new(),
+            delegations: None,
+            revoked: vec![RevokedApp {
+                app_id: "pub-a-tool".into(),
+                app_version: Some("1.0.0".into()),
+                reason: Some("Compromised release".into()),
+            }],
+        },
+        &[("pub-a-key", &pub_a_key)],
+    )
+    .canonical_bytes()
+    .unwrap();
+
+    let built_v1 = build_bundle(
+        &keys,
+        now,
+        1,
+        BTreeMap::new(),
+        Some(delegations),
+        vec![],
+        BTreeMap::from([("publisher-a".into(), revoking_pub_a.clone())]),
+    );
+
+    let mut verifier = TufVerifier::new(built_v1.root_env.clone()).unwrap();
+    let (repo_v1, checkpoint_v1) = verifier
+        .verify_bundle_at(
+            &TufRawBundle::new(
+                &built_v1.timestamp_bytes,
+                &built_v1.snapshot_bytes,
+                &built_v1.targets_bytes,
+            )
+            .with_delegated("publisher-a", &revoking_pub_a),
+            None,
+            now,
+        )
+        .unwrap();
+    assert!(repo_v1.is_revoked("pub-a-tool", "1.0.0"));
+    assert_eq!(
+        checkpoint_v1.delegated_sha256.get("publisher-a").map(String::as_str),
+        Some(sha256_hex(&revoking_pub_a).as_str())
+    );
+
+    // Attack 1 (P0-TUF-2.1): Compromised online 1-of-1 `snapshot` + `timestamp` keys mint
+    // snapshot v2 omitting `"delegations/publisher-a.json"` while keeping 2-of-3 `targets.json` v1!
+    // Must be REJECTED both for cold-start clients (`None`) and stateful clients (`Some(&checkpoint_v1)`).
+    let stripped_snap = sign_meta(
+        SnapshotMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "snapshot".into(),
+            version: 2,
+            expires: iso(now + Duration::days(7)),
+            meta: BTreeMap::from([(
+                "targets.json".into(),
+                SnapshotFileMeta {
+                    version: 1,
+                    sha256: sha256_hex(&built_v1.targets_bytes),
+                    length: Some(built_v1.targets_bytes.len() as u64),
+                },
+            )]),
+        },
+        &[("snap", &keys.snap)],
+    )
+    .canonical_bytes()
+    .unwrap();
+    let stripped_ts = sign_meta(
+        TimestampMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "timestamp".into(),
+            version: 2,
+            expires: iso(now + Duration::hours(24)),
+            snapshot: SnapshotFileMeta {
+                version: 2,
+                sha256: sha256_hex(&stripped_snap),
+                length: Some(stripped_snap.len() as u64),
+            },
+        },
+        &[("ts", &keys.ts)],
+    )
+    .canonical_bytes()
+    .unwrap();
+
+    for prev in [None, Some(&checkpoint_v1)] {
+        assert_eq!(
+            verifier
+                .verify_bundle_at(
+                    &TufRawBundle::new(&stripped_ts, &stripped_snap, &built_v1.targets_bytes),
+                    prev,
+                    now
+                )
+                .unwrap_err()
+                .code,
+            SignatureVerificationFailed
+        );
+    }
+
+    // Attack 2 (P0-TUF-2.2): Delegated publisher equivocates at SAME delegated version=1
+    // (dropping the revocation without bumping version 1 -> 2), re-pinned in snapshot v2.
+    let equivocating_pub_a = sign_meta(
+        TargetsMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "publisher-a".into(),
+            version: 1, // SAME version 1, different SHA-256!
+            expires: iso(now + Duration::days(30)),
+            targets: BTreeMap::new(),
+            delegations: None,
+            revoked: vec![], // Revocation silently removed at same version!
+        },
+        &[("pub-a-key", &pub_a_key)],
+    )
+    .canonical_bytes()
+    .unwrap();
+
+    let equiv_snap = sign_meta(
+        SnapshotMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "snapshot".into(),
+            version: 2,
+            expires: iso(now + Duration::days(7)),
+            meta: BTreeMap::from([
+                (
+                    "targets.json".into(),
+                    SnapshotFileMeta {
+                        version: 1,
+                        sha256: sha256_hex(&built_v1.targets_bytes),
+                        length: Some(built_v1.targets_bytes.len() as u64),
+                    },
+                ),
+                (
+                    "delegations/publisher-a.json".into(),
+                    SnapshotFileMeta {
+                        version: 1,
+                        sha256: sha256_hex(&equivocating_pub_a),
+                        length: Some(equivocating_pub_a.len() as u64),
+                    },
+                ),
+            ]),
+        },
+        &[("snap", &keys.snap)],
+    )
+    .canonical_bytes()
+    .unwrap();
+    let equiv_ts = sign_meta(
+        TimestampMetadata {
+            spec_version: OSI_TUF_SPEC_VERSION.into(),
+            role: "timestamp".into(),
+            version: 2,
+            expires: iso(now + Duration::hours(24)),
+            snapshot: SnapshotFileMeta {
+                version: 2,
+                sha256: sha256_hex(&equiv_snap),
+                length: Some(equiv_snap.len() as u64),
+            },
+        },
+        &[("ts", &keys.ts)],
+    )
+    .canonical_bytes()
+    .unwrap();
+
+    assert_eq!(
+        verifier
+            .verify_bundle_at(
+                &TufRawBundle::new(&equiv_ts, &equiv_snap, &built_v1.targets_bytes)
+                    .with_delegated("publisher-a", &equivocating_pub_a),
+                Some(&checkpoint_v1),
+                now,
+            )
+            .unwrap_err()
+            .code,
+        SignatureVerificationFailed
+    );
+}
+
+#[test]
+fn registry_verify_enforces_2_of_3_distinct_threshold_and_rejects_symlink_state() {
+    use serde_json::json;
+
+    let sk1 = make_key(41);
+    let sk2 = make_key(42);
+    let sk3 = make_key(43);
+
+    let trusted_3 = TrustedKeys::from([
+        ("t1".into(), sk1.verifying_key().to_bytes()),
+        ("t2".into(), sk2.verifying_key().to_bytes()),
+        ("t3".into(), sk3.verifying_key().to_bytes()),
+    ]);
+
+    let expires = "2099-01-01T00:00:00Z";
+    let apps = json!([]);
+    let payload = canonical_json(&json!({
+        "targetsVersion": 1,
+        "expiresIso": expires,
+        "apps": apps,
+    }))
+    .unwrap();
+
+    let sig1 = hex::encode(sk1.sign(payload.as_bytes()).to_bytes());
+    let sig2 = hex::encode(sk2.sign(payload.as_bytes()).to_bytes());
+
+    let make_reg = |sigs: serde_json::Value| {
+        parse_registry(
+            json!({
+                "schemaVersion": "registry.v2",
+                "generatedAtIso": "2026-12-25T00:00:00Z",
+                "signing": {
+                    "targetsVersion": 1,
+                    "expiresIso": expires,
+                    "signatures": sigs,
+                },
+                "apps": apps,
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1-of-3 signature MUST be rejected when TrustedKeys has 3 keys!
+    let reg_1_of_3 = make_reg(json!([{ "keyId": "t1", "sigHex": sig1 }]));
+    assert_eq!(
+        reg_1_of_3
+            .verify(&trusted_3, &dir.path().join("s1.json"))
+            .unwrap_err()
+            .code,
+        SignatureVerificationFailed
+    );
+
+    // Duplicate keyId [t1, t1] MUST be rejected!
+    let reg_dup_id = make_reg(json!([
+        { "keyId": "t1", "sigHex": sig1 },
+        { "keyId": "t1", "sigHex": sig1 }
+    ]));
+    assert_eq!(
+        reg_dup_id
+            .verify(&trusted_3, &dir.path().join("s2.json"))
+            .unwrap_err()
+            .code,
+        SignatureVerificationFailed
+    );
+
+    // Two distinct keyIds aliasing the SAME 32-byte Ed25519 public key MUST be rejected!
+    let aliased_trusted = TrustedKeys::from([
+        ("t1".into(), sk1.verifying_key().to_bytes()),
+        ("t1_alias".into(), sk1.verifying_key().to_bytes()),
+    ]);
+    let reg_aliased = make_reg(json!([
+        { "keyId": "t1", "sigHex": sig1 },
+        { "keyId": "t1_alias", "sigHex": sig1 }
+    ]));
+    assert_eq!(
+        reg_aliased
+            .verify(&aliased_trusted, &dir.path().join("s3.json"))
+            .unwrap_err()
+            .code,
+        SignatureVerificationFailed
+    );
+
+    // Genuine 2-of-3 distinct signatures succeed!
+    let reg_2_of_3 = make_reg(json!([
+        { "keyId": "t1", "sigHex": sig1 },
+        { "keyId": "t2", "sigHex": sig2 }
+    ]));
+    reg_2_of_3
+        .verify(&trusted_3, &dir.path().join("s4.json"))
+        .unwrap();
+
+    // Symlinked state or lock file MUST be rejected via O_NOFOLLOW / PathTraversal!
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, b"do-not-touch").unwrap();
+
+        let sym_state = dir.path().join("sym.state.json");
+        symlink(&victim, &sym_state).unwrap();
+        assert_eq!(
+            reg_2_of_3.verify(&trusted_3, &sym_state).unwrap_err().code,
+            PathTraversal
+        );
+        assert_eq!(fs::read(&victim).unwrap(), b"do-not-touch");
+
+        let sym_lock_base = dir.path().join("locktest.json");
+        symlink(&victim, sym_lock_base.with_extension("lock")).unwrap();
+        assert_eq!(
+            reg_2_of_3
+                .verify(&trusted_3, &sym_lock_base)
+                .unwrap_err()
+                .code,
+            PathTraversal
+        );
+        assert_eq!(fs::read(&victim).unwrap(), b"do-not-touch");
+    }
+}
+
+#[test]
+fn non_slash_delegation_prefix_requires_delimiter_boundary() {
+    // Bare prefix "pub" must NOT authorize unrelated "public-core" or "publisher-b"
+    assert!(delegation_prefix_allows_app_id("pub", "pub"));
+    assert!(delegation_prefix_allows_app_id("pub", "pub-tool"));
+    assert!(delegation_prefix_allows_app_id("pub", "pub.tool"));
+    assert!(!delegation_prefix_allows_app_id("pub", "public-core"));
+    assert!(!delegation_prefix_allows_app_id("pub", "publisher-b"));
+
+    assert!(delegation_prefix_allows(
+        "pub",
+        "pub-tool/1.0.0/bundle.tar.gz",
+        "pub-tool"
+    ));
+    assert!(!delegation_prefix_allows(
+        "pub",
+        "public-core/1.0.0/bundle.tar.gz",
+        "public-core"
+    ));
+
+    // Delimited prefix "org.lab." requires non-empty suffix after delimiter
+    assert!(delegation_prefix_allows_app_id("org.lab.", "org.lab.assay"));
+    assert!(!delegation_prefix_allows_app_id("org.lab.", "org.lab."));
+    assert!(!delegation_prefix_allows_app_id("org.lab.", "org.laboratory"));
 }

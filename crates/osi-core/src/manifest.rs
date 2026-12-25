@@ -4,7 +4,7 @@ use crate::{
     ErrorCode, OsiError, Result,
     canonical::{canonical_json, sha256_hex, valid_sha},
     schema_gate::{APP, REGISTRY, closed_schema, validate_contract},
-    vault::{atomic_write, reject_link},
+    vault::{atomic_write, open_lock_nofollow, read_regular_nofollow, reject_link},
 };
 use ed25519_dalek::{Signature, VerifyingKey};
 use fs2::FileExt;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::{self, OpenOptions},
+    fs,
     path::Path,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -155,6 +155,7 @@ struct RegistryCheckpoint {
     targets_sha256: String,
 }
 
+#[derive(Debug)]
 pub struct VerifiedRegistry<'a>(&'a Registry);
 impl Registry {
     pub fn targets_version(&self) -> u64 {
@@ -164,42 +165,71 @@ impl Registry {
         Ok(canonical_json(&json!({"targetsVersion":self.version,"expiresIso":self.document["signing"]["expiresIso"],"apps":self.document["apps"]}))?.into_bytes())
     }
     /// Explicit state path lets the host supply ~/.osi/registry.state.json or a sandbox.
+    /// Enforces a 2-of-N distinct-key threshold whenever `keys.len() >= 2` (matching TUF 2-of-3
+    /// `targets` threshold security) and 1-of-1 when a single key is configured.
     pub fn verify(&self, keys: &TrustedKeys, state: &Path) -> Result<VerifiedRegistry<'_>> {
+        let default_threshold = if keys.len() >= 2 { 2 } else { 1 };
+        self.verify_with_threshold(keys, default_threshold, state)
+    }
+
+    /// Verify registry signatures against an explicit `threshold` of distinct `(keyId, pubkey)`
+    /// signers, check expiry, and advance the monotonic rollback checkpoint atomically.
+    pub fn verify_with_threshold(
+        &self,
+        keys: &TrustedKeys,
+        threshold: usize,
+        state: &Path,
+    ) -> Result<VerifiedRegistry<'_>> {
+        if threshold == 0 || keys.is_empty() || threshold > keys.len() {
+            return Err(bad_signature());
+        }
         let bytes = self.targets_bytes()?;
-        let signed = self.document["signing"]["signatures"]
+        let mut seen_key_ids: HashSet<&str> = HashSet::new();
+        let mut seen_pubkeys: HashSet<[u8; 32]> = HashSet::new();
+        for s in self.document["signing"]["signatures"]
             .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| {
-                keys.get(s["keyId"].as_str().unwrap()).is_some_and(|key| {
-                    verify_ed25519(key, &bytes, s["sigHex"].as_str().unwrap()).is_ok()
-                })
-            });
-        if !signed {
+            .ok_or_else(bad_signature)?
+        {
+            let Some(key_id) = s["keyId"].as_str() else {
+                continue;
+            };
+            let Some(sig_hex) = s["sigHex"].as_str() else {
+                continue;
+            };
+            if seen_key_ids.contains(key_id) {
+                continue;
+            }
+            let Some(pubkey) = keys.get(key_id) else {
+                continue;
+            };
+            if seen_pubkeys.contains(pubkey) {
+                continue;
+            }
+            if verify_ed25519(pubkey, &bytes, sig_hex).is_ok() {
+                seen_key_ids.insert(key_id);
+                seen_pubkeys.insert(*pubkey);
+            }
+        }
+        if seen_pubkeys.len() < threshold {
             return Err(bad_signature());
         }
         let parent = state.parent().ok_or_else(OsiError::path)?;
+        reject_link(parent)?;
         fs::create_dir_all(parent)?;
+        reject_link(parent)?;
         let lock = state.with_extension("lock");
-        reject_link(&lock)?;
-        let guard = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock)?;
+        let guard = open_lock_nofollow(&lock)?;
         FileExt::lock_exclusive(&guard)?;
         if self.expires <= OffsetDateTime::now_utc() {
             return Err(untrusted());
         }
         let checkpoint = RegistryCheckpoint {
             targets_version: self.version,
-            targets_sha256: sha256_hex(bytes),
+            targets_sha256: sha256_hex(&bytes),
         };
-        reject_link(state)?;
-        if state.try_exists()? {
+        if let Some(raw_state) = read_regular_nofollow(state, 256 * 1024)? {
             let previous: RegistryCheckpoint =
-                serde_json::from_slice(&fs::read(state)?).map_err(|_| untrusted())?;
+                serde_json::from_slice(&raw_state).map_err(|_| untrusted())?;
             if previous.targets_version == 0
                 || !valid_sha(&previous.targets_sha256)
                 || self.version < previous.targets_version
