@@ -2,6 +2,7 @@ use crate::{
     ErrorCode, OsiError, Result,
     canonical::{canonical_json, sha256_hex, uuid_v7},
 };
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -176,9 +177,31 @@ pub(crate) fn open_write_nofollow(path: &Path) -> Result<File> {
     }
     Ok(file)
 }
+/// Open an existing regular file for reading without following symlinks (`O_NOFOLLOW | O_NONBLOCK`).
+pub(crate) fn open_read_nofollow(path: &Path) -> Result<File> {
+    reject_link(path)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = opts.open(path).map_err(map_nofollow_open_err)?;
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::invalid("Expected a regular file"));
+    }
+    Ok(file)
+}
+
 pub(crate) fn sync_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
-    File::open(path)?.sync_all()?;
+    {
+        reject_link(path)?;
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        apply_nofollow_nonblock(&mut opts);
+        opts.open(path).map_err(map_nofollow_open_err)?.sync_all()?;
+    }
     Ok(())
 }
 /// Low-level write for trusted, already confined parent directories.
@@ -323,7 +346,8 @@ impl Vault {
         }
         let folder = self.studio_folder(app)?;
         fs::create_dir_all(&folder)?;
-        publish_directory(&folder, name, |staging| {
+        let lock_dir = self.root().join(".osi");
+        publish_directory(&lock_dir, &folder, name, |staging| {
             atomic_write(
                 &staging.join("osi-run.json"),
                 canonical_json(run)?.as_bytes(),
@@ -341,11 +365,15 @@ impl Vault {
 }
 
 pub(crate) fn publish_directory(
+    lock_dir: &Path,
     parent: &Path,
     name: &str,
     write: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
     component(name)?;
+    fs::create_dir_all(lock_dir)?;
+    let lock_file = open_lock_nofollow(&lock_dir.join("publish.lock"))?;
+    FileExt::lock_exclusive(&lock_file)?;
     let dest = parent.join(name);
     reject_link(&dest)?;
     if dest.try_exists()? {
@@ -363,6 +391,7 @@ pub(crate) fn publish_directory(
     if result.is_err() {
         let _ = fs::remove_dir_all(stage);
     }
+    let _ = FileExt::unlock(&lock_file);
     result
 }
 
@@ -380,9 +409,11 @@ pub struct MachineRoots {
 
 impl MachineRoots {
     pub fn load(file: &Path) -> Result<Self> {
-        reject_link(file)?;
-        serde_yaml_ng::from_str(&fs::read_to_string(file)?)
-            .map_err(|_| OsiError::invalid("Invalid machine roots"))
+        let bytes = read_regular_nofollow(file, 1024 * 1024)?
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Machine roots file not found"))?;
+        let text =
+            std::str::from_utf8(&bytes).map_err(|_| OsiError::invalid("Invalid machine roots"))?;
+        serde_yaml_ng::from_str(text).map_err(|_| OsiError::invalid("Invalid machine roots"))
     }
     pub fn resolve(&self, r: &LogicalRef) -> Result<PathBuf> {
         component(&r.root)?;
@@ -429,7 +460,7 @@ impl AssetRef {
             }
             other => other?,
         };
-        let mut f = File::open(path)?;
+        let mut f = open_read_nofollow(&path)?;
         let mut digest = Sha256::new();
         let len = std::io::copy(&mut f, &mut digest)?;
         let hash = hex::encode(digest.finalize());
@@ -454,14 +485,12 @@ impl Vault {
         let raw = self.resolve_for_write("Raw")?;
         fs::create_dir_all(&raw)?;
         let mut refs = Vec::new();
-        publish_directory(&raw, batch, |stage| {
+        let lock_dir = self.root().join(".osi");
+        publish_directory(&lock_dir, &raw, batch, |stage| {
             for source in sources {
                 let path = roots.resolve(source)?;
-                let f = File::open(path)?;
+                let f = open_read_nofollow(&path)?;
                 let meta = f.metadata()?;
-                if !meta.is_file() {
-                    return Err(OsiError::invalid("Expected a regular file"));
-                }
                 let mut asset = AssetRef {
                     source: source.clone(),
                     size_bytes: meta.len(),

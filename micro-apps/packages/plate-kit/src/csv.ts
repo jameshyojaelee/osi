@@ -20,8 +20,8 @@ const VALID_READING_HEADERS = new Set([
 ]);
 
 const PLAIN_NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
-const FORMULA_PREFIX_RE = /^[\t\r ']*[=+\-@\t\r]/;
-const ESCAPED_FORMULA_RE = /^'[\t\r ']*[=+\-@\t\r]/;
+const FORMULA_PREFIX_RE = /^[\s\uFEFF\x00-\x1f']*([=+\-@|\t\r\n\v\f])/;
+const ESCAPED_FORMULA_RE = /^'[\s\uFEFF\x00-\x1f']*([=+\-@|\t\r\n\v\f])/;
 
 export function detectDelimiter(source: string): ',' | '\t' {
   let inQuotes = false;
@@ -79,8 +79,10 @@ export function parseCsv(text: string): string[][] {
 }
 
 function shouldNeutralizeFormula(value: string): boolean {
+  if (/^[\x00-\x1f]/.test(value)) return true;
   if (!FORMULA_PREFIX_RE.test(value)) return false;
-  if (/^[\t\r]/.test(value)) return true;
+  if (/[\r\n\t\v\f\uFEFF]/.test(value.slice(0, 1))) return true;
+  if (value.includes('\n') || value.includes('\r')) return true;
   const trimmed = value.trim();
   if (PLAIN_NUMBER_RE.test(trimmed) && Number.isFinite(Number(trimmed))) return false;
   return true;

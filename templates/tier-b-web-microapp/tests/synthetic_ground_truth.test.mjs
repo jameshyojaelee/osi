@@ -71,6 +71,19 @@ test('adversarial guards: blocks workspace traversal, symlinks, bool/null coerci
     );
     fs.writeFileSync(
       path.join(ws, 'confirmed_design.json'),
+      JSON.stringify({
+        schemaVersion: 'design.v1',
+        source: 'user_confirmed',
+        experimentalUnit: 'mouse',
+        unitVsCondition: 'nested',
+        samples: [
+          { sampleId: 's1', unitId: 'u1', condition: 'ctrl', role: 'control_baseline' },
+          { sampleId: 's2', unitId: 'u2', condition: 'ctrl', role: 'control_baseline' },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(ws, 'empty_design.json'),
       JSON.stringify({ schemaVersion: 'design.v1', source: 'user_confirmed' }),
     );
     fs.symlinkSync(outsidePath, path.join(ws, 'escape_link.json'));
@@ -128,6 +141,10 @@ test('adversarial guards: blocks workspace traversal, symlinks, bool/null coerci
     await assert.rejects(
       () => callTool('analyze', { inputPath: 'single.json', designRef: 'unconfirmed_design.json' }, { workspaceRoot: ws }),
       (err) => err instanceof MicroAppAdapterError && err.errorCode === 'UNCONFIRMED_DESIGN',
+    );
+    await assert.rejects(
+      () => callTool('analyze', { inputPath: 'single.json', designRef: 'empty_design.json' }, { workspaceRoot: ws }),
+      (err) => err instanceof MicroAppAdapterError && err.errorCode === 'INVALID_ARGUMENT',
     );
   } finally {
     fs.rmSync(parentTmp, { recursive: true, force: true });

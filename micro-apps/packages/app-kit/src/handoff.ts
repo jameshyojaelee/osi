@@ -148,13 +148,34 @@ export function createHandoff(request: HandoffRequest): { envelope: HandoffEnvel
     typeof request.fileName !== 'string' ||
     request.fileName.length === 0 ||
     request.fileName.length > 255 ||
-    FORBIDDEN_FILENAMES.has(request.fileName) ||
+    request.fileName !== request.fileName.trim() ||
+    request.fileName.endsWith('.') ||
+    FORBIDDEN_FILENAMES.has(request.fileName.toLowerCase()) ||
     request.fileName.includes('..') ||
     !FILENAME_RE.test(request.fileName)
   ) {
-    invalid('fileName must be a clean relative file name (1..255 chars, not dot-prefixed, not envelope.json/handoff.json, no slashes or colons)');
+    invalid('fileName must be a clean relative file name (1..255 chars, not dot-prefixed, no trailing dot/space, not envelope.json/handoff.json, no slashes or colons)');
   }
   checkText('fileName', request.fileName);
+
+  const lowerFile = request.fileName.toLowerCase();
+  const lowerMime = request.mimeType.toLowerCase();
+  const isSvgContract = request.payloadContract === 'osi.panel.svg/1' || request.payloadContract === 'osi.panel.svg-raster/1';
+  const isPngContract = request.payloadContract === 'osi.panel.png/1';
+  if (isSvgContract) {
+    if (lowerMime !== 'image/svg+xml' || !lowerFile.endsWith('.svg')) {
+      invalid(`${request.payloadContract} requires mimeType image/svg+xml and a .svg fileName`);
+    }
+  } else if (lowerMime === 'image/svg+xml' || lowerFile.endsWith('.svg')) {
+    invalid('SVG payloads must use osi.panel.svg/1 or osi.panel.svg-raster/1');
+  }
+  if (isPngContract) {
+    if (lowerMime !== 'image/png' || !lowerFile.endsWith('.png')) {
+      invalid('osi.panel.png/1 requires mimeType image/png and a .png fileName');
+    }
+  } else if (lowerMime === 'image/png' || lowerFile.endsWith('.png')) {
+    invalid('PNG payloads must use osi.panel.png/1');
+  }
 
   const label = request.label.normalize('NFC');
   checkText('label', label);

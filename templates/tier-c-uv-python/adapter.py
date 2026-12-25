@@ -109,11 +109,27 @@ def _validate_value_against_schema(
                     _validate_value_against_schema(child_val, pat_schema, child_label, False)
 
 
+class AdapterError(ValueError):
+    def __init__(self, error_code: str, message: str, *, rpc_code: int = -32000, executed: bool = False) -> None:
+        super().__init__(f"{error_code}: {message}")
+        self.error_code = error_code
+        self.rpc_code = rpc_code
+        self.executed = executed
+
+
+class AdapterPathError(PermissionError):
+    def __init__(self, message: str) -> None:
+        super().__init__(f"PATH_TRAVERSAL: {message}")
+        self.error_code = "PATH_TRAVERSAL"
+        self.rpc_code = -32003
+        self.executed = False
+
+
 def _resolve_path(raw_path: Any, ctx: Dict[str, Any], field_name: str = "inputPath") -> Path:
     if not isinstance(raw_path, str) or not raw_path.strip():
-        raise ValueError(f"INVALID_ARGUMENT: {field_name} must be a non-empty string")
+        raise AdapterError("INVALID_ARGUMENT", f"{field_name} must be a non-empty string", rpc_code=-32602)
     if any(ord(ch) < 32 for ch in raw_path):
-        raise PermissionError(f"PATH_TRAVERSAL: {field_name} contains invalid control characters")
+        raise AdapterPathError(f"{field_name} contains invalid control characters")
 
     resolver = ctx.get("resolve_path") or ctx.get("resolvePath")
     if callable(resolver):
@@ -121,18 +137,40 @@ def _resolve_path(raw_path: Any, ctx: Dict[str, Any], field_name: str = "inputPa
     else:
         ws = ctx.get("workspace_root") or ctx.get("workspaceRoot")
         if ws:
-            canonical_root = os.path.realpath(os.path.abspath(str(ws)))
-            candidate = (
-                os.path.abspath(raw_path)
-                if os.path.isabs(raw_path)
-                else os.path.abspath(os.path.join(canonical_root, raw_path))
-            )
+            raw_root = os.path.abspath(str(ws))
+            canonical_root = os.path.realpath(raw_root)
+            if os.path.isabs(raw_path):
+                abs_target = os.path.abspath(raw_path)
+                in_canon = False
+                in_raw = False
+                try:
+                    in_canon = os.path.commonpath([canonical_root, abs_target]) == canonical_root
+                except ValueError:
+                    in_canon = False
+                if in_canon:
+                    candidate = abs_target
+                else:
+                    try:
+                        in_raw = os.path.commonpath([raw_root, abs_target]) == raw_root
+                    except ValueError:
+                        in_raw = False
+                    if in_raw:
+                        rel_from_raw = os.path.relpath(abs_target, raw_root)
+                        candidate = (
+                            canonical_root
+                            if rel_from_raw == "."
+                            else os.path.abspath(os.path.join(canonical_root, rel_from_raw))
+                        )
+                    else:
+                        raise AdapterPathError(f"{field_name} escapes workspace_root")
+            else:
+                candidate = os.path.abspath(os.path.join(canonical_root, raw_path))
             try:
                 inside = os.path.commonpath([canonical_root, candidate]) == canonical_root
             except ValueError:
                 inside = False
             if not inside or candidate == canonical_root:
-                raise PermissionError(f"PATH_TRAVERSAL: {field_name} escapes workspace_root")
+                raise AdapterPathError(f"{field_name} escapes workspace_root")
 
             rel = os.path.relpath(candidate, canonical_root)
             cur = canonical_root
@@ -143,7 +181,7 @@ def _resolve_path(raw_path: Any, ctx: Dict[str, Any], field_name: str = "inputPa
                 except FileNotFoundError as exc:
                     raise FileNotFoundError(f"Input file not found: {Path(raw_path).name}") from exc
                 if stat.S_ISLNK(st.st_mode):
-                    raise PermissionError(f"PATH_TRAVERSAL: symlinks are not permitted in {field_name}")
+                    raise AdapterPathError(f"symlinks are not permitted in {field_name}")
             resolved = Path(cur)
         else:
             resolved = Path(os.path.abspath(raw_path))
@@ -153,7 +191,7 @@ def _resolve_path(raw_path: Any, ctx: Dict[str, Any], field_name: str = "inputPa
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Input file not found: {Path(raw_path).name}") from exc
     if stat.S_ISLNK(final_st.st_mode):
-        raise PermissionError(f"PATH_TRAVERSAL: symlinks are not permitted in {field_name}")
+        raise AdapterPathError(f"symlinks are not permitted in {field_name}")
     if not stat.S_ISREG(final_st.st_mode):
         raise FileNotFoundError(f"Input file not found: {Path(raw_path).name}")
     if final_st.st_size > MAX_INPUT_BYTES:
@@ -253,9 +291,14 @@ def _summarize_series(points: List[Tuple[float, float]]) -> Dict[str, Any]:
     ys = [pt[1] for pt in points]
     if n == 1:
         return {"n_points": 1, "mean_y": round(ys[0], 6), "sd_y": None, "cv_percent": None}
-    mean_y = sum(ys) / n
-    variance = sum((y - mean_y) ** 2 for y in ys) / (n - 1)
-    sd_y = math.sqrt(variance)
+    # Overflow-safe scaled mean & sample SD (handles 1e200 without OverflowError).
+    max_abs = max(abs(y) for y in ys)
+    if max_abs == 0.0:
+        return {"n_points": n, "mean_y": 0.0, "sd_y": 0.0, "cv_percent": None}
+    scaled_mean = sum(y / max_abs for y in ys) / n
+    mean_y = scaled_mean * max_abs
+    scaled_sum_sq = sum(((y / max_abs) - scaled_mean) ** 2 for y in ys)
+    sd_y = math.sqrt(scaled_sum_sq / (n - 1)) * max_abs
     cv_percent = (sd_y / abs(mean_y)) * 100.0 if mean_y != 0.0 else None
     return {
         "n_points": n,
@@ -294,14 +337,41 @@ def _validate_confirmed_design_ref(design_ref: str, ctx: Dict[str, Any]) -> None
     raw_text = _read_bounded_text(resolved, "designRef")
     doc = json.loads(raw_text)
     if not isinstance(doc, dict) or doc.get("schemaVersion") != "design.v1" or doc.get("source") != "user_confirmed":
-        raise ValueError(
-            'UNCONFIRMED_DESIGN: designRef must reference a design.v1 document with source == "user_confirmed"'
+        raise AdapterError(
+            "UNCONFIRMED_DESIGN",
+            'designRef must reference a design.v1 document with source == "user_confirmed"',
         )
+    exp_unit = doc.get("experimentalUnit")
+    if not isinstance(exp_unit, str) or not exp_unit.strip():
+        raise AdapterError("INVALID_ARGUMENT", "design.v1 requires non-empty experimentalUnit", rpc_code=-32602)
+    uvc = doc.get("unitVsCondition")
+    if uvc not in ("nested", "crossed"):
+        raise AdapterError("INVALID_ARGUMENT", "design.v1 unitVsCondition must be nested or crossed", rpc_code=-32602)
+    samples = doc.get("samples")
+    if not isinstance(samples, list) or len(samples) == 0:
+        raise AdapterError("INVALID_ARGUMENT", "design.v1 requires a non-empty samples list", rpc_code=-32602)
+    seen_units: Dict[str, str] = {}
+    for s in samples:
+        if (
+            not isinstance(s, dict)
+            or not isinstance(s.get("sampleId"), str)
+            or not s["sampleId"].strip()
+            or not isinstance(s.get("unitId"), str)
+            or not s["unitId"].strip()
+            or not isinstance(s.get("condition"), str)
+            or not s["condition"].strip()
+        ):
+            raise AdapterError("INVALID_ARGUMENT", "design.v1 samples require sampleId, unitId, and condition", rpc_code=-32602)
+        if s.get("role") != "excluded" and not s.get("exclusionReason") and uvc == "nested":
+            prev = seen_units.get(s["unitId"])
+            if prev is not None and prev != s["condition"]:
+                raise AdapterError("DESIGN_CROSSED_CONFLICT", "Nested unit appears in multiple conditions")
+            seen_units[s["unitId"]] = s["condition"]
 
 
 def _handle_analyze(args: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(args, dict):
-        raise ValueError("INVALID_ARGUMENT: Tool arguments must be a dict")
+        raise AdapterError("INVALID_ARGUMENT", "Tool arguments must be a dict", rpc_code=-32602)
 
     if "um_per_px" in args:
         raw_cal = args["um_per_px"]
@@ -312,7 +382,7 @@ def _handle_analyze(args: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]
             or not math.isfinite(float(raw_cal))
             or float(raw_cal) <= 0.0
         ):
-            raise ValueError("CALIBRATION_REFUSED: um_per_px must be a finite number > 0")
+            raise AdapterError("CALIBRATION_REFUSED", "um_per_px must be a finite number > 0")
 
     _validate_value_against_schema(args, TOOLS["analyze"]["inputSchema"], "<root>", True)
 

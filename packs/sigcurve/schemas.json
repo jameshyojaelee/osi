@@ -45,11 +45,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -57,12 +52,13 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "includeResults": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Include computed analysis summary (default false)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -240,11 +236,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -252,13 +243,20 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "table": {
             "type": "object",
+            "description": "Full canonical DataTable object (see docs/FORMAT_SPEC.md).",
             "additionalProperties": false,
             "patternProperties": {
-              "^.+$": {}
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
             }
           },
           "kind": {
@@ -272,13 +270,16 @@
               "survival",
               "parts_of_whole",
               "multiple_variables"
-            ]
+            ],
+            "description": "Table archetype when creating from shorthand arguments."
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional stable table ID"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Human-readable table title"
           },
           "xValues": {
             "type": "array",
@@ -289,35 +290,56 @@
               ]
             }
           },
-          "series": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
+          "xScale": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "log10"
+            ],
+            "description": "Explicit X-axis concentration scale for XY tables"
+          },
+          "xTitle": {
+            "type": "string",
+            "description": "X-axis column title for XY tables"
+          },
+          "xUnits": {
+            "type": "string",
+            "description": "Concentration / X-axis physical units (e.g. M, mM, uM, nM)"
+          },
+          "yTitle": {
+            "type": "string",
+            "description": "Y-axis measurement title"
+          },
+          "yUnits": {
+            "type": "string",
+            "description": "Y-axis measurement units"
+          },
+          "design": {
+            "type": "object",
+            "description": "Optional OSI v2 design.v1 experimental unit & condition assignment metadata",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
               }
             }
+          },
+          "series": {
+            "type": "array",
+            "description": "XY series array"
           },
           "columns": {
             "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+            "description": "Column / Contingency / MultipleVariables columns array"
           },
           "groups": {
             "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+            "description": "Grouped or Nested groups array"
           },
           "rowLabels": {
             "type": "array",
@@ -327,25 +349,14 @@
           },
           "arms": {
             "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+            "description": "Survival arms array"
           },
           "slices": {
             "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+            "description": "Parts-of-whole slices array"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -479,11 +490,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -491,26 +497,16 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "tableId",
-          "updates"
-        ],
         "properties": {
           "tableId": {
             "type": "string",
-            "minLength": 1
+            "description": "Target DataTable ID"
           },
           "updates": {
             "type": "array",
+            "description": "List of cell updates",
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "columnId",
-                "rowIndex",
-                "value"
-              ],
               "properties": {
                 "columnId": {
                   "type": "string"
@@ -530,10 +526,21 @@
                     "null"
                   ]
                 }
-              }
+              },
+              "required": [
+                "columnId",
+                "rowIndex",
+                "value"
+              ],
+              "additionalProperties": false
             }
           }
-        }
+        },
+        "required": [
+          "tableId",
+          "updates"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -635,11 +642,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -647,13 +649,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "filePath": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-contained path to file to import"
           },
           "fixtureId": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional built-in biomedical fixture ID (e.g., dose-response-4pl, nested-superplot)"
           },
           "instrumentId": {
             "type": "string",
@@ -669,7 +672,8 @@
               "biotek_gen5",
               "softmax_pro",
               "tecan_magellan"
-            ]
+            ],
+            "description": "Optional bench instrument adapter override (auto-detected automatically when omitted)"
           },
           "tableKind": {
             "type": "string",
@@ -682,12 +686,15 @@
               "survival",
               "parts_of_whole",
               "multiple_variables"
-            ]
+            ],
+            "description": "Optional table archetype hint for CSV/TSV/XLSX imports"
           },
           "merge": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Append imported tables into active workspace instead of replacing (default false)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -808,11 +815,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -820,14 +822,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "filePath"
-        ],
         "properties": {
           "filePath": {
             "type": "string",
-            "minLength": 1
+            "description": "Workspace-contained destination path"
           },
           "format": {
             "type": "string",
@@ -838,15 +836,22 @@
               "xlsx",
               "csv",
               "tsv"
-            ]
+            ],
+            "description": "Output format (auto-inferred from filePath extension if omitted)"
           },
           "tableId": {
-            "type": "string"
+            "type": "string",
+            "description": "Specific table ID for single-table CSV/TSV export"
           },
           "stripComputedSnapshot": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Strip cached DAG snapshot for clean Git diffs (default false)"
           }
-        }
+        },
+        "required": [
+          "filePath"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -932,11 +937,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -944,20 +944,12 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "tableId",
-          "columnId",
-          "rowIndex"
-        ],
         "properties": {
           "tableId": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "columnId": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "subcolumnIndex": {
             "type": "integer",
@@ -968,7 +960,8 @@
             "minimum": 0
           },
           "active": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Explicit active state; toggles existing state if omitted"
           },
           "source": {
             "type": "string",
@@ -984,7 +977,13 @@
           "ruleDetail": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "tableId",
+          "columnId",
+          "rowIndex"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1070,11 +1069,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1082,10 +1076,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "steps"
-        ],
         "properties": {
           "id": {
             "type": "string"
@@ -1094,7 +1084,8 @@
             "type": "string"
           },
           "sourceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Upstream table or transform ID (defaults to first table)"
           },
           "steps": {
             "type": "array",
@@ -1102,11 +1093,23 @@
               "type": "object",
               "additionalProperties": false,
               "patternProperties": {
-                "^.+$": {}
+                "^": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
               }
-            }
+            },
+            "description": "Ordered TransformStep[] list"
           }
-        }
+        },
+        "required": [
+          "steps"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1224,11 +1227,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1236,7 +1234,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "sourceId": {
             "type": "string"
@@ -1253,10 +1250,15 @@
           "ciLevel": {
             "type": "number"
           },
+          "confidenceLevel": {
+            "type": "number"
+          },
           "saveAnalysis": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Persist AnalysisNode in workspace (default false)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1852,11 +1854,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2360,11 +2357,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2372,7 +2364,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "sourceId": {
             "type": "string"
@@ -2385,10 +2376,12 @@
             ]
           },
           "qPercent": {
-            "type": "number"
+            "type": "number",
+            "description": "ROUT Q% threshold (default 1.0)"
           },
           "alpha": {
-            "type": "number"
+            "type": "number",
+            "description": "Grubbs alpha (default 0.05)"
           },
           "columnIds": {
             "type": "array",
@@ -2397,9 +2390,15 @@
             }
           },
           "autoExclude": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Record flagged outliers as non-destructive CellExclusion entries (default false)"
+          },
+          "saveAnalysis": {
+            "type": "boolean",
+            "description": "Persist Outliers AnalysisNode in workspace (default false; all runs logged to Attempt Ledger)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2839,11 +2838,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2851,11 +2845,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "kind",
-          "method"
-        ],
         "properties": {
           "sourceId": {
             "type": "string"
@@ -2872,10 +2861,12 @@
             "type": "string"
           },
           "groupAId": {
-            "type": "string"
+            "type": "string",
+            "description": "Group ID for A. Defaults to the first group other than B."
           },
           "groupBId": {
-            "type": "string"
+            "type": "string",
+            "description": "Group ID for B. Defaults to the first group other than A."
           },
           "columnIds": {
             "type": "array",
@@ -2892,7 +2883,8 @@
               "two_sided",
               "greater",
               "less"
-            ]
+            ],
+            "description": "Direction of the test. For student_t, welch_t and mann_whitney, greater means A > B. The paired methods (paired_t, ratio_paired_t, wilcoxon_signed_rank) subtract A from B, so there greater means B > A. For one-sample tests, greater means above hypotheticalMean."
           },
           "continuityCorrection": {
             "type": "boolean"
@@ -2920,10 +2912,31 @@
           "yatesCorrection": {
             "type": "boolean"
           },
+          "design": {
+            "type": "object",
+            "description": "Optional OSI v2 design.v1 metadata (source=\"user_confirmed\" required for p-values when supplied)",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
           "saveAnalysis": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Persist AnalysisNode in workspace (default true; all runs logged to Attempt Ledger)"
           }
-        }
+        },
+        "required": [
+          "kind",
+          "method"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3825,11 +3838,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3837,10 +3845,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "kind"
-        ],
         "properties": {
           "sourceId": {
             "type": "string"
@@ -3889,10 +3893,60 @@
           },
           "postHoc": {
             "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "description": "Optional PostHocSpec (method, family, controlGroupId, selectedPairs, alpha, fdrQ)",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "tukey",
+                  "dunnett",
+                  "sidak",
+                  "bonferroni",
+                  "holm_sidak",
+                  "fisher_lsd",
+                  "games_howell",
+                  "dunnett_t3",
+                  "dunn",
+                  "bh_fdr",
+                  "bky_fdr"
+                ]
+              },
+              "family": {
+                "type": "string",
+                "enum": [
+                  "all_pairs",
+                  "vs_control",
+                  "selected_pairs",
+                  "within_rows",
+                  "within_columns",
+                  "full_matrix"
+                ]
+              },
+              "controlGroupId": {
+                "type": "string"
+              },
+              "selectedPairs": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "alpha": {
+                "type": "number"
+              },
+              "fdrQ": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "additionalProperties": false
           },
           "alpha": {
             "type": "number"
@@ -3900,10 +3954,30 @@
           "confidenceLevel": {
             "type": "number"
           },
+          "studyDesign": {
+            "type": "object",
+            "description": "Optional OSI v2 design.v1 metadata (source=\"user_confirmed\" required for p-values when supplied)",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
           "saveAnalysis": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Persist AnalysisNode in workspace (default true; all runs logged to Attempt Ledger)"
           }
-        }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4775,11 +4849,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -5397,11 +5466,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -5409,7 +5473,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "sourceId": {
             "type": "string"
@@ -5419,6 +5482,33 @@
           },
           "caseColumnId": {
             "type": "string"
+          },
+          "curves": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "controlColumnId": {
+                  "type": "string"
+                },
+                "caseColumnId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "controlColumnId",
+                "caseColumnId"
+              ],
+              "additionalProperties": false
+            }
           },
           "seMethod": {
             "type": "string",
@@ -5439,9 +5529,11 @@
             "type": "number"
           },
           "saveAnalysis": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Persist AnalysisNode in workspace (default true)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6055,11 +6147,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -6691,12 +6778,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7,
-        "saveAnalysis": true
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -6704,22 +6785,25 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional AnalysisNode ID"
           },
           "name": {
             "type": "string"
           },
           "sourceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target XY table or transform ID"
           },
           "equationId": {
-            "type": "string"
+            "type": "string",
+            "description": "Equation ID (e.g., log_inhibitor_4pl, log_agonist_4pl, asymmetric_5pl, michaelis_menten, one_phase_decay, custom)"
           },
           "customExpression": {
-            "type": "string"
+            "type": "string",
+            "description": "Safe AST expression when equationId=\"custom\""
           },
           "seriesIds": {
             "type": "array",
@@ -6729,9 +6813,39 @@
           },
           "constraints": {
             "type": "object",
+            "description": "Map of parameter name -> ParameterConstraint",
             "additionalProperties": false,
             "patternProperties": {
-              "^.+$": {}
+              "^": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "free",
+                      "fixed",
+                      "shared",
+                      "bounded"
+                    ]
+                  },
+                  "value": {
+                    "type": "number"
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "initialGuess": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "weighting": {
@@ -6767,10 +6881,77 @@
           "alpha": {
             "type": "number"
           },
+          "confidenceLevel": {
+            "type": "number"
+          },
+          "compareWith": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "null_equation",
+                  "shared_parameters"
+                ]
+              },
+              "nullEquationId": {
+                "type": "string"
+              },
+              "sharedParams": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "extra_ss_f",
+                  "aicc"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          "interpolateUnknowns": {
+            "type": "object",
+            "properties": {
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "x_from_y",
+                  "y_from_x"
+                ]
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "direction",
+              "values"
+            ],
+            "additionalProperties": false
+          },
+          "demingVarianceRatio": {
+            "type": "number"
+          },
+          "includeArrays": {
+            "type": "boolean",
+            "description": "Include full curvePoints and per-point residuals arrays in tool response (default false for compact summary)"
+          },
           "saveAnalysis": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Persist AnalysisNode in workspace (default true)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7822,11 +8003,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -7834,22 +8010,29 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "nullEquationId",
-          "altEquationId"
-        ],
         "properties": {
+          "analysisId": {
+            "type": "string"
+          },
           "sourceId": {
             "type": "string"
           },
           "nullEquationId": {
             "type": "string",
-            "minLength": 1
+            "description": "Simpler / null equation ID (e.g., log_inhibitor_3pl)"
           },
           "altEquationId": {
             "type": "string",
-            "minLength": 1
+            "description": "Alternative equation ID (e.g., log_inhibitor_4pl)"
+          },
+          "customExpression": {
+            "type": "string"
+          },
+          "nullCustomExpression": {
+            "type": "string"
+          },
+          "altCustomExpression": {
+            "type": "string"
           },
           "seriesId": {
             "type": "string"
@@ -7861,10 +8044,55 @@
               "aicc"
             ]
           },
+          "weighting": {
+            "type": "string",
+            "enum": [
+              "none",
+              "1/Y",
+              "1/Y2",
+              "1/X",
+              "1/X2",
+              "1/SD2"
+            ]
+          },
+          "robustLoss": {
+            "type": "string",
+            "enum": [
+              "none",
+              "lorentzian",
+              "huber",
+              "tukey"
+            ]
+          },
+          "constraints": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
+          "routQPercent": {
+            "type": "number"
+          },
           "alpha": {
             "type": "number"
+          },
+          "confidenceLevel": {
+            "type": "number"
           }
-        }
+        },
+        "required": [
+          "nullEquationId",
+          "altEquationId"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8138,11 +8366,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8150,14 +8373,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "direction",
-          "values"
-        ],
         "properties": {
           "analysisId": {
-            "type": "string"
+            "type": "string",
+            "description": "Existing nonlinear_regression AnalysisNode ID (defaults to first NLReg analysis)"
           },
           "seriesId": {
             "type": "string"
@@ -8174,8 +8393,19 @@
             "items": {
               "type": "number"
             }
+          },
+          "alpha": {
+            "type": "number"
+          },
+          "confidenceLevel": {
+            "type": "number"
           }
-        }
+        },
+        "required": [
+          "direction",
+          "values"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8361,11 +8591,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8373,7 +8598,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -8440,12 +8664,17 @@
             "type": "string",
             "enum": [
               "okabe_ito",
+              "okabe-ito",
               "viridis",
               "nature_npg",
+              "nature-npg",
               "science_aaas",
+              "science-aaas",
               "lancet",
               "prism_classic",
+              "prism-classic",
               "tol_bright",
+              "tol-bright",
               "grayscale",
               "custom"
             ]
@@ -8483,7 +8712,8 @@
               "ln"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8585,11 +8815,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8597,7 +8822,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -8606,7 +8830,8 @@
             "type": "string"
           },
           "journalPreset": {
-            "type": "string"
+            "type": "string",
+            "description": "e.g. nature-2col, cell-2col, science-2col, pnas-2col, elife-2col"
           },
           "widthMm": {
             "type": "number"
@@ -8618,19 +8843,51 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Convenience auto-grid panel placement for plot IDs"
           },
           "panels": {
             "type": "array",
+            "description": "Explicit LayoutPanel[] placements",
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "plotId": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "xMm": {
+                  "type": "number"
+                },
+                "yMm": {
+                  "type": "number"
+                },
+                "widthMm": {
+                  "type": "number"
+                },
+                "heightMm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "plotId",
+                "label",
+                "xMm",
+                "yMm",
+                "widthMm",
+                "heightMm"
+              ],
+              "additionalProperties": false
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8716,11 +8973,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8728,20 +8980,33 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "plotId": {
-            "type": "string"
+            "type": "string",
+            "description": "PlotSpec ID (defaults to first plot; auto-creates default plot if workspace has none)"
           },
           "layoutId": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional LayoutSpec ID to render a multi-panel figure"
           },
           "dpi": {
             "type": "number",
-            "minimum": 72,
-            "maximum": 1200
+            "description": "Raster DPI (72..1200, default 150 for fast crisp AI vision)"
+          },
+          "outPath": {
+            "type": "string",
+            "description": "Optional workspace-contained PNG output path"
+          },
+          "approvedSha256": {
+            "type": "string",
+            "description": "Optional hash-bound human approval SHA-256 unlocking inline image/png emission under Summary-Only privacy (requires out-of-band human grant or humanApprovalToken)"
+          },
+          "humanApprovalToken": {
+            "type": "string",
+            "description": "Optional out-of-band HMAC-SHA256 human approval token matching SIGCURVE_HUMAN_APPROVAL_SECRET for approvedSha256"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8891,11 +9156,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8903,14 +9163,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "filePath"
-        ],
         "properties": {
           "filePath": {
             "type": "string",
-            "minLength": 1
+            "description": "Workspace-contained output path"
           },
           "format": {
             "type": "string",
@@ -8930,10 +9186,13 @@
           },
           "dpi": {
             "type": "number",
-            "minimum": 72,
-            "maximum": 1200
+            "description": "Raster DPI for PNG/TIFF (72..1200, default 300)"
           }
-        }
+        },
+        "required": [
+          "filePath"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9131,11 +9390,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -9143,10 +9397,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "language"
-        ],
         "properties": {
           "language": {
             "type": "string",
@@ -9164,8 +9414,16 @@
           },
           "plotId": {
             "type": "string"
+          },
+          "outPath": {
+            "type": "string",
+            "description": "Optional workspace-contained output file path (.R or .py)"
           }
-        }
+        },
+        "required": [
+          "language"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9251,11 +9509,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -9263,15 +9516,16 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "analysisId": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional specific analysis ID"
           },
           "softwareVersion": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9357,11 +9611,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -9369,7 +9618,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "categories": {
             "type": "array",
@@ -9381,12 +9629,15 @@
                 "math_distributions",
                 "biostatistics"
               ]
-            }
+            },
+            "description": "Optional subset of self-test categories to filter"
           },
           "includeExtendedStats": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Include extended biostatistics checks (default true)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9672,11 +9923,6 @@
       "effect": "egress",
       "batchMode": "single",
       "replaysNative": false,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -9684,14 +9930,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "mode": {
             "type": "string",
             "enum": [
               "export",
               "publish"
-            ]
+            ],
+            "description": "Default \"export\" (offline-safe) unless target page/database is supplied"
           },
           "title": {
             "type": "string"
@@ -9712,16 +9958,19 @@
             "type": "string"
           },
           "includePlots": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Render and attach PNG plots when publishing (default true)"
           },
           "tokenEnvVar": {
             "type": "string",
             "enum": [
               "NOTION_TOKEN",
               "SIGCURVE_NOTION_TOKEN"
-            ]
+            ],
+            "description": "Environment variable storing Notion integration token (never pass raw secret in arguments)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9823,11 +10072,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -9835,19 +10079,22 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "tableId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target table ID (defaults to first table in workspace)"
           },
           "apply": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Apply chosen analysis & optimal publication plot to active workspace and broadcast live WS update (default true)"
           },
           "alpha": {
-            "type": "number"
+            "type": "number",
+            "description": "Significance threshold alpha (default 0.05)"
           },
           "preferNonparametric": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Prefer rank-based nonparametric inference when applicable"
           },
           "intent": {
             "type": "string",
@@ -9858,15 +10105,19 @@
               "regression",
               "pca",
               "correlation"
-            ]
+            ],
+            "description": "Optional analytical intent hint (default \"auto\")"
           },
           "routQPercent": {
-            "type": "number"
+            "type": "number",
+            "description": "ROUT outlier Q% screening threshold (default 1.0)"
           },
           "journalPreset": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional journal figure preset (e.g. nature-1col, nature-2col, cell-1col)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10107,11 +10358,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -10119,15 +10365,17 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "applySafeFixes": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Automatically apply safe Reviewer #2 fixes (bar-only upgrade, colorblind palette, mismatched test fixes) and re-evaluate workspace (default false)"
           },
           "minScore": {
-            "type": "number"
+            "type": "number",
+            "description": "Target minimum score threshold for pass/fail gate reporting (default 80)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10380,11 +10628,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -10392,29 +10635,40 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "plotId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target PlotSpec ID (defaults to first workspace plot)"
           },
           "applyFixes": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Apply proposed plotPatch fixes to the workspace PlotSpec and push live WS update (default false)"
           },
           "issueIds": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional subset of critique issue IDs to apply when applyFixes=true (applies all safe fixes if omitted)"
           },
           "includeVisualConfirmation": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Include rendered before (and after when applyFixes=true) image/png blocks for AI visual QA when privacy tier allows (default true)"
+          },
+          "approvedSha256": {
+            "type": "string",
+            "description": "Optional hash-bound approval SHA-256 unlocking inline image/png emission under Summary-Only privacy (requires out-of-band human grant or humanApprovalToken)"
+          },
+          "humanApprovalToken": {
+            "type": "string",
+            "description": "Optional out-of-band HMAC-SHA256 human approval token matching SIGCURVE_HUMAN_APPROVAL_SECRET for approvedSha256"
           },
           "dpi": {
             "type": "number",
-            "minimum": 72,
-            "maximum": 300
+            "description": "Raster DPI for visual confirmation PNGs (72..300, default 120)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10612,11 +10866,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -10624,10 +10873,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "format"
-        ],
         "properties": {
           "format": {
             "type": "string",
@@ -10641,13 +10886,16 @@
               "quarto",
               "jupyter",
               "latex"
-            ]
+            ],
+            "description": "Target ELN / reproducible publishing format"
           },
           "outPath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional workspace-contained output file path; returns structured payload in memory when omitted"
           },
           "writeAttachments": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "When outPath is set, also write sidecar bundle attachments (SVG/PNG/JSON) safely next to outPath (default true)"
           },
           "title": {
             "type": "string"
@@ -10690,7 +10938,11 @@
               "type": "string"
             }
           }
-        }
+        },
+        "required": [
+          "format"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10792,11 +11044,6 @@
       "effect": "egress",
       "batchMode": "single",
       "replaysNative": false,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -10804,14 +11051,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "databaseId"
-        ],
         "properties": {
           "databaseId": {
             "type": "string",
-            "minLength": 1
+            "description": "32-hex Notion Database UUID"
           },
           "title": {
             "type": "string"
@@ -10823,25 +11066,34 @@
             "type": "string"
           },
           "titlePropertyName": {
-            "type": "string"
+            "type": "string",
+            "description": "Database title property name (default \"Name\")"
           },
           "includePlots": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Render and multipart-upload PNG figures (default true)"
           },
           "includeCodeToggles": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Include collapsible R and Python code toggles (default true)"
           },
           "dryRun": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Build and validate the Notion Database Row payload locally without network requests or NOTION_TOKEN (default false)"
           },
           "tokenEnvVar": {
             "type": "string",
             "enum": [
               "NOTION_TOKEN",
               "SIGCURVE_NOTION_TOKEN"
-            ]
+            ],
+            "description": "Environment variable storing Notion integration token (never pass raw secret in arguments)"
           }
-        }
+        },
+        "required": [
+          "databaseId"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10927,11 +11179,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -10939,30 +11186,36 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "input": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "patternProperties": {
-                  "^.+$": {}
-                }
+            "type": [
+              "string",
+              "object"
+            ],
+            "description": "Raw Notion Markdown pipe-table string or Notion Database Query JSON string/object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
               }
-            ]
+            }
           },
           "filePath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional workspace-contained .md or .json file containing Notion table data"
           },
           "tableName": {
-            "type": "string"
+            "type": "string",
+            "description": "Override imported DataTable name"
           },
           "tableId": {
-            "type": "string"
+            "type": "string",
+            "description": "Override imported DataTable ID"
           },
           "preferredKind": {
             "type": "string",
@@ -10971,12 +11224,15 @@
               "xy",
               "column",
               "multiple_variables"
-            ]
+            ],
+            "description": "Optional target DataTable archetype (default \"auto\")"
           },
           "replaceWorkspace": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Replace active workspace with a fresh workspace containing only the imported table (default false)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -11094,11 +11350,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -11106,24 +11357,29 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "sourcePlotId": {
-            "type": "string"
+            "type": "string",
+            "description": "Source PlotSpec ID to copy style from (defaults to first plot in workspace)"
           },
           "plotId": {
-            "type": "string"
+            "type": "string",
+            "description": "Alias for sourcePlotId when copying from a specific plot"
           },
           "targetPlotId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target PlotSpec ID or \"all\" to apply copied style across all other plots (default \"all\")"
           },
           "includeDimensions": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Copy widthMm, heightMm, and journalPreset (default true)"
           },
           "includeAxisFormatting": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Copy axis grid, minor ticks, and tick format while keeping target axis titles/scales (default true)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -11193,11 +11449,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -11205,18 +11456,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "tableId": {
-            "type": "string"
+            "type": "string",
+            "description": "Source DataTable ID to clone (defaults to first table in workspace)"
           },
           "newTableName": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional display name for the cloned table (defaults to \"<source> (Copy)\")"
           },
           "clearData": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Clear cell measurement values in the cloned table while preserving table headers/structure for a new plate (default false)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -11290,11 +11544,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -11302,13 +11551,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "csvText": {
-            "type": "string"
+            "type": "string",
+            "description": "Inline tidy long-format CSV/TSV text"
           },
           "filePath": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-contained path to a tidy CSV/TSV file"
           },
           "targetKind": {
             "type": "string",
@@ -11317,30 +11567,39 @@
               "column",
               "grouped",
               "nested"
-            ]
+            ],
+            "description": "Override auto-detected Prism DataTable archetype"
           },
           "valueColumn": {
-            "type": "string"
+            "type": "string",
+            "description": "Override numeric response/value column header"
           },
           "groupColumn": {
-            "type": "string"
+            "type": "string",
+            "description": "Override group/treatment/series column header"
           },
           "xOrRowColumn": {
-            "type": "string"
+            "type": "string",
+            "description": "Override numeric X (xy) or row factor (grouped) column header"
           },
           "batchOrReplicateColumn": {
-            "type": "string"
+            "type": "string",
+            "description": "Override donor/batch/replicate column header (for nested SuperPlots or replicates)"
           },
           "tableName": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional display name for the pivoted table"
           },
           "tableId": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional stable table ID override"
           },
           "replaceWorkspace": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Replace active workspace with a fresh workspace containing the pivoted table (default false)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -11513,11 +11772,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -11525,13 +11779,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "outPath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional workspace-contained output .zip path (returns base64 archive when omitted)"
           },
           "filePath": {
-            "type": "string"
+            "type": "string",
+            "description": "Alias for outPath"
           },
           "tableId": {
             "type": "string"
@@ -11552,9 +11807,11 @@
             "type": "string"
           },
           "includeWorkspaceJson": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Include canonical workspace.sigcurve.json template inside the bundle (default true)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -11656,11 +11913,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "palette": "okabe-ito",
-        "fontFloorPt": 7
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -11668,19 +11920,28 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "rawText": {
-            "type": "string"
+            "type": "string",
+            "description": "Raw AI reply text containing a fenced JSON patch or raw JSON string"
           },
           "patch": {
             "type": "object",
+            "description": "Structured sigcurve-patch-v1 JSON object (alternative to rawText)",
             "additionalProperties": false,
             "patternProperties": {
-              "^.+$": {}
+              "^": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",

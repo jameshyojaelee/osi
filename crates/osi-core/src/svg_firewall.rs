@@ -150,12 +150,12 @@ fn declarations(css: &str, dropped: &mut BTreeSet<String>) -> Vec<String> {
     kept
 }
 
-struct Rule<'a> {
-    selector: &'a str,
+struct Rule {
+    selector: String,
     css: Vec<String>,
 }
 
-impl Rule<'_> {
+impl Rule {
     /// 0 universal, 1 element, 2 class, 3 id.
     fn specificity(&self) -> usize {
         match self.selector.as_bytes()[0] {
@@ -177,15 +177,34 @@ impl Rule<'_> {
     }
 }
 
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("*/") {
+            out.push(' ');
+            rest = &after[end + 2..];
+        } else {
+            // Unclosed comment: strip to end.
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Resolve `*`, `tag`, `.class` and `#id` rules. They are inlined, so no stylesheet can leak into a
 /// host page. Anything more complex is reported as dropped.
-fn stylesheet<'a>(css: &'a str, rules: &mut Vec<Rule<'a>>, dropped: &mut BTreeSet<String>) {
+fn stylesheet(css: &str, rules: &mut Vec<Rule>, dropped: &mut BTreeSet<String>) {
     static BLOCK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\s*([^{}]+)\{([^{}]*)\}\s*").unwrap());
     static SIMPLE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(\*|[.#]?[A-Za-z][A-Za-z0-9_-]*)$").unwrap());
+    let cleaned = strip_css_comments(css);
     let mut end = 0;
-    for block in BLOCK.captures_iter(css) {
+    for block in BLOCK.captures_iter(&cleaned) {
         let whole = block.get(0).unwrap();
         if whole.start() != end {
             break;
@@ -195,7 +214,7 @@ fn stylesheet<'a>(css: &'a str, rules: &mut Vec<Rule<'a>>, dropped: &mut BTreeSe
         for selector in block.get(1).unwrap().as_str().split(',').map(str::trim) {
             if SIMPLE.is_match(selector) {
                 rules.push(Rule {
-                    selector,
+                    selector: selector.to_owned(),
                     css: body.clone(),
                 });
             } else {
@@ -203,7 +222,7 @@ fn stylesheet<'a>(css: &'a str, rules: &mut Vec<Rule<'a>>, dropped: &mut BTreeSe
             }
         }
     }
-    if !css[end..].trim().is_empty() {
+    if !cleaned[end..].trim().is_empty() {
         dropped.insert("style".into());
     }
 }
@@ -211,7 +230,7 @@ fn stylesheet<'a>(css: &'a str, rules: &mut Vec<Rule<'a>>, dropped: &mut BTreeSe
 struct Writer<'a, 'i> {
     out: String,
     dropped: BTreeSet<String>,
-    rules: Vec<Rule<'a>>,
+    rules: Vec<Rule>,
     ids: HashMap<&'a str, Node<'a, 'i>>,
     duplicate_ids: BTreeSet<&'a str>,
     use_cost: HashMap<NodeId, usize>,
@@ -369,7 +388,38 @@ pub fn sanitize_png(bytes: &[u8], max_bytes: usize) -> Result<Vec<u8>> {
             }
             let width = u32::from_be_bytes(bytes[pos + 8..pos + 12].try_into().unwrap());
             let height = u32::from_be_bytes(bytes[pos + 12..pos + 16].try_into().unwrap());
-            if width == 0 || height == 0 || width > 65_535 || height > 65_535 {
+            let bit_depth = bytes[pos + 16];
+            let color_type = bytes[pos + 17];
+            let pixels = (width as u64).checked_mul(height as u64).ok_or_else(invalid_png)?;
+            const MAX_PNG_PIXELS: u64 = 64_000_000;
+            const MAX_DECODED_PNG_BYTES: u64 = 256 * 1024 * 1024;
+            if width == 0
+                || height == 0
+                || width > 65_535
+                || height > 65_535
+                || pixels > MAX_PNG_PIXELS
+            {
+                return Err(invalid_png());
+            }
+            let channels: u64 = match color_type {
+                0 => 1,
+                2 => 3,
+                3 => 1,
+                4 => 2,
+                6 => 4,
+                _ => return Err(invalid_png()),
+            };
+            let bits_per_pixel = channels
+                .checked_mul(bit_depth as u64)
+                .ok_or_else(invalid_png)?;
+            let row_bytes = (width as u64)
+                .checked_mul(bits_per_pixel)
+                .map(|b| b.div_ceil(8))
+                .ok_or_else(invalid_png)?;
+            let decoded_bytes = row_bytes
+                .checked_mul(height as u64)
+                .ok_or_else(invalid_png)?;
+            if decoded_bytes > MAX_DECODED_PNG_BYTES {
                 return Err(invalid_png());
             }
             first = false;
@@ -423,6 +473,13 @@ pub fn sanitize_png(bytes: &[u8], max_bytes: usize) -> Result<Vec<u8>> {
     decoder.set_ignore_iccp_chunk(true);
     let mut reader = decoder.read_info().map_err(|_| invalid_png())?;
     if reader.info().animation_control.is_some() {
+        return Err(invalid_png());
+    }
+    const MAX_DECODED_PNG_BYTES: usize = 256 * 1024 * 1024;
+    if reader
+        .output_buffer_size()
+        .is_none_or(|n| n > MAX_DECODED_PNG_BYTES)
+    {
         return Err(invalid_png());
     }
     while reader.next_row().map_err(|_| invalid_png())?.is_some() {}
@@ -530,12 +587,23 @@ fn sanitize_jpeg_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
                 }
                 out.extend_from_slice(&bytes[scan_start..pos]);
             }
-            _ => {
+            // Explicit JPEG marker allowlist: SOF*, DHT, DAC, DQT, DRI.
+            0xc0..=0xc3
+            | 0xc4
+            | 0xc5..=0xc7
+            | 0xc9..=0xcb
+            | 0xcc
+            | 0xcd..=0xcf
+            | 0xdb
+            | 0xdd => {
                 out.push(0xff);
                 out.push(marker);
                 out.extend_from_slice(&bytes[pos..pos + seg_len]);
                 pos += seg_len;
             }
+            // Reject unknown/reserved markers (e.g. 0xF0..=0xFD, 0xC8, 0xDC, 0xDF) so hidden
+            // payloads cannot smuggle unstripped metadata across the firewall.
+            _ => return None,
         }
     }
     None
@@ -625,6 +693,28 @@ impl<'a, 'i> Writer<'a, 'i> {
                 self.dropped.insert(name.into());
                 return Ok(());
             }
+        } else if matches!(name, "linearGradient" | "radialGradient") {
+            let raw_href = node
+                .attribute("href")
+                .or_else(|| node.attribute((XLINK, "href")));
+            if let Some(raw) = raw_href {
+                let valid = raw
+                    .strip_prefix('#')
+                    .filter(|id| local_id(id) && !self.duplicate_ids.contains(id))
+                    .and_then(|id| self.ids.get(id))
+                    .is_some_and(|&target| {
+                        target != node
+                            && matches!(
+                                target.tag_name().name(),
+                                "linearGradient" | "radialGradient"
+                            )
+                    });
+                if valid {
+                    href = Some(raw.to_owned());
+                } else {
+                    self.dropped.insert("attribute".into());
+                }
+            }
         }
         write!(self.out, "<{name}").unwrap();
         if depth == 0 {
@@ -643,7 +733,10 @@ impl<'a, 'i> Writer<'a, 'i> {
             if a.namespace().is_some() {
                 if a.namespace() == Some(XLINK)
                     && key == "href"
-                    && !matches!(orig_tag, "use" | "image" | "a")
+                    && !matches!(
+                        orig_tag,
+                        "use" | "image" | "a" | "linearGradient" | "radialGradient"
+                    )
                 {
                     self.dropped.insert("attribute".into());
                 }
@@ -655,7 +748,11 @@ impl<'a, 'i> Writer<'a, 'i> {
                 || (ATTRIBUTES.contains(&key) && safe_value(key, value))
             {
                 write!(self.out, " {key}=\"{}\"", escape(value)).unwrap();
-            } else if !(key == "href" && matches!(orig_tag, "use" | "image" | "a"))
+            } else if !(key == "href"
+                && matches!(
+                    orig_tag,
+                    "use" | "image" | "a" | "linearGradient" | "radialGradient"
+                ))
                 && !harmless(key, value)
             {
                 self.dropped.insert("attribute".into());

@@ -137,14 +137,29 @@ def _reject_symlink_path(path: str | os.PathLike[str]) -> str:
     return target
 
 
-def _open_regular_read(path: str | os.PathLike[str], *, mode: str = "rb"):
+def _open_regular_read(path: str | os.PathLike[str], *, mode: str = "rb", max_bytes: int | None = None):
     target = _reject_symlink_path(path)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(target, flags)
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        raise SkillError(
+            "INVALID_ARGUMENT",
+            f"cannot open regular file {os.path.basename(target)}: {exc.strerror or 'os error'}",
+        ) from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise SkillError("INVALID_ARGUMENT", f"refusing non-regular file: {os.path.basename(target)}")
+        if max_bytes is not None and st.st_size > max_bytes:
+            raise SkillError("INVALID_ARGUMENT", f"file exceeds size limit: {os.path.basename(target)}")
+        if hasattr(os, "O_NONBLOCK"):
+            try:
+                import fcntl
+                cur_flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+                fcntl.fcntl(fd, fcntl.F_SETFL, cur_flags & ~os.O_NONBLOCK)
+            except Exception:
+                pass
     except BaseException:
         os.close(fd)
         raise
@@ -160,18 +175,25 @@ def dump(obj: Any, path: str | os.PathLike[str]) -> None:
     if parent:
         os.makedirs(parent, exist_ok=True)
         _reject_symlink_path(parent)
-    if os.path.islink(target):
-        raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite symlink target: {os.path.basename(target)}")
+    if os.path.lexists(target):
+        st_target = os.lstat(target)
+        if stat.S_ISLNK(st_target.st_mode) or not stat.S_ISREG(st_target.st_mode):
+            raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite non-regular/symlink target: {os.path.basename(target)}")
     payload = (json.dumps(clean(obj), indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     tmp_path = os.path.join(parent, f".{os.path.basename(target)}.tmp.{os.getpid()}.{secrets.token_hex(6)}")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o600)
     try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as fh:
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
-        if os.path.islink(target):
-            raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite symlink target: {os.path.basename(target)}")
+        if os.path.lexists(target):
+            st_target = os.lstat(target)
+            if stat.S_ISLNK(st_target.st_mode) or not stat.S_ISREG(st_target.st_mode):
+                raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite non-regular/symlink target: {os.path.basename(target)}")
         os.replace(tmp_path, target)
     except BaseException:
         try:
@@ -253,14 +275,18 @@ def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dic
         if not isinstance(cond, str) or not cond.strip() or s.get("role") not in ROLES:
             raise bad(f'every sample needs a non-empty string condition and a role ({", ".join(ROLES)})')
         for opt_key in ("batch", "cage", "timepoint", "exclusionReason"):
-            if opt_key in s and not isinstance(s[opt_key], str):
-                raise bad(f"sample {sid!r} {opt_key} must be a string")
+            if opt_key in s and s[opt_key] is not None:
+                if not isinstance(s[opt_key], str):
+                    raise bad(f"sample {sid!r} {opt_key} must be a string")
+                if opt_key == "exclusionReason" and not s[opt_key].strip():
+                    raise bad(f"sample {sid!r} exclusionReason cannot be empty")
         if "technicalRepOf" in s and s["technicalRepOf"] is not None:
             rep = s["technicalRepOf"]
             if not isinstance(rep, str) or not ID_RE.fullmatch(rep):
                 raise bad(f"sample {sid!r} technicalRepOf must match sampleId format or be null")
         seen_samples[sid] = s
-        if s["role"] != "excluded":
+        is_active = s["role"] != "excluded" and not s.get("exclusionReason")
+        if is_active:
             conditions.setdefault(s["unitId"], set()).add(cond)
 
     for sid, s in seen_samples.items():
@@ -270,7 +296,7 @@ def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dic
                 raise bad(f"sample {sid!r} technicalRepOf cannot reference itself")
             if rep not in seen_samples:
                 raise bad(f"sample {sid!r} technicalRepOf references unknown sampleId {rep!r}")
-            if seen_samples[rep]["role"] == "excluded":
+            if seen_samples[rep]["role"] == "excluded" or seen_samples[rep].get("exclusionReason"):
                 raise bad(f"sample {sid!r} technicalRepOf cannot reference excluded sample {rep!r}")
             if seen_samples[rep]["unitId"] != s["unitId"]:
                 raise bad(f"sample {sid!r} technicalRepOf {rep!r} belongs to a different unitId")
@@ -286,8 +312,12 @@ def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dic
         raise bad("a unit appears under more than one condition; use crossed or fix unitId", "DESIGN_CROSSED_CONFLICT")
 
     n_units = len(conditions)
-    n_samples = sum(s["role"] != "excluded" for s in samples)
-    active_conditions = {c for conds in conditions.values() for c in conds}
+    n_samples = sum(s["role"] != "excluded" and not s.get("exclusionReason") for s in samples)
+    cond_to_units: dict[str, set[str]] = {}
+    for s in samples:
+        if s["role"] != "excluded" and not s.get("exclusionReason") and s.get("technicalRepOf") is None:
+            cond_to_units.setdefault(s["condition"], set()).add(s["unitId"])
+    active_conditions = set(cond_to_units.keys())
     if n_samples == 0 or n_units == 0:
         raise bad("all samples are excluded; at least one active experimental unit is required")
     if require_inferential:
@@ -306,6 +336,16 @@ def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dic
                 "inferential comparison requires at least 2 distinct conditions",
                 "DESIGN_INSUFFICIENT_CONDITIONS",
             )
+        if any(len(units) < 2 for units in cond_to_units.values()):
+            raise bad(
+                "inferential comparison requires at least 2 independent biological units per condition (no N=1 pseudoreplication)",
+                "DESIGN_INSUFFICIENT_UNITS",
+            )
+        if d["unitVsCondition"] == "crossed" and not any(len(c) >= 2 for c in conditions.values()):
+            raise bad(
+                "crossed design requires at least one unit observed across multiple conditions",
+                "INVALID_ARGUMENT",
+            )
 
     return dict(
         experimentalUnit=exp_unit,
@@ -319,10 +359,21 @@ def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dic
 def study_state(cfg: dict[str, Any]) -> str:
     """Return EXPLORATORY unless the config locks a pre-registered plan with a 64-hex SHA-256."""
     st = cfg.get("study") or {}
+    if not isinstance(st, dict):
+        raise SkillError("INVALID_ARGUMENT", "study must be an object")
+    extra_study = set(st.keys()) - {"state", "plan_sha256"}
+    if extra_study:
+        raise SkillError("INVALID_ARGUMENT", f'study has unknown field(s): {", ".join(sorted(map(str, extra_study)))}')
     state = st.get("state", "EXPLORATORY")
     if state not in STUDY_STATES:
         raise SkillError("INVALID_ARGUMENT", f'study.state must be one of {", ".join(STUDY_STATES)}')
-    if state != "EXPLORATORY" and not re.fullmatch(r"[0-9a-f]{64}", str(st.get("plan_sha256", ""))):
+    plan_sha = st.get("plan_sha256")
+    if plan_sha is not None and not re.fullmatch(r"[0-9a-f]{64}", str(plan_sha)):
+        raise SkillError(
+            "INVALID_ARGUMENT",
+            "study.plan_sha256 must be a 64-character lowercase hex SHA-256",
+        )
+    if state != "EXPLORATORY" and not plan_sha:
         raise SkillError(
             "INVALID_ARGUMENT",
             f"study.state {state} needs study.plan_sha256, the SHA-256 of the written plan",
@@ -452,12 +503,16 @@ class OsiRunEnvelope:
         self.inputs: list[dict[str, Any]] = []
         self.handles: dict[str, str] = {}
         existing_osi = os.path.join(self.outdir, "run.osi.json")
-        if os.path.islink(existing_osi):
-            raise SkillError("INVALID_ARGUMENT", "refusing symlinked run.osi.json in output directory")
-        try:
-            with _open_regular_read(existing_osi, mode="r") as fh:
-                self.attempt = int(json.load(fh)["attemptIndex"]) + 1
-        except (OSError, ValueError, KeyError, TypeError, SkillError):
+        if os.path.lexists(existing_osi):
+            st_osi = os.lstat(existing_osi)
+            if stat.S_ISLNK(st_osi.st_mode) or not stat.S_ISREG(st_osi.st_mode):
+                raise SkillError("INVALID_ARGUMENT", "refusing non-regular or symlinked run.osi.json in output directory")
+            try:
+                with _open_regular_read(existing_osi, mode="r", max_bytes=4 * 1024 * 1024) as fh:
+                    self.attempt = int(json.load(fh)["attemptIndex"]) + 1
+            except (OSError, ValueError, KeyError, TypeError):
+                self.attempt = 1
+        else:
             self.attempt = 1
         style.forget(self.outdir)
 

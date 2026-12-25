@@ -147,3 +147,38 @@ def test_style_save_forces_type42_accepts_true_strict_env_and_journal_presets(tm
     style.save(fig2, tmp_path / "type42_check", caption="Test caption.", png=False, strict=False, quiet=True)
     pdf_bytes = (tmp_path / "type42_check.pdf").read_bytes()
     assert b"/Type3" not in pdf_bytes
+
+
+def test_loop14_design_n1_exclusion_reason_study_state_and_fifo_run_osi(tmp_path):
+    # N=1 per condition (with exclusionReason on second ctrl mouse) must fail require_inferential=True
+    n1_with_excl = {
+        "schemaVersion": "design.v1",
+        "experimentalUnit": "mouse",
+        "unitVsCondition": "nested",
+        "source": "user_confirmed",
+        "samples": [
+            {"sampleId": "s1", "unitId": "m1", "condition": "ctrl", "role": "control_baseline"},
+            {"sampleId": "s2", "unitId": "m2", "condition": "ctrl", "role": "control_baseline", "exclusionReason": "clogged"},
+            {"sampleId": "s3", "unitId": "m3", "condition": "tx", "role": "test"},
+            {"sampleId": "s4", "unitId": "m4", "condition": "tx", "role": "test"},
+        ],
+    }
+    res_non_inf = envelope.check_design(n1_with_excl, require_inferential=False)
+    assert res_non_inf["nUnits"] == 3
+    with pytest.raises(envelope.SkillError) as exc:
+        envelope.check_design(n1_with_excl, require_inferential=True)
+    assert exc.value.error_code == "DESIGN_INSUFFICIENT_UNITS"
+
+    # study_state rejects unknown keys and malformed plan_sha256 even when EXPLORATORY
+    with pytest.raises(envelope.SkillError):
+        envelope.study_state({"study": {"state": "EXPLORATORY", "rogue": 1}})
+    with pytest.raises(envelope.SkillError):
+        envelope.study_state({"study": {"state": "EXPLORATORY", "plan_sha256": "not-hex"}})
+
+    # FIFO at run.osi.json must raise SkillError (never silently reset attempt = 1)
+    fifo_dir = tmp_path / "fifo_out"
+    fifo_dir.mkdir()
+    os.mkfifo(fifo_dir / "run.osi.json")
+    with pytest.raises(envelope.SkillError):
+        envelope.OsiRunEnvelope("test_tool", fifo_dir)
+

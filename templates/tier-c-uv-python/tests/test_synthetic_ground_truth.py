@@ -99,6 +99,21 @@ class SyntheticGroundTruthTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (ws / "confirmed_design.json").write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "design.v1",
+                        "source": "user_confirmed",
+                        "experimentalUnit": "mouse",
+                        "unitVsCondition": "nested",
+                        "samples": [
+                            {"sampleId": "s1", "unitId": "u1", "condition": "ctrl", "role": "control_baseline"},
+                            {"sampleId": "s2", "unitId": "u2", "condition": "ctrl", "role": "control_baseline"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (ws / "empty_design.json").write_text(
                 json.dumps({"schemaVersion": "design.v1", "source": "user_confirmed"}),
                 encoding="utf-8",
             )
@@ -174,6 +189,12 @@ class SyntheticGroundTruthTests(unittest.TestCase):
                 self.adapter.run_tool(
                     "analyze",
                     {"inputPath": "single.json", "designRef": "unconfirmed_design.json"},
+                    {"workspace_root": str(ws)},
+                )
+            with self.assertRaisesRegex(ValueError, "INVALID_ARGUMENT"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "designRef": "empty_design.json"},
                     {"workspace_root": str(ws)},
                 )
 

@@ -51,18 +51,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "folder": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional subfolder relative to vault root"
           },
           "tag": {
-            "type": "string"
+            "type": "string",
+            "description": "Filter constructs by metadata tag"
           },
           "query": {
-            "type": "string"
+            "type": "string",
+            "description": "Case-insensitive substring search across name/id/path"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -127,27 +130,31 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or file path"
           },
           "includeSequence": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true,
+            "description": "Include full nucleotide/protein sequence (default: true)"
           },
           "start": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Optional 0-indexed slice start"
           },
           "end": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Optional 0-indexed exclusive slice end"
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -311,26 +318,24 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "sequence"
-        ],
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Construct name"
           },
           "sequence": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "DNA, RNA, or protein sequence"
           },
           "topology": {
             "type": "string",
             "enum": [
               "circular",
               "linear"
-            ]
+            ],
+            "default": "circular"
           },
           "moleculeType": {
             "type": "string",
@@ -339,7 +344,8 @@
               "ssDNA",
               "RNA",
               "protein"
-            ]
+            ],
+            "default": "dsDNA"
           },
           "description": {
             "type": "string"
@@ -351,7 +357,8 @@
             }
           },
           "folder": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional vault subfolder"
           },
           "format": {
             "type": "string",
@@ -365,15 +372,25 @@
               "fasta",
               "embl",
               "gff3"
-            ]
+            ],
+            "default": "pstash"
           },
           "autoAnnotate": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false,
+            "description": "Automatically run common-feature annotation on creation"
           },
           "overwrite": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false,
+            "description": "Allow overwriting an existing construct file with the same path (default: false)"
           }
-        }
+        },
+        "required": [
+          "name",
+          "sequence"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -562,15 +579,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "operation"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "operation": {
             "type": "string",
@@ -583,26 +595,37 @@
           },
           "position": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "0-indexed position for insert or rotate_origin"
           },
           "start": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "0-indexed start for delete/replace"
           },
           "end": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "0-indexed exclusive end for delete/replace"
           },
           "sequence": {
-            "type": "string"
+            "type": "string",
+            "description": "Inserted or replacement sequence"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "outputPath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional alternative vault output path"
           }
-        }
+        },
+        "required": [
+          "construct",
+          "operation"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -743,19 +766,15 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "query"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "query": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "IUPAC pattern, regex, or amino acid query"
           },
           "mode": {
             "type": "string",
@@ -763,12 +782,37 @@
               "iupac",
               "regex",
               "protein"
-            ]
+            ],
+            "default": "iupac"
           },
-          "bothStrands": {
-            "type": "boolean"
+          "strand": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "enum": [
+              "both",
+              1,
+              -1
+            ],
+            "default": "both"
+          },
+          "maxMismatches": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 0
+          },
+          "allowOverlaps": {
+            "type": "boolean",
+            "default": true
           }
-        }
+        },
+        "required": [
+          "construct",
+          "query"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -881,38 +925,60 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "format"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "format": {
             "type": "string",
             "enum": [
-              "pstash",
               "dna",
               "rna",
               "prot",
+              "gb",
               "genbank",
               "ape",
+              "fa",
               "fasta",
               "embl",
               "gff3",
+              "pstash",
               "svg"
-            ]
+            ],
+            "description": "Target export format"
           },
           "outputPath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional output path (relative to vault or absolute)"
           },
-          "circular": {
-            "type": "boolean"
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light"
+            ],
+            "default": "light",
+            "description": "SVG theme"
+          },
+          "mapType": {
+            "type": "string",
+            "enum": [
+              "circular",
+              "linear"
+            ],
+            "description": "SVG map layout (defaults to construct topology)"
+          },
+          "includeContent": {
+            "type": "boolean",
+            "description": "Include exported text/base64 content in tool response (default: true when no outputPath)"
           }
-        }
+        },
+        "required": [
+          "construct",
+          "format"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1037,24 +1103,39 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "minIdentity": {
             "type": "number",
             "minimum": 0.5,
-            "maximum": 1
+            "maximum": 1,
+            "default": 0.95
+          },
+          "minCoverage": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 1,
+            "default": 0.85
+          },
+          "preserveExisting": {
+            "type": "boolean",
+            "default": true
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
+          },
+          "outputPath": {
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1151,20 +1232,56 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "minAaLength": {
             "type": "integer",
-            "minimum": 10
+            "minimum": 10,
+            "default": 75
+          },
+          "startCodons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "ATG"
+            ]
+          },
+          "table": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 33,
+            "default": 1
+          },
+          "nested": {
+            "type": "string",
+            "enum": [
+              "longest",
+              "all"
+            ],
+            "default": "longest"
+          },
+          "strand": {
+            "type": [
+              "string",
+              "number"
+            ],
+            "enum": [
+              "both",
+              1,
+              -1
+            ],
+            "default": "both"
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1277,23 +1394,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "enzymes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Optional list of enzyme names (default: all REBASE)"
           },
           "uniqueOnly": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "minCuts": {
             "type": "integer",
@@ -1304,9 +1419,14 @@
             "minimum": 0
           },
           "includeBlocked": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1387,28 +1507,29 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "enzymes"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "enzymes": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "Restriction enzyme names (e.g. ['EcoRI', 'HindIII'])"
           },
           "includeSequences": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "construct",
+          "enzymes"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1513,56 +1634,62 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "lanes"
-        ],
         "properties": {
           "lanes": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "label",
-                "construct"
-              ],
               "properties": {
                 "label": {
                   "type": "string"
                 },
                 "construct": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Construct name, ID, or path"
                 },
                 "enzymes": {
                   "type": "array",
                   "items": {
                     "type": "string"
-                  }
+                  },
+                  "description": "Enzyme names to digest with; omit for undigested supercoiled/nicked lane"
                 }
-              }
-            }
+              },
+              "required": [
+                "label",
+                "construct"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
           },
           "agarosePercent": {
             "type": "number",
             "minimum": 0.5,
-            "maximum": 3
+            "maximum": 3,
+            "default": 1
           },
           "voltageV": {
             "type": "number",
             "minimum": 20,
-            "maximum": 300
+            "maximum": 300,
+            "default": 100
           },
           "runTimeMin": {
             "type": "number",
             "minimum": 5,
-            "maximum": 240
+            "maximum": 240,
+            "default": 45
           },
           "ladderId": {
-            "type": "string"
+            "type": "string",
+            "default": "neb_1kb_plus"
           }
-        }
+        },
+        "required": [
+          "lanes"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1675,23 +1802,27 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "proteinSequence": {
-            "type": "string"
+            "type": "string",
+            "description": "Raw amino acid sequence (single-letter)"
           },
           "construct": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional construct name/path to translate from"
           },
           "featureName": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional CDS feature name inside `construct`"
           },
           "table": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 33
+            "maximum": 33,
+            "default": 1
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2093,61 +2224,80 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "vector",
-          "inserts",
-          "enzymes"
-        ],
         "properties": {
           "vector": {
             "type": "string",
-            "minLength": 1
+            "description": "Vector construct name, ID, or path"
           },
           "inserts": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "construct"
-              ],
               "properties": {
                 "construct": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Construct name, ID, or path inside the vault"
                 },
                 "start": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "Optional 0-indexed start coordinate"
                 },
                 "end": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "Optional 0-indexed exclusive end coordinate"
                 },
                 "reverseComplement": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Reverse-complement this part"
                 },
                 "label": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Optional display label for provenance/primers"
                 }
-              }
-            }
+              },
+              "required": [
+                "construct"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
           },
-          "enzymes": {
+          "vectorEnzymes": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "minItems": 1
           },
-          "outputName": {
+          "insertEnzymes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dephosphorylateVector": {
+            "type": "boolean",
+            "default": false
+          },
+          "productName": {
             "type": "string"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
+          },
+          "outputPath": {
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "vector",
+          "inserts",
+          "vectorEnzymes"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2312,53 +2462,87 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "parts"
-        ],
         "properties": {
           "parts": {
             "type": "array",
-            "minItems": 2,
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "construct"
-              ],
               "properties": {
                 "construct": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Construct name, ID, or path inside the vault"
                 },
                 "start": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "Optional 0-indexed start coordinate"
                 },
                 "end": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "description": "Optional 0-indexed exclusive end coordinate"
                 },
                 "reverseComplement": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Reverse-complement this part"
                 },
                 "label": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Optional display label for provenance/primers"
                 }
-              }
-            }
+              },
+              "required": [
+                "construct"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 2
           },
           "overlapLength": {
             "type": "integer",
             "minimum": 15,
-            "maximum": 60
+            "maximum": 60,
+            "default": 25
           },
-          "outputName": {
+          "targetOverlapTm": {
+            "type": "number",
+            "minimum": 40,
+            "maximum": 72,
+            "default": 52
+          },
+          "outputTopology": {
+            "type": "string",
+            "enum": [
+              "circular",
+              "linear"
+            ],
+            "default": "circular"
+          },
+          "polymerase": {
+            "type": "string",
+            "enum": [
+              "q5",
+              "phusion",
+              "taq",
+              "basic"
+            ],
+            "default": "q5"
+          },
+          "productName": {
             "type": "string"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
+          },
+          "outputPath": {
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "parts"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2515,67 +2699,69 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "backbone",
-          "inserts"
-        ],
         "properties": {
           "backbone": {
             "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "construct"
-            ],
             "properties": {
               "construct": {
-                "type": "string"
+                "type": "string",
+                "description": "Construct name, ID, or path inside the vault"
               },
               "start": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Optional 0-indexed start coordinate"
               },
               "end": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Optional 0-indexed exclusive end coordinate"
               },
               "reverseComplement": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Reverse-complement this part"
               },
               "label": {
-                "type": "string"
+                "type": "string",
+                "description": "Optional display label for provenance/primers"
               }
-            }
+            },
+            "required": [
+              "construct"
+            ],
+            "additionalProperties": false
           },
           "inserts": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
-              "additionalProperties": false,
+              "properties": {
+                "construct": {
+                  "$ref": "#/properties/backbone/properties/construct"
+                },
+                "start": {
+                  "$ref": "#/properties/backbone/properties/start",
+                  "description": "Optional 0-indexed start coordinate"
+                },
+                "end": {
+                  "$ref": "#/properties/backbone/properties/end",
+                  "description": "Optional 0-indexed exclusive end coordinate"
+                },
+                "reverseComplement": {
+                  "$ref": "#/properties/backbone/properties/reverseComplement",
+                  "description": "Reverse-complement this part"
+                },
+                "label": {
+                  "$ref": "#/properties/backbone/properties/label",
+                  "description": "Optional display label for provenance/primers"
+                }
+              },
               "required": [
                 "construct"
               ],
-              "properties": {
-                "construct": {
-                  "type": "string"
-                },
-                "start": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "end": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "reverseComplement": {
-                  "type": "boolean"
-                },
-                "label": {
-                  "type": "string"
-                }
-              }
-            }
+              "additionalProperties": false
+            },
+            "minItems": 1
           },
           "enzyme": {
             "type": "string",
@@ -2586,10 +2772,18 @@
               "Esp3I",
               "SapI",
               "PaqCI"
-            ]
+            ],
+            "default": "BsaI"
+          },
+          "overhangs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "autoDomesticate": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "organism": {
             "type": "string",
@@ -2600,15 +2794,35 @@
               "yeast",
               "cho",
               "insect"
-            ]
+            ],
+            "default": "ecoli"
           },
-          "outputName": {
+          "polymerase": {
+            "type": "string",
+            "enum": [
+              "q5",
+              "phusion",
+              "taq",
+              "basic"
+            ],
+            "default": "q5"
+          },
+          "productName": {
             "type": "string"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
+          },
+          "outputPath": {
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "backbone",
+          "inserts"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2788,23 +3002,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "enzyme": {
-            "type": "string"
+            "type": "string",
+            "default": "BsaI"
           },
           "enzymes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Multiple enzymes to remove simultaneously"
           },
           "organism": {
             "type": "string",
@@ -2815,12 +3027,21 @@
               "yeast",
               "cho",
               "insect"
-            ]
+            ],
+            "default": "ecoli"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
+          },
+          "outputPath": {
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2985,14 +3206,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Template construct name, ID, or path"
           },
           "targetStart": {
             "type": "integer",
@@ -3003,7 +3220,8 @@
             "minimum": 0
           },
           "featureName": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional feature name to amplify instead of start/end"
           },
           "polymerase": {
             "type": "string",
@@ -3012,7 +3230,8 @@
               "phusion",
               "taq",
               "basic"
-            ]
+            ],
+            "default": "q5"
           },
           "targetTm": {
             "type": "number"
@@ -3026,9 +3245,14 @@
           "maxPairs": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 20
+            "maximum": 20,
+            "default": 5
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3157,24 +3381,20 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "template",
-          "forwardPrimer",
-          "reversePrimer"
-        ],
         "properties": {
           "template": {
             "type": "string",
-            "minLength": 1
+            "description": "Template construct name, ID, or path"
           },
           "forwardPrimer": {
             "type": "string",
-            "minLength": 10
+            "minLength": 10,
+            "description": "5'->3' forward primer sequence"
           },
           "reversePrimer": {
             "type": "string",
-            "minLength": 10
+            "minLength": 10,
+            "description": "5'->3' reverse primer sequence"
           },
           "polymerase": {
             "type": "string",
@@ -3183,18 +3403,26 @@
               "phusion",
               "taq",
               "basic"
-            ]
+            ],
+            "default": "q5"
           },
           "productName": {
             "type": "string"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "outputPath": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "template",
+          "forwardPrimer",
+          "reversePrimer"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3353,15 +3581,10 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "template",
-          "mode"
-        ],
         "properties": {
           "template": {
             "type": "string",
-            "minLength": 1
+            "description": "Template construct name, ID, or path"
           },
           "mode": {
             "type": "string",
@@ -3384,17 +3607,20 @@
             "type": "string"
           },
           "cdsFeatureName": {
-            "type": "string"
+            "type": "string",
+            "description": "CDS feature name for codon_change mode (e.g. 'eGFP')"
           },
           "aaMutation": {
-            "type": "string"
+            "type": "string",
+            "description": "Amino acid mutation notation (e.g. 'Y66H')"
           },
           "strategy": {
             "type": "string",
             "enum": [
               "q5_back_to_back",
               "quikchange_overlapping"
-            ]
+            ],
+            "default": "q5_back_to_back"
           },
           "organism": {
             "type": "string",
@@ -3405,7 +3631,8 @@
               "yeast",
               "cho",
               "insect"
-            ]
+            ],
+            "default": "ecoli"
           },
           "polymerase": {
             "type": "string",
@@ -3414,18 +3641,25 @@
               "phusion",
               "taq",
               "basic"
-            ]
+            ],
+            "default": "q5"
           },
           "productName": {
             "type": "string"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "outputPath": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "template",
+          "mode"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3627,12 +3861,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "method",
-          "backbone",
-          "slots"
-        ],
         "properties": {
           "method": {
             "type": "string",
@@ -3643,76 +3871,83 @@
           },
           "backbone": {
             "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "construct"
-            ],
             "properties": {
               "construct": {
-                "type": "string"
+                "type": "string",
+                "description": "Construct name, ID, or path inside the vault"
               },
               "start": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Optional 0-indexed start coordinate"
               },
               "end": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Optional 0-indexed exclusive end coordinate"
               },
               "reverseComplement": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Reverse-complement this part"
               },
               "label": {
-                "type": "string"
+                "type": "string",
+                "description": "Optional display label for provenance/primers"
               }
-            }
+            },
+            "required": [
+              "construct"
+            ],
+            "additionalProperties": false
           },
           "slots": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "slotName",
-                "parts"
-              ],
               "properties": {
                 "slotName": {
                   "type": "string"
                 },
                 "parts": {
                   "type": "array",
-                  "minItems": 1,
                   "items": {
                     "type": "object",
-                    "additionalProperties": false,
+                    "properties": {
+                      "construct": {
+                        "$ref": "#/properties/backbone/properties/construct"
+                      },
+                      "start": {
+                        "$ref": "#/properties/backbone/properties/start",
+                        "description": "Optional 0-indexed start coordinate"
+                      },
+                      "end": {
+                        "$ref": "#/properties/backbone/properties/end",
+                        "description": "Optional 0-indexed exclusive end coordinate"
+                      },
+                      "reverseComplement": {
+                        "$ref": "#/properties/backbone/properties/reverseComplement",
+                        "description": "Reverse-complement this part"
+                      },
+                      "label": {
+                        "$ref": "#/properties/backbone/properties/label",
+                        "description": "Optional display label for provenance/primers"
+                      }
+                    },
                     "required": [
                       "construct"
                     ],
-                    "properties": {
-                      "construct": {
-                        "type": "string"
-                      },
-                      "start": {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      "end": {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      "reverseComplement": {
-                        "type": "boolean"
-                      },
-                      "label": {
-                        "type": "string"
-                      }
-                    }
-                  }
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
                 }
-              }
-            }
+              },
+              "required": [
+                "slotName",
+                "parts"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
           },
           "goldenGateEnzyme": {
             "type": "string",
@@ -3723,12 +3958,14 @@
               "Esp3I",
               "SapI",
               "PaqCI"
-            ]
+            ],
+            "default": "BsaI"
           },
           "overlapLength": {
             "type": "integer",
             "minimum": 15,
-            "maximum": 60
+            "maximum": 60,
+            "default": 25
           },
           "organism": {
             "type": "string",
@@ -3739,18 +3976,27 @@
               "yeast",
               "cho",
               "insect"
-            ]
+            ],
+            "default": "ecoli"
           },
           "namePrefix": {
             "type": "string"
           },
           "saveFolder": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional vault subfolder to save all generated constructs"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "method",
+          "backbone",
+          "slots"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3831,18 +4077,16 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "sequence"
-        ],
         "properties": {
           "sequence": {
             "type": "string",
-            "minLength": 5
+            "minLength": 5,
+            "description": "5'->3' oligo sequence"
           },
           "pairSequence": {
             "type": "string",
-            "minLength": 5
+            "minLength": 5,
+            "description": "Optional second oligo to evaluate pair Ta and hetero-dimer"
           },
           "polymerase": {
             "type": "string",
@@ -3851,7 +4095,8 @@
               "phusion",
               "taq",
               "basic"
-            ]
+            ],
+            "default": "q5"
           },
           "primerConcentrationNm": {
             "type": "number",
@@ -3879,7 +4124,11 @@
               "genscript_csv"
             ]
           }
-        }
+        },
+        "required": [
+          "sequence"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4420,34 +4669,60 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "reference",
-          "tracePaths",
-          "minCoveragePercent"
-        ],
         "properties": {
           "reference": {
             "type": "string",
-            "minLength": 1
+            "description": "Reference construct name, ID, or path"
           },
           "tracePaths": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "Paths to .ab1, .scf, or .ztr chromatogram files"
           },
           "minCoveragePercent": {
             "type": "number",
             "minimum": 0,
             "maximum": 100
           },
+          "targetIntervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Optional required target intervals [start, end) that must be covered for verification"
+          },
           "updateConstruct": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "reference",
+          "tracePaths",
+          "minCoveragePercent"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4775,30 +5050,22 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "reference"
-        ],
         "properties": {
           "reference": {
             "type": "string",
-            "minLength": 1
+            "description": "Reference construct name, ID, or path"
           },
           "readPaths": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Paths to .fastq, .fastq.gz, or .fasta read files"
           },
           "inlineReads": {
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "id",
-                "sequence"
-              ],
               "properties": {
                 "id": {
                   "type": "string"
@@ -4812,22 +5079,31 @@
                     "type": "number"
                   }
                 }
-              }
-            }
+              },
+              "required": [
+                "id",
+                "sequence"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Optional inline read records"
           },
           "minCoveragePercent": {
             "type": "number",
             "minimum": 0,
-            "maximum": 100
+            "maximum": 100,
+            "default": 95
           },
           "minAlleleFraction": {
             "type": "number",
             "minimum": 0,
-            "maximum": 1
+            "maximum": 1,
+            "default": 0.35
           },
           "minDepth": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Minimum read depth for read-pile variant calling (defaults to adaptive up to 5)"
           },
           "verificationMode": {
             "type": "string",
@@ -4835,9 +5111,14 @@
               "auto",
               "consensus",
               "read_pile"
-            ]
+            ],
+            "default": "auto"
           }
-        }
+        },
+        "required": [
+          "reference"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5168,16 +5449,12 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
-          "enzyme": {
+          "casEnzyme": {
             "type": "string",
             "enum": [
               "SpCas9",
@@ -5188,25 +5465,50 @@
               "RfxCas13d",
               "LwaCas13a",
               "PspCas13b"
-            ]
+            ],
+            "default": "SpCas9"
           },
           "targetFeatureName": {
-            "type": "string"
+            "type": "string",
+            "description": "Restrict search to a named feature (e.g. 'eGFP')"
           },
-          "start": {
+          "targetStart": {
             "type": "integer",
             "minimum": 0
           },
-          "end": {
+          "targetEnd": {
             "type": "integer",
             "minimum": 0
           },
           "maxGuides": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100
+            "maximum": 100,
+            "default": 15
+          },
+          "excludePolyT": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeBaseEditing": {
+            "type": "boolean",
+            "default": true
+          },
+          "cloningVector": {
+            "type": "string",
+            "enum": [
+              "pX330_BbsI",
+              "lentiCRISPRv2_BsmBI",
+              "pXR003_BbsI",
+              "pLentiRNAGuide_BsmBI",
+              "none"
+            ]
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5307,17 +5609,26 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
+          },
+          "sequence": {
+            "type": "string",
+            "description": "Raw DNA coding sequence (if not using `construct`)"
           },
           "featureName": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional CDS feature name inside `construct`"
+          },
+          "cdsStart": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cdsEnd": {
+            "type": "integer",
+            "minimum": 0
           },
           "organism": {
             "type": "string",
@@ -5336,13 +5647,33 @@
               "type": "string"
             }
           },
+          "avoidMotifs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxHomopolymer": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 12,
+            "default": 5
+          },
+          "seed": {
+            "type": "integer"
+          },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "outputPath": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "organism"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5567,21 +5898,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
+        "properties": {
+          "constructA": {
+            "type": "string",
+            "description": "First construct name, ID, or path"
+          },
+          "constructB": {
+            "type": "string",
+            "description": "Second construct name, ID, or path"
+          }
+        },
         "required": [
           "constructA",
           "constructB"
         ],
-        "properties": {
-          "constructA": {
-            "type": "string",
-            "minLength": 1
-          },
-          "constructB": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5733,18 +6064,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "paths"
-        ],
         "properties": {
           "paths": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "File, folder, or ZIP paths to import from"
           },
           "source": {
             "type": "string",
@@ -5754,7 +6081,8 @@
               "ape",
               "geneious",
               "auto"
-            ]
+            ],
+            "default": "auto"
           },
           "conflictStrategy": {
             "type": "string",
@@ -5762,7 +6090,8 @@
               "skip",
               "rename",
               "overwrite"
-            ]
+            ],
+            "default": "skip"
           },
           "include": {
             "type": "array",
@@ -5778,8 +6107,20 @@
                 "labNotes"
               ]
             }
+          },
+          "extractEmbeddedPrimers": {
+            "type": "boolean",
+            "default": false
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5880,42 +6221,47 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "reaction",
-          "vector"
-        ],
         "properties": {
           "reaction": {
             "type": "string",
             "enum": [
               "BP",
               "LR"
-            ]
+            ],
+            "description": "Gateway BP or LR recombination"
           },
           "insert": {
-            "type": "string"
+            "type": "string",
+            "description": "Insert construct name/path (for BP)"
           },
           "entryClones": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "1\u20134 entry clone names/paths (for LR / MultiSite LR)"
           },
           "vector": {
             "type": "string",
-            "minLength": 1
+            "description": "Donor vector (BP) or Destination vector (LR)"
           },
           "outputName": {
             "type": "string"
           },
           "addKozak": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "reaction",
+          "vector"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6084,11 +6430,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "insert",
-          "vector"
-        ],
         "properties": {
           "mode": {
             "type": "string",
@@ -6097,30 +6438,38 @@
               "zero_blunt",
               "directional_topo",
               "ta_ligation"
-            ]
+            ],
+            "default": "topo_ta"
           },
           "insert": {
             "type": "string",
-            "minLength": 1
+            "description": "Insert construct name/path"
           },
           "vector": {
             "type": "string",
-            "minLength": 1
+            "description": "Vector construct name/path"
           },
           "orientation": {
             "type": "string",
             "enum": [
               "forward",
               "reverse"
-            ]
+            ],
+            "default": "forward"
           },
           "outputName": {
             "type": "string"
           },
           "save": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "insert",
+          "vector"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6273,16 +6622,18 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "aminoAcidSequence": {
-            "type": "string"
+            "type": "string",
+            "description": "Raw 1-letter protein sequence"
           },
           "construct": {
-            "type": "string"
+            "type": "string",
+            "description": "Construct name/path (if translating a CDS feature)"
           },
           "featureName": {
-            "type": "string"
+            "type": "string",
+            "description": "CDS feature name to translate"
           },
           "proteases": {
             "type": "array",
@@ -6299,9 +6650,21 @@
                 "Lys_C",
                 "Asp_N"
               ]
-            }
+            },
+            "default": [
+              "TEV",
+              "HRV_3C",
+              "Thrombin"
+            ]
+          },
+          "windowSize": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 25,
+            "default": 9
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6447,26 +6810,28 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "pageSize": {
             "type": "string",
             "enum": [
               "letter",
               "a4"
-            ]
+            ],
+            "default": "letter"
           },
           "outputPath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional vault-relative PDF output path"
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6575,15 +6940,17 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "query": {
-            "type": "string"
+            "type": "string",
+            "description": "Search substring across name, ID, and fields"
           },
           "schemaPrefix": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional prefix filter (PLM, OLG, STR, CLN, PRT, ABY, SMP)"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6648,26 +7015,28 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct"
-        ],
         "properties": {
           "construct": {
             "type": "string",
-            "minLength": 1
+            "description": "Construct name, ID, or path"
           },
           "fields": {
             "type": "object",
             "additionalProperties": false,
+            "default": {},
             "patternProperties": {
-              "^.+$": {}
+              "^": {}
             }
           },
           "allowDuplicateSequence": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6719,15 +7088,17 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "entityIdOrRegistryId": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional entity ID or Registry ID (e.g. PLM-0001)"
           },
           "includeLowStockAlerts": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6812,10 +7183,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "format"
-        ],
         "properties": {
           "format": {
             "type": "string",
@@ -6831,18 +7198,13 @@
             "enum": [
               "OT-2",
               "Flex"
-            ]
+            ],
+            "default": "OT-2"
           },
           "tasks": {
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "sourceWell",
-                "destinationWell",
-                "volumeUl"
-              ],
               "properties": {
                 "sourcePlateName": {
                   "type": "string"
@@ -6866,10 +7228,21 @@
                 "registryId": {
                   "type": "string"
                 }
-              }
-            }
+              },
+              "required": [
+                "sourceWell",
+                "destinationWell",
+                "volumeUl"
+              ],
+              "additionalProperties": false
+            },
+            "default": []
           }
-        }
+        },
+        "required": [
+          "format"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6978,14 +7351,15 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "timeoutMs": {
             "type": "integer",
             "minimum": 100,
-            "maximum": 5000
+            "maximum": 5000,
+            "default": 700
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7172,7 +7546,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "constructId": {
             "type": "string"
@@ -7195,8 +7568,14 @@
           },
           "inspectorTab": {
             "type": "string"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 5000
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7280,13 +7659,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "constructId",
-          "start",
-          "end",
-          "label"
-        ],
         "properties": {
           "constructId": {
             "type": "string"
@@ -7313,9 +7685,17 @@
               "warning",
               "error",
               "success"
-            ]
+            ],
+            "default": "info"
           }
-        }
+        },
+        "required": [
+          "constructId",
+          "start",
+          "end",
+          "label"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7367,14 +7747,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "nameOrPath"
-        ],
         "properties": {
           "nameOrPath": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "goldenGateEnzymes": {
             "type": "array",
@@ -7389,7 +7764,11 @@
               ]
             }
           }
-        }
+        },
+        "required": [
+          "nameOrPath"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7518,15 +7897,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "nameOrPath",
-          "operation"
-        ],
         "properties": {
           "nameOrPath": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "operation": {
             "type": "string",
@@ -7564,7 +7937,8 @@
               "BbsI",
               "SapI",
               "PaqCI"
-            ]
+            ],
+            "default": "BsaI"
           },
           "organism": {
             "type": "string",
@@ -7575,7 +7949,8 @@
               "yeast",
               "cho",
               "insect"
-            ]
+            ],
+            "default": "ecoli"
           },
           "title": {
             "type": "string"
@@ -7584,7 +7959,8 @@
             "type": "string"
           },
           "preserveProteinIdentity": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "forbiddenEnzymes": {
             "type": "array",
@@ -7592,7 +7968,12 @@
               "type": "string"
             }
           }
-        }
+        },
+        "required": [
+          "nameOrPath",
+          "operation"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7709,10 +8090,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "prompt"
-        ],
         "properties": {
           "prompt": {
             "type": "string",
@@ -7755,9 +8132,14 @@
             ]
           },
           "proposeToDesktop": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           }
-        }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7885,10 +8267,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "action"
-        ],
         "properties": {
           "action": {
             "type": "string",
@@ -7899,9 +8277,6 @@
               "pull_page"
             ]
           },
-          "token": {
-            "type": "string"
-          },
           "parentId": {
             "type": "string"
           },
@@ -7910,7 +8285,8 @@
             "enum": [
               "page",
               "database"
-            ]
+            ],
+            "default": "page"
           },
           "nameOrPath": {
             "type": "string"
@@ -7927,7 +8303,11 @@
           "query": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8020,10 +8400,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "action"
-        ],
         "properties": {
           "action": {
             "type": "string",
@@ -8036,9 +8412,6 @@
               "sheets_read",
               "slides_create"
             ]
-          },
-          "accessToken": {
-            "type": "string"
           },
           "folderId": {
             "type": "string"
@@ -8053,7 +8426,8 @@
               "dna",
               "genbank",
               "fasta"
-            ]
+            ],
+            "default": "pstash"
           },
           "title": {
             "type": "string"
@@ -8068,12 +8442,17 @@
             "type": "string"
           },
           "range": {
-            "type": "string"
+            "type": "string",
+            "default": "A1:Z200"
           },
           "query": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8166,11 +8545,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "source",
-          "accessionOrSymbol"
-        ],
         "properties": {
           "source": {
             "type": "string",
@@ -8187,12 +8561,19 @@
             "minLength": 1
           },
           "species": {
-            "type": "string"
+            "type": "string",
+            "default": "homo_sapiens"
           },
           "saveToVault": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           }
-        }
+        },
+        "required": [
+          "source",
+          "accessionOrSymbol"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8369,10 +8750,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "querySequence"
-        ],
         "properties": {
           "querySequence": {
             "type": "string",
@@ -8389,9 +8766,14 @@
           "maxHits": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 50
+            "maximum": 50,
+            "default": 10
           }
-        }
+        },
+        "required": [
+          "querySequence"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8683,16 +9065,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "editPosition",
-          "mode"
-        ],
         "properties": {
           "construct": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "editPosition": {
             "type": "integer",
@@ -8719,12 +9094,20 @@
               "tevopreQ1",
               "mpknot",
               "none"
-            ]
+            ],
+            "default": "tevopreQ1"
           },
           "useSpRY": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
-        }
+        },
+        "required": [
+          "construct",
+          "editPosition",
+          "mode"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9623,10 +10006,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "tracePaths"
-        ],
         "properties": {
           "tracePaths": {
             "type": "array",
@@ -9634,11 +10013,13 @@
               "type": "string",
               "minLength": 1
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "Paths to Sanger trace files (.ab1, .scf, or .ztr) in the vault or workspace"
           },
           "reference": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Optional reference construct name, ID, or path for guided assembly or verification"
           },
           "mode": {
             "type": "string",
@@ -9646,19 +10027,55 @@
               "auto",
               "reference_guided",
               "de_novo"
-            ]
+            ],
+            "default": "auto",
+            "description": "Assembly mode: auto, reference_guided, or de_novo"
           },
           "contigName": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Optional name for the primary assembled contig"
           },
-          "save": {
-            "type": "boolean"
+          "minOverlap": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 20,
+            "description": "Minimum overlap in bp for de novo OLC assembly (>= 10)"
           },
-          "outputPath": {
-            "type": "string"
+          "minOverlapIdentity": {
+            "type": "number",
+            "minimum": 50,
+            "maximum": 100,
+            "default": 85,
+            "description": "Minimum overlap percent identity (50-100)"
+          },
+          "errorProbCutoff": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.05,
+            "description": "Mott quality trimming error probability cutoff (0-1)"
+          },
+          "saveTo": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional relative vault path to save the primary assembled contig construct"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow overwriting an existing file at saveTo"
+          },
+          "transferFeatures": {
+            "type": "boolean",
+            "default": false,
+            "description": "Transfer non-disrupted reference features onto the saved construct (requires reference)"
           }
-        }
+        },
+        "required": [
+          "tracePaths"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -9885,17 +10302,11 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "databaseId"
-        ],
         "properties": {
           "databaseId": {
             "type": "string",
-            "minLength": 1
-          },
-          "token": {
-            "type": "string"
+            "minLength": 1,
+            "description": "Target Notion database ID or URL"
           },
           "direction": {
             "type": "string",
@@ -9903,15 +10314,48 @@
               "push",
               "pull",
               "both"
-            ]
+            ],
+            "default": "both",
+            "description": "Sync direction: push, pull, or both"
           },
           "dryRun": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false,
+            "description": "Preview diff without writing to Notion or local vault"
           },
           "createMissingColumns": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true,
+            "description": "Ensure missing typed registry columns exist on the Notion database"
+          },
+          "conflictPolicy": {
+            "type": "string",
+            "enum": [
+              "local_wins",
+              "notion_wins",
+              "skip"
+            ],
+            "default": "local_wins",
+            "description": "Conflict resolution policy when both sides changed since Last Synced"
+          },
+          "constructs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Optional subset of construct names, IDs, or vault paths to sync (defaults to all constructs in vault)"
+          },
+          "savePulledToVault": {
+            "type": "boolean",
+            "default": true,
+            "description": "Save pulled Notion rows into the vault when dryRun is false"
           }
-        }
+        },
+        "required": [
+          "databaseId"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10096,11 +10540,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "vendorFormat",
-          "items"
-        ],
         "properties": {
           "vendorFormat": {
             "type": "string",
@@ -10117,14 +10556,8 @@
           },
           "items": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "name",
-                "sequence"
-              ],
               "properties": {
                 "name": {
                   "type": "string"
@@ -10159,17 +10592,108 @@
                 },
                 "vector": {
                   "type": "string"
+                },
+                "insertionSite": {
+                  "type": "string"
+                },
+                "notes": {
+                  "type": "string"
+                },
+                "usedIn": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
-              }
-            }
+              },
+              "required": [
+                "name",
+                "sequence"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
           },
-          "inventorySnapshot": {
+          "poolName": {
+            "type": "string",
+            "description": "Required for idt_opools_csv"
+          },
+          "plateNamePrefix": {
             "type": "string"
+          },
+          "zeroPadWell": {
+            "type": "boolean"
+          },
+          "plateFillOrder": {
+            "type": "string",
+            "enum": [
+              "row",
+              "column"
+            ]
+          },
+          "checkVaultInventory": {
+            "type": "boolean",
+            "default": true
+          },
+          "inventorySnapshotItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "oligo",
+                    "fragment",
+                    "construct"
+                  ]
+                },
+                "source": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "sequence",
+                "kind",
+                "source"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Inventory passed in by the caller (e.g. parsed past order sheets); the server reads no files outside the vault"
           },
           "outputPath": {
             "type": "string"
+          },
+          "fastaOutputPath": {
+            "type": "string"
+          },
+          "limitsOutputPath": {
+            "type": "string"
+          },
+          "includeContent": {
+            "type": "boolean",
+            "default": true
           }
-        }
+        },
+        "required": [
+          "vendorFormat",
+          "items"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10331,32 +10855,38 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "constructs": {
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "id",
-                "strategy"
-              ],
               "properties": {
                 "id": {
                   "type": "string"
                 },
                 "strategy": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "restriction_swap",
+                    "gibson",
+                    "golden_gate",
+                    "pcr_amplicon",
+                    "sdm",
+                    "direct_fragment",
+                    "clonal_gene"
+                  ]
                 },
                 "backbone": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Vector/template: vault construct (optionally `name:start-end:rc`) or raw DNA"
                 },
                 "insert": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Insert: raw DNA or vault construct (optionally sliced); several joined with `|`. For pcr_amplicon without primers: a 0-indexed `start-end` target range"
                 },
                 "insertName": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Name for the synthesized insert fragment (default <id>_insert)"
                 },
                 "enzymes": {
                   "type": "array",
@@ -10383,13 +10913,22 @@
                   "type": "string"
                 },
                 "mutation": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "sdm: protein-level change, e.g. Y66H"
                 },
                 "cdsFeature": {
                   "type": "string"
                 },
                 "vendor": {
-                  "type": "string"
+                  "type": "string",
+                  "enum": [
+                    "idt_oligos",
+                    "idt_gblocks",
+                    "idt_eblocks",
+                    "idt_opools",
+                    "twist_gene_fragments",
+                    "twist_clonal_genes"
+                  ]
                 },
                 "verifyEnzymes": {
                   "type": "array",
@@ -10399,17 +10938,92 @@
                 },
                 "vector": {
                   "type": "string"
+                },
+                "insertionSite": {
+                  "type": "string"
+                },
+                "notes": {
+                  "type": "string"
                 }
-              }
+              },
+              "required": [
+                "id",
+                "strategy"
+              ],
+              "additionalProperties": false
             }
           },
-          "tableText": {
+          "constructsTable": {
+            "type": "string",
+            "description": "CSV/TSV text with a header row; alternative to `constructs`"
+          },
+          "inventorySheets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "oligo",
+                    "fragment",
+                    "construct"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "content"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Past IDT/Twist order sheets or inventory tables (CSV/TSV/FASTA text) whose items count as already owned"
+          },
+          "checkVaultInventory": {
+            "type": "boolean",
+            "default": true
+          },
+          "plateThreshold": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 96,
+            "default": 24
+          },
+          "polymerase": {
+            "type": "string",
+            "enum": [
+              "q5",
+              "phusion",
+              "taq",
+              "basic"
+            ],
+            "default": "q5"
+          },
+          "poolName": {
             "type": "string"
           },
-          "inventorySnapshot": {
-            "type": "string"
+          "outputDir": {
+            "type": "string",
+            "description": "Vault-relative base directory; each run is published atomically as a new run-<time>-<id> subdirectory, never into an existing one"
+          },
+          "saveConstructs": {
+            "type": "boolean",
+            "default": false,
+            "description": "Save each planned product construct into the vault"
+          },
+          "includeFiles": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return the full text of every generated file"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10498,15 +11112,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "editMode"
-        ],
         "properties": {
           "construct": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "editMode": {
             "type": "string",
@@ -10541,21 +11149,24 @@
               "Cas12a",
               "SpRY",
               "xCas9"
-            ]
+            ],
+            "default": "SpCas9"
           },
           "donorFormat": {
             "type": "string",
             "enum": [
               "ssODN",
               "dsDNA"
-            ]
+            ],
+            "default": "ssODN"
           },
           "armSymmetry": {
             "type": "string",
             "enum": [
               "asymmetric",
               "symmetric"
-            ]
+            ],
+            "default": "asymmetric"
           },
           "donorStrand": {
             "type": "string",
@@ -10563,7 +11174,8 @@
               "auto",
               "sense",
               "antisense"
-            ]
+            ],
+            "default": "auto"
           },
           "leftArmLength": {
             "type": "integer",
@@ -10574,7 +11186,8 @@
             "minimum": 10
           },
           "preventRecutting": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "organism": {
             "type": "string",
@@ -10585,17 +11198,42 @@
               "yeast",
               "cho",
               "insect"
-            ]
+            ],
+            "default": "human"
           },
           "maxCutDistance": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 500
+            "maximum": 500,
+            "default": 35
           },
           "cloningVector": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "pX330_BbsI",
+              "lentiCRISPRv2_BsmBI",
+              "cas12a_default",
+              "pX601_BsaI",
+              "pY010_BsmBI",
+              "none"
+            ]
+          },
+          "designGenotypingPrimers": {
+            "type": "boolean",
+            "default": true
+          },
+          "maxDesigns": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 8
           }
-        }
+        },
+        "required": [
+          "construct",
+          "editMode"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10776,15 +11414,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "construct",
-          "mode"
-        ],
         "properties": {
           "construct": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "mode": {
             "type": "string",
@@ -10807,10 +11439,12 @@
               "ABE8e-SpRY",
               "SaBE4",
               "SaABE8e"
-            ]
+            ],
+            "default": "auto"
           },
           "includePamRelaxed": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "targetFeatureName": {
             "type": "string"
@@ -10832,7 +11466,8 @@
             ]
           },
           "cleanOnly": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "cloningVector": {
             "type": "string",
@@ -10846,9 +11481,15 @@
           "maxDesigns": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100
+            "maximum": 100,
+            "default": 15
           }
-        }
+        },
+        "required": [
+          "construct",
+          "mode"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -10971,6 +11612,302 @@
                 ]
               },
               "suggestedFallback": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pstash.chromatogram_qc",
+      "tool": "chromatogram_qc",
+      "description": "Compute per-channel fluorescence baseline noise and SNR, Mott high-quality (HQ) trimmed window, Q20/Q30 metrics, secondary-peak mixed-base classifications, IUPAC ambiguity consensus sequences, and structured pass/warn/fail QC verdicts for one or more Sanger chromatogram trace files.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracePaths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 96,
+            "description": "One or more paths to .ab1, .scf, or .ztr chromatogram files (including .gz)"
+          },
+          "phredCutoff": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 60,
+            "description": "Optional Phred quality cutoff overriding errorProbCutoff via 10^(-phredCutoff/10)"
+          },
+          "errorProbCutoff": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1,
+            "description": "Mott error probability cutoff in (0, 1) (default: 0.05, ~Q13.01)"
+          },
+          "secondaryRatioThreshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default": 0.25,
+            "description": "Minimum secondary/primary peak height ratio to call mixed bases (default: 0.25)"
+          },
+          "minMixedPeakPhred": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 93,
+            "default": 0,
+            "description": "Minimum Phred quality score to evaluate mixed-base peaks (default: 0)"
+          },
+          "lowSnrThreshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "default": 5,
+            "description": "Primary-peak SNR threshold below which bases are flagged low-SNR (default: 5.0)"
+          },
+          "penalizeLowSnrInTrim": {
+            "type": "boolean",
+            "default": true,
+            "description": "Guard Mott HQ trimming against low-SNR 5'/3' trace decay (default: true)"
+          }
+        },
+        "required": [
+          "tracePaths"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pstash.construct_find_primer_binding_sites",
+      "tool": "construct_find_primer_binding_sites",
+      "description": "Discover all productive 3'-anchored and optional secondary 5'-only primer binding sites on a linear or circular DNA/RNA construct, supporting 5' non-annealing tails, single isolated internal mismatches, SantaLucia+Owczarzy Tm filtering, and circular origin wrap-around.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "construct": {
+            "type": "string",
+            "description": "Construct name, ID, or path"
+          },
+          "primerSequence": {
+            "type": "string",
+            "minLength": 6,
+            "description": "5'->3' primer / oligonucleotide sequence (min 6 nt, IUPAC supported)"
+          },
+          "min3PrimeMatch": {
+            "type": "integer",
+            "minimum": 6,
+            "maximum": 60,
+            "default": 10,
+            "description": "Minimum matching bases required at the 3' end of the primer (default: 10)"
+          },
+          "allowSingleIsolatedMismatch": {
+            "type": "boolean",
+            "default": true,
+            "description": "Allow up to 1 isolated internal mismatch within the annealed region (default: true)"
+          },
+          "minTmC": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 40,
+            "description": "Minimum mismatch-adjusted annealing Tm (\u00b0C) required (default: 40)"
+          },
+          "show5PrimeBindingSites": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include non-productive 5'-only binding sites that lack a 3' match (default: true)"
+          },
+          "min5PrimeMatch": {
+            "type": "integer",
+            "minimum": 6,
+            "maximum": 60,
+            "default": 15,
+            "description": "Minimum matching bases at the 5' end for secondary 5'-only sites (default: 15)"
+          },
+          "polymerase": {
+            "type": "string",
+            "enum": [
+              "q5",
+              "phusion",
+              "taq",
+              "basic"
+            ],
+            "default": "q5"
+          },
+          "strand": {
+            "type": "string",
+            "enum": [
+              "both",
+              "forward",
+              "reverse"
+            ],
+            "default": "both",
+            "description": "Strand filter: both, forward (+1), or reverse (-1)"
+          }
+        },
+        "required": [
+          "construct",
+          "primerSequence"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pstash.construct_recommend_diagnostic_digest",
+      "tool": "construct_recommend_diagnostic_digest",
+      "description": "Rank candidate 1-enzyme and 2-enzyme diagnostic restriction digests by agarose gel fragment resolution (log10 band-spacing score, Ferguson mobility separation, doublet avoidance, single-tube buffer compatibility) and optional variant or forward-vs-reverse insert orientation discrimination.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "construct": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Target construct name, ID, or path"
+          },
+          "comparisonConstruct": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional parental/variant construct name, ID, or path to discriminate against"
+          },
+          "insertStart": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional 0-indexed start of cloned insert for forward-vs-reverse orientation discrimination"
+          },
+          "insertEnd": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional 0-indexed end of cloned insert (supports circular wrap when insertStart > insertEnd)"
+          },
+          "candidateEnzymes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Optional candidate enzyme subset (defaults to commercial >=6-bp REBASE cutters)"
+          },
+          "maxEnzymesPerDigest": {
+            "type": "number",
+            "enum": [
+              1,
+              2
+            ],
+            "default": 2,
+            "description": "Evaluate single digests only (1) or single + double digests (2, default)"
+          },
+          "minBands": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 2
+          },
+          "maxBands": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 15,
+            "default": 6
+          },
+          "minResolvableBp": {
+            "type": "integer",
+            "minimum": 25,
+            "maximum": 5000,
+            "default": 150
+          },
+          "maxResolvableBp": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 100000,
+            "default": 15000
+          },
+          "minLog10Spacing": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default": 0.075
+          },
+          "requireSingleTubeBuffer": {
+            "type": "boolean",
+            "default": true
+          },
+          "maxRecommendations": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25,
+            "default": 8
+          }
+        },
+        "required": [
+          "construct"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
                 "type": [
                   "number",
                   "string",

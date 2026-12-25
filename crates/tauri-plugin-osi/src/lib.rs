@@ -904,7 +904,10 @@ mod tests {
             "source": "inferred_from_filename",
             "samples": [
                 {"sampleId": "s1", "unitId": "m1", "condition": "ctrl", "role": "control_baseline"},
-                {"sampleId": "s2", "unitId": "m1", "condition": "ctrl", "role": "control_baseline", "technicalRepOf": "s1"}
+                {"sampleId": "s2", "unitId": "m1", "condition": "ctrl", "role": "control_baseline", "technicalRepOf": "s1"},
+                {"sampleId": "s3", "unitId": "m2", "condition": "ctrl", "role": "control_baseline"},
+                {"sampleId": "s4", "unitId": "m3", "condition": "tx", "role": "test"},
+                {"sampleId": "s5", "unitId": "m4", "condition": "tx", "role": "test"}
             ]
         });
 
@@ -929,8 +932,8 @@ mod tests {
         ))
         .unwrap();
         assert!(res.valid);
-        assert_eq!(res.sample_count, 2);
-        assert_eq!(res.biological_n, 1);
+        assert_eq!(res.sample_count, 5);
+        assert_eq!(res.biological_n, 4);
 
         let rev = tauri::async_runtime::block_on(commands::record_review(
             app.handle().clone(),

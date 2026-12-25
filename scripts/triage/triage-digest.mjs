@@ -17,12 +17,57 @@ export const TRACKING_LABEL = 'triage-digest';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export function sanitizeCell(raw, maxLen = 96) {
-  const cleaned = String(raw ?? '')
-    .replace(/[\r\n\t]+/g, ' ')
+  const normalized = String(raw ?? '')
+    .replace(/[\r\n\t\v\f\u0085\u2028\u2029]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .trim();
+  const truncated =
+    normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
+  return truncated
     .replace(/@(?=[a-zA-Z0-9_-])/g, '@\u200b')
-    .replace(/[|`<>[\]]/g, (ch) => `\\${ch}`)
+    .replace(/\\/g, '&#92;')
+    .replace(/[|`<>[\]()!]/g, (ch) => {
+      switch (ch) {
+        case '|':
+          return '&#124;';
+        case '`':
+          return '&#96;';
+        case '<':
+          return '&lt;';
+        case '>':
+          return '&gt;';
+        case '[':
+          return '&#91;';
+        case ']':
+          return '&#93;';
+        case '(':
+          return '&#40;';
+        case ')':
+          return '&#41;';
+        case '!':
+          return '&#33;';
+        default:
+          return ch;
+      }
+    });
+}
+
+export function sanitizeCodeSpan(raw, maxLen = 32) {
+  const cleaned = String(raw ?? '')
+    .replace(/[\r\n\t\v\f\u0085\u2028\u2029`]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f|<>[\]\\]/g, '')
     .trim();
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+export function safeGitHubUrl(raw) {
+  const s = String(raw ?? '').trim();
+  return /^https:\/\/github\.com\/[^\s<>()"']+$/i.test(s) ? s : null;
+}
+
+function formatLink(label, url) {
+  const safe = safeGitHubUrl(url);
+  return safe ? `[${label}](${safe})` : label;
 }
 
 export function formatAge(isoTimestamp, nowMs = Date.now()) {
@@ -57,11 +102,13 @@ export function classifyIssues(issues, maintainer) {
   const needsReply = [];
   const waitingOnAuthor = [];
   for (const issue of issues) {
-    const lastActor = (issue.lastCommentAuthor || issue.author || '').toLowerCase();
-    if (lastActor !== maint) {
-      needsReply.push(issue);
-    } else if (issue.commentCount === 0 && (issue.author || '').toLowerCase() === maint) {
+    const author = (issue.author || '').toLowerCase();
+    const rawLast = (issue.lastCommentAuthor || '').toLowerCase();
+    const lastActor = rawLast && !isBotLogin(rawLast) ? rawLast : author;
+    if (author === maint && lastActor === maint) {
       needsReply.push({ ...issue, selfOpened: true });
+    } else if (lastActor !== maint) {
+      needsReply.push(issue);
     } else {
       waitingOnAuthor.push(issue);
     }
@@ -69,30 +116,38 @@ export function classifyIssues(issues, maintainer) {
   return { needsReply, waitingOnAuthor };
 }
 
-export function latestFailingWorkflows(runs, nowMs = Date.now()) {
+export function latestFailingWorkflows(runs, nowMs = Date.now(), { excludeWorkflowName = null } = {}) {
   const latestByWorkflow = new Map();
+  const runTs = (r) => {
+    for (const candidate of [r.run_started_at, r.updated_at, r.created_at]) {
+      const parsed = Date.parse(candidate);
+      if (Number.isFinite(parsed)) return { ts: parsed, iso: candidate };
+    }
+    return null;
+  };
   for (const run of runs) {
     if (run.status !== 'completed') continue;
+    if (excludeWorkflowName && run.name === excludeWorkflowName) continue;
+    const timing = runTs(run);
+    if (!timing) continue;
     const key = run.workflow_id ?? run.name;
     const prev = latestByWorkflow.get(key);
-    if (!prev || Date.parse(run.created_at) > Date.parse(prev.created_at)) {
-      latestByWorkflow.set(key, run);
+    if (!prev || timing.ts > prev.timing.ts) {
+      latestByWorkflow.set(key, { run, timing });
     }
   }
   const failing = [];
-  for (const run of latestByWorkflow.values()) {
-    if (
-      ['failure', 'timed_out', 'startup_failure'].includes(run.conclusion) &&
-      !isStale(run.created_at, 3, nowMs)
-    ) {
+  for (const { run, timing } of latestByWorkflow.values()) {
+    if (['failure', 'timed_out', 'startup_failure'].includes(run.conclusion)) {
       failing.push({
         workflow: run.name || `workflow-${run.workflow_id}`,
         conclusion: run.conclusion,
-        createdAt: run.created_at,
+        createdAt: timing.iso,
         url: run.html_url,
       });
     }
   }
+  void nowMs;
   return failing;
 }
 
@@ -102,10 +157,12 @@ export function buildDigestMarkdown({
   needsReplyIssues,
   waitingIssues,
   failingCi,
+  checkErrors = [],
   repoCount,
   nowMs = Date.now(),
 }) {
-  const actionableCount = prs.length + needsReplyIssues.length + failingCi.length;
+  const actionableCount =
+    prs.length + needsReplyIssues.length + failingCi.length + checkErrors.length;
   if (actionableCount === 0) {
     return null;
   }
@@ -115,6 +172,8 @@ export function buildDigestMarkdown({
     `@${maintainer} — **OpenScienceInfra Triage Digest (${dateStr})**`,
     '',
     `Checked **${repoCount}** public OSI repos: **${prs.length}** open PR(s), **${needsReplyIssues.length}** open issue(s) needing attention, **${failingCi.length}** failing \`main\` workflow(s).`,
+    '',
+    '> Note: PR and issue titles below originate from untrusted external submissions.',
     '',
   ];
 
@@ -130,7 +189,7 @@ export function buildDigestMarkdown({
         .filter(Boolean)
         .join(', ');
       lines.push(
-        `| \`${sanitizeCell(pr.repo, 32)}\` | [#${pr.number} ${sanitizeCell(pr.title)}](${pr.url}) | \`${sanitizeCell(pr.author, 32)}\` | ${formatAge(pr.updatedAt, nowMs)} | ${status} |`
+        `| \`${sanitizeCodeSpan(pr.repo, 32)}\` | ${formatLink(`#${pr.number} ${sanitizeCell(pr.title)}`, pr.url)} | \`${sanitizeCodeSpan(pr.author, 32)}\` | ${formatAge(pr.updatedAt, nowMs)} | ${status} |`
       );
     }
     lines.push('');
@@ -144,7 +203,7 @@ export function buildDigestMarkdown({
       const actor = issue.lastCommentAuthor || issue.author;
       const note = issue.selfOpened ? 'open task' : 'needs reply';
       lines.push(
-        `| \`${sanitizeCell(issue.repo, 32)}\` | [#${issue.number} ${sanitizeCell(issue.title)}](${issue.url}) | \`${sanitizeCell(actor, 32)}\` | ${formatAge(issue.updatedAt, nowMs)} | ${note} |`
+        `| \`${sanitizeCodeSpan(issue.repo, 32)}\` | ${formatLink(`#${issue.number} ${sanitizeCell(issue.title)}`, issue.url)} | \`${sanitizeCodeSpan(actor, 32)}\` | ${formatAge(issue.updatedAt, nowMs)} | ${note} |`
       );
     }
     lines.push('');
@@ -156,8 +215,16 @@ export function buildDigestMarkdown({
     lines.push('|---|---|---|---|');
     for (const ci of failingCi) {
       lines.push(
-        `| \`${sanitizeCell(ci.repo, 32)}\` | [${sanitizeCell(ci.workflow)}](${ci.url}) | \`${sanitizeCell(ci.conclusion, 24)}\` | ${formatAge(ci.createdAt, nowMs)} |`
+        `| \`${sanitizeCodeSpan(ci.repo, 32)}\` | ${formatLink(sanitizeCell(ci.workflow), ci.url)} | \`${sanitizeCodeSpan(ci.conclusion, 24)}\` | ${formatAge(ci.createdAt, nowMs)} |`
       );
+    }
+    lines.push('');
+  }
+
+  if (checkErrors.length > 0) {
+    lines.push('### API / Check Errors', '');
+    for (const err of checkErrors) {
+      lines.push(`- \`${sanitizeCodeSpan(err.repo, 32)}\` (${sanitizeCodeSpan(err.scope, 24)}): ${sanitizeCell(err.message, 140)}`);
     }
     lines.push('');
   }
@@ -169,7 +236,7 @@ export function buildDigestMarkdown({
     );
     for (const issue of waitingIssues) {
       lines.push(
-        `- \`${sanitizeCell(issue.repo, 32)}\` [#${issue.number} ${sanitizeCell(issue.title)}](${issue.url}) (updated ${formatAge(issue.updatedAt, nowMs)} ago)`
+        `- \`${sanitizeCodeSpan(issue.repo, 32)}\` ${formatLink(`#${issue.number} ${sanitizeCell(issue.title)}`, issue.url)} (updated ${formatAge(issue.updatedAt, nowMs)} ago)`
       );
     }
     lines.push('', '</details>', '');
@@ -178,7 +245,16 @@ export function buildDigestMarkdown({
   return lines.join('\n').trim() + '\n';
 }
 
-async function ghFetch(url, { token, allowAnonFallback = false, method = 'GET', body } = {}) {
+function parseLinkNext(linkHeader) {
+  if (!linkHeader) return null;
+  for (const part of String(linkHeader).split(',')) {
+    const m = part.match(/<([^>]+)>;\s*rel="next"/);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+async function ghFetchResponse(url, { token, allowAnonFallback = false, method = 'GET', body } = {}) {
   const buildHeaders = (useToken) => {
     const headers = {
       Accept: 'application/vnd.github+json',
@@ -211,21 +287,41 @@ async function ghFetch(url, { token, allowAnonFallback = false, method = 'GET', 
     const text = await res.text().catch(() => '');
     throw new Error(`GitHub API ${method} ${url} failed (${res.status}): ${text.slice(0, 200)}`);
   }
-  return res.json();
+  return { data: await res.json(), link: res.headers.get('link') };
 }
 
-async function fetchRepoOpenItems(owner, repo, token) {
-  const items = await ghFetch(
+async function ghFetch(url, opts = {}) {
+  const { data } = await ghFetchResponse(url, opts);
+  return data;
+}
+
+async function ghFetchAllPages(initialUrl, opts = {}, maxPages = 10) {
+  const all = [];
+  let nextUrl = initialUrl;
+  let pages = 0;
+  while (nextUrl && pages < maxPages) {
+    const { data, link } = await ghFetchResponse(nextUrl, opts);
+    if (!Array.isArray(data)) break;
+    all.push(...data);
+    nextUrl = parseLinkNext(link);
+    pages += 1;
+  }
+  return all;
+}
+
+async function fetchRepoOpenItems(owner, repo, token, targetRepo = '') {
+  const items = await ghFetchAllPages(
     `https://api.github.com/repos/${owner}/${repo}/issues?state=open&per_page=100`,
     { token, allowAnonFallback: true }
   );
-  if (!Array.isArray(items)) return { prs: [], issues: [] };
+  const fullRepo = `${owner}/${repo}`.toLowerCase();
+  const isTargetRepo = targetRepo && fullRepo === targetRepo.toLowerCase();
   const prs = [];
   const issues = [];
   for (const item of items) {
-    // Skip the digest's own tracking issue so it never reports on itself
     const labels = Array.isArray(item.labels) ? item.labels.map((l) => l?.name) : [];
-    if (labels.includes(TRACKING_LABEL) || item.title === TRACKING_ISSUE_TITLE) {
+    // Skip ONLY our own tracking issue inside targetRepo (never suppress by title across repos)
+    if (isTargetRepo && !item.pull_request && labels.includes(TRACKING_LABEL)) {
       continue;
     }
     if (item.pull_request) {
@@ -237,46 +333,52 @@ async function fetchRepoOpenItems(owner, repo, token) {
   return { prs, issues };
 }
 
-async function getLastCommentAuthor(owner, repo, issueNumber, token) {
+async function getLastCommentAuthor(owner, repo, issueNumber, commentCount, token) {
+  // Fetch the tail page directly so >100-comment issues always inspect the true latest comments.
+  const tailPage = Math.max(1, Math.ceil((commentCount || 1) / 100));
   const comments = await ghFetch(
-    `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/comments?per_page=100`,
+    `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/comments?per_page=100&page=${tailPage}`,
     { token, allowAnonFallback: true }
   );
   if (!Array.isArray(comments) || comments.length === 0) return null;
+  for (let i = comments.length - 1; i >= 0; i -= 1) {
+    const login = comments[i]?.user?.login ?? null;
+    if (login && !isBotLogin(login)) return login;
+  }
   return comments[comments.length - 1]?.user?.login ?? null;
 }
 
 async function checkPrCiFailed(owner, repo, prNumber, token) {
-  try {
-    const pr = await ghFetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`, {
-      token,
-      allowAnonFallback: true,
-    });
-    const sha = pr?.head?.sha;
-    if (!sha) return false;
-    const checks = await ghFetch(
-      `https://api.github.com/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=50`,
-      { token, allowAnonFallback: true }
-    );
-    const runs = Array.isArray(checks.check_runs) ? checks.check_runs : [];
-    return runs.some((r) => ['failure', 'timed_out', 'action_required'].includes(r.conclusion));
-  } catch {
-    return false;
+  const pr = await ghFetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`, {
+    token,
+    allowAnonFallback: true,
+  });
+  const sha = pr?.head?.sha;
+  if (!sha) return false;
+  const checks = await ghFetch(
+    `https://api.github.com/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`,
+    { token, allowAnonFallback: true }
+  );
+  const runs = Array.isArray(checks.check_runs) ? checks.check_runs : [];
+  if (runs.some((r) => ['failure', 'timed_out', 'action_required'].includes(r.conclusion))) {
+    return true;
   }
+  const combined = await ghFetch(
+    `https://api.github.com/repos/${owner}/${repo}/commits/${sha}/status`,
+    { token, allowAnonFallback: true }
+  );
+  return combined?.state === 'failure' || combined?.state === 'error';
 }
 
-async function fetchRepoFailingCi(owner, repo, token, nowMs) {
-  try {
-    const data = await ghFetch(
-      `https://api.github.com/repos/${owner}/${repo}/actions/runs?branch=main&per_page=15`,
-      { token, allowAnonFallback: true }
-    );
-    const runs = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
-    return latestFailingWorkflows(runs, nowMs).map((f) => ({ repo, ...f }));
-  } catch (err) {
-    console.warn(`Skipping CI check for ${owner}/${repo}: ${err.message}`);
-    return [];
-  }
+async function fetchRepoFailingCi(owner, repo, token, nowMs, { targetRepo = '', currentWorkflow = '' } = {}) {
+  const data = await ghFetch(
+    `https://api.github.com/repos/${owner}/${repo}/actions/runs?branch=main&per_page=50`,
+    { token, allowAnonFallback: true }
+  );
+  const runs = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
+  const isTargetRepo = targetRepo && `${owner}/${repo}`.toLowerCase() === targetRepo.toLowerCase();
+  const excludeWorkflowName = isTargetRepo && currentWorkflow ? currentWorkflow : null;
+  return latestFailingWorkflows(runs, nowMs, { excludeWorkflowName }).map((f) => ({ repo, ...f }));
 }
 
 async function ensureTrackingIssue(targetRepo, token) {
@@ -284,8 +386,9 @@ async function ensureTrackingIssue(targetRepo, token) {
     `https://api.github.com/repos/${targetRepo}/issues?state=open&labels=${encodeURIComponent(TRACKING_LABEL)}&per_page=10`,
     { token }
   );
-  if (Array.isArray(existing) && existing.length > 0) {
-    return existing[0].number;
+  const issue = Array.isArray(existing) ? existing.find((it) => !it.pull_request) : null;
+  if (issue) {
+    return issue.number;
   }
   try {
     await ghFetch(`https://api.github.com/repos/${targetRepo}/labels`, {
@@ -317,20 +420,36 @@ async function main() {
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   const { owner, maintainer, repos } = config;
   const token = process.env.GITHUB_TOKEN || '';
+  const readToken = process.env.OSI_TRIAGE_READ_TOKEN || token;
   const targetRepo = process.env.GITHUB_REPOSITORY || '';
+  const currentWorkflow = process.env.GITHUB_WORKFLOW || '';
   const dryRun = process.argv.includes('--dry-run');
   const forceNotify = process.env.FORCE_NOTIFY === 'true';
   const nowMs = Date.now();
+  const checkErrors = [];
 
-  const repoResults = await Promise.all(
-    repos.map((repo) => fetchRepoOpenItems(owner, repo, token))
+  const settledRepos = await Promise.allSettled(
+    repos.map((repo) => fetchRepoOpenItems(owner, repo, readToken, targetRepo))
   );
-  const rawPrs = repoResults.flatMap((r) => r.prs);
-  const rawIssues = repoResults.flatMap((r) => r.issues);
+  const rawPrs = [];
+  const rawIssues = [];
+  settledRepos.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      rawPrs.push(...res.value.prs);
+      rawIssues.push(...res.value.issues);
+    } else {
+      checkErrors.push({ repo: repos[idx], scope: 'issues', message: String(res.reason?.message || res.reason) });
+    }
+  });
 
   const enrichedPrs = [];
   for (const { repo, item } of rawPrs) {
-    const ciFailed = await checkPrCiFailed(owner, repo, item.number, token);
+    let ciFailed = false;
+    try {
+      ciFailed = await checkPrCiFailed(owner, repo, item.number, readToken);
+    } catch (err) {
+      checkErrors.push({ repo, scope: `pr#${item.number}-ci`, message: String(err?.message || err) });
+    }
     enrichedPrs.push({
       repo,
       number: item.number,
@@ -346,10 +465,14 @@ async function main() {
 
   const enrichedIssues = [];
   for (const { repo, item } of rawIssues) {
-    const lastCommentAuthor =
-      item.comments > 0
-        ? await getLastCommentAuthor(owner, repo, item.number, token)
-        : null;
+    let lastCommentAuthor = null;
+    if (item.comments > 0) {
+      try {
+        lastCommentAuthor = await getLastCommentAuthor(owner, repo, item.number, item.comments, readToken);
+      } catch (err) {
+        checkErrors.push({ repo, scope: `issue#${item.number}`, message: String(err?.message || err) });
+      }
+    }
     enrichedIssues.push({
       repo,
       number: item.number,
@@ -364,10 +487,21 @@ async function main() {
   const { needsReply, waitingOnAuthor } = classifyIssues(enrichedIssues, maintainer);
 
   const includeCi = config.includeCiFailures !== false;
-  const ciResults = includeCi
-    ? await Promise.all(repos.map((repo) => fetchRepoFailingCi(owner, repo, token, nowMs)))
-    : [];
-  const failingCi = ciResults.flat();
+  const failingCi = [];
+  if (includeCi) {
+    const settledCi = await Promise.allSettled(
+      repos.map((repo) =>
+        fetchRepoFailingCi(owner, repo, readToken, nowMs, { targetRepo, currentWorkflow })
+      )
+    );
+    settledCi.forEach((res, idx) => {
+      if (res.status === 'fulfilled') {
+        failingCi.push(...res.value);
+      } else {
+        checkErrors.push({ repo: repos[idx], scope: 'actions', message: String(res.reason?.message || res.reason) });
+      }
+    });
+  }
 
   let markdown = buildDigestMarkdown({
     maintainer,
@@ -375,6 +509,7 @@ async function main() {
     needsReplyIssues: needsReply,
     waitingIssues: waitingOnAuthor,
     failingCi,
+    checkErrors,
     repoCount: repos.length,
     nowMs,
   });

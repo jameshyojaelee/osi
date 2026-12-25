@@ -2,7 +2,7 @@ use crate::{ErrorCode, OsiError, Result, canonical::sha256_hex};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, io::Cursor, path::Path, sync::LazyLock};
+use std::{collections::BTreeMap, io::Cursor, path::Path, sync::LazyLock};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -45,8 +45,10 @@ impl PrivacyShield {
         Self { tier }
     }
     pub fn from_policy(path: &Path) -> Self {
-        let tier = fs::read_to_string(path)
+        let tier = crate::vault::read_regular_nofollow(path, 1024 * 1024)
             .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|s| serde_yaml_ng::from_str::<Policy>(&s).ok())
             .map_or(StrictOffline, |p| p.tier);
         Self::new(tier)
@@ -119,7 +121,16 @@ impl PrivacyShield {
         Ok(text
             .chars()
             .filter(|c| {
-                !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                !c.is_control()
+                    && !matches!(
+                        *c,
+                        '\u{061c}'
+                            | '\u{200e}'..='\u{200f}'
+                            | '\u{202a}'..='\u{202e}'
+                            | '\u{2066}'..='\u{2069}'
+                            | '\u{feff}'
+                            | '\u{e0000}'..='\u{e007f}'
+                    )
             })
             .take(256)
             .collect())
@@ -205,11 +216,12 @@ pub fn untrusted_text(field: &str, text: &str) -> Value {
 pub fn neutralize_csv(value: &str) -> String {
     static NUMBER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$").unwrap());
-    if value.starts_with(['\t', '\r', '\n'])
-        || value
-            .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-            .starts_with(['=', '+', '-', '@'])
-            && !NUMBER.is_match(value)
+    let first_control = value.chars().next().is_some_and(char::is_control);
+    let trimmed = value.trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_control() || c == '\u{feff}'
+    });
+    if first_control
+        || (trimmed.starts_with(['=', '+', '-', '@', '|']) && !NUMBER.is_match(value))
     {
         format!("'{value}")
     } else {

@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
+  checks: read
+  pull-requests: read
 
 concurrency:
   group: daily-osi-triage
@@ -31,5 +34,6 @@ jobs:
       - name: Run triage digest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OSI_TRIAGE_READ_TOKEN: ${{ secrets.OSI_TRIAGE_READ_TOKEN }}
           FORCE_NOTIFY: ${{ github.event.inputs.force_notify || 'false' }}
         run: node scripts/triage/triage-digest.mjs

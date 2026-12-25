@@ -680,13 +680,23 @@ fn p0_3_svg_firewall_blocks_metadata_decoy_use_bomb_style_erasure_and_raster_met
     );
     assert!(clean_meta_style.clean.contains(r##"fill="#ff0000""##));
 
-    // 3. Inherited gradient href / xlink:href is reported in dropped_visuals
+    // 3. Valid local gradient href / xlink:href inheritance is preserved (Loop 13 P2-1),
+    // while external/dangling gradient hrefs are dropped and reported in dropped_visuals
     let grad_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient id="g1"/><linearGradient id="g2" href="#g1"/><radialGradient id="g3" xlink:href="#g1"/></defs></svg>"##;
     let clean_grad = sanitize_svg(grad_svg).unwrap();
     assert!(
-        clean_grad.dropped_visuals.contains(&"attribute".to_owned()),
-        "dropped gradient href must be reported: {:?}",
+        clean_grad.dropped_visuals.is_empty(),
+        "valid local gradient href must be preserved: {:?}",
         clean_grad.dropped_visuals
+    );
+    assert!(clean_grad.clean.contains(r##"xlink:href="#g1""##));
+
+    let bad_grad_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient id="g2" href="https://evil.example/#g1"/><radialGradient id="g3" xlink:href="#missing"/></defs></svg>"##;
+    let clean_bad_grad = sanitize_svg(bad_grad_svg).unwrap();
+    assert!(
+        clean_bad_grad.dropped_visuals.contains(&"attribute".to_owned()),
+        "external/dangling gradient href must be reported: {:?}",
+        clean_bad_grad.dropped_visuals
     );
 
     // 4. Embedded PNG with tEXt PHI chunk has tEXt stripped while valid pixels survive

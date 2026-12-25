@@ -35,7 +35,8 @@
         "{pixelogy_privacy}"
       ],
       "role": "primary_mcp_stdio",
-      "primary": true
+      "primary": true,
+      "buildCommand": "npm install && npm run build"
     },
     "pixelogyHpc": {
       "binaryCandidates": [
@@ -67,11 +68,6 @@
       "effect": "read",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -82,18 +78,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "filePath": {
-            "type": "string"
+            "type": "string",
+            "description": "Local path to image or workspace file."
           },
           "headerBase64": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional base64 bytes if inspecting in-memory."
           },
           "filenameHint": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional filename for extension hints."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -195,11 +194,6 @@
       "effect": "read",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -210,15 +204,17 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
-            "type": "string"
+            "type": "string",
+            "description": "Loaded asset ID (defaults to active asset)."
           },
           "filePath": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional local image file path to inspect."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -722,11 +718,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -780,11 +771,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -795,16 +781,22 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "fixtureId"
-        ],
         "properties": {
           "fixtureId": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "western_blot_dilution_v1",
+              "dna_gel_digest_v1",
+              "confocal_4ch_3d_v1",
+              "multiplex_12plex_roi_v1",
+              "assays_colony_wound_v1"
+            ]
           }
-        }
+        },
+        "required": [
+          "fixtureId"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -958,11 +950,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1064,11 +1051,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1182,11 +1164,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": false,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1250,11 +1227,6 @@
       "effect": "read",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1265,14 +1237,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
           },
           "channelIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0
           },
           "maxDim": {
             "type": "integer",
@@ -1280,7 +1252,8 @@
               512,
               768,
               1024
-            ]
+            ],
+            "default": 512
           },
           "lut": {
             "type": "string",
@@ -1307,7 +1280,8 @@
               "grayscale_luminance"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1432,11 +1406,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1447,10 +1416,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "lut"
-        ],
         "properties": {
           "lut": {
             "type": "string",
@@ -1465,7 +1430,8 @@
             ]
           },
           "displayGroupId": {
-            "type": "string"
+            "type": "string",
+            "default": "default_comparison_group"
           },
           "channelName": {
             "type": "string"
@@ -1479,7 +1445,11 @@
           "gamma": {
             "type": "number"
           }
-        }
+        },
+        "required": [
+          "lut"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1565,11 +1535,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1639,11 +1604,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1723,11 +1683,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1738,21 +1693,25 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
           },
           "channelIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0
           },
           "expectedLaneCount": {
             "type": "integer",
             "minimum": 1,
             "maximum": 24
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1826,11 +1785,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -1841,21 +1795,116 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
           },
           "channelIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0
           },
           "expectedLaneCount": {
             "type": "integer",
             "minimum": 1,
             "maximum": 24
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean"
+          },
+          "backgroundMethod": {
+            "type": "string",
+            "enum": [
+              "rolling_ball",
+              "lane_median",
+              "roi",
+              "local_flanking"
+            ],
+            "default": "rolling_ball"
+          },
+          "backgroundRadiusPx": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 512
+          },
+          "backgroundRoi": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "roiStatistic": {
+            "type": "string",
+            "enum": [
+              "mean",
+              "median"
+            ],
+            "default": "mean"
+          },
+          "bandRois": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "laneIndex",
+                "yStartPx",
+                "yEndPx"
+              ],
+              "properties": {
+                "laneIndex": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "yStartPx": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "yEndPx": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "xStartPx": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "xEndPx": {
+                  "type": "number",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "minSnrThreshold": {
+            "type": "number",
+            "minimum": 0,
+            "default": 3
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2041,11 +2090,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2056,11 +2100,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "ladderPositionsPx",
-          "ladderValues"
-        ],
         "properties": {
           "ladderPositionsPx": {
             "type": "array",
@@ -2081,7 +2120,8 @@
             "enum": [
               "kDa",
               "bp"
-            ]
+            ],
+            "default": "kDa"
           },
           "queryPositionsPx": {
             "type": "array",
@@ -2089,7 +2129,12 @@
               "type": "number"
             }
           }
-        }
+        },
+        "required": [
+          "ladderPositionsPx",
+          "ladderValues"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2195,11 +2240,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2210,11 +2250,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "targetSignals",
-          "normalizerSignals"
-        ],
         "properties": {
           "targetSignals": {
             "type": "array",
@@ -2235,11 +2270,13 @@
             "enum": [
               "total_protein",
               "housekeeping"
-            ]
+            ],
+            "default": "total_protein"
           },
           "referenceLaneIndex": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "default": 1
           },
           "laneLabels": {
             "type": "array",
@@ -2247,7 +2284,12 @@
               "type": "string"
             }
           }
-        }
+        },
+        "required": [
+          "targetSignals",
+          "normalizerSignals"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2305,11 +2347,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2320,24 +2357,30 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
           },
           "channelAIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 1
           },
           "channelBIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 2
           },
           "seed": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 42
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2487,11 +2530,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2502,20 +2540,25 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
           },
           "channelIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 1
           },
           "snrThreshold": {
             "type": "number",
-            "minimum": 1
+            "minimum": 1,
+            "default": 3
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2669,11 +2712,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -2684,20 +2722,22 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
           },
           "nuclearChannelIndex": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "default": 0
           },
           "minAreaPx": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "default": 8
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -2851,11 +2891,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3002,11 +3037,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3017,10 +3047,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assayType"
-        ],
         "properties": {
           "assetId": {
             "type": "string"
@@ -3036,8 +3062,16 @@
           "seededCells": {
             "type": "integer",
             "minimum": 1
+          },
+          "untreatedControlColonies": {
+            "type": "number",
+            "minimum": 0.0001
           }
-        }
+        },
+        "required": [
+          "assayType"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3290,11 +3324,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3305,7 +3334,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "journalProfile": {
             "type": "string",
@@ -3317,15 +3345,18 @@
               "embo",
               "elife",
               "plos"
-            ]
+            ],
+            "default": "nature"
           },
           "waiveRuleIds": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Attempted waiver requests are rejected by HITL guardrail (human GUI sign-off required)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3423,11 +3454,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3438,7 +3464,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "journalProfile": {
             "type": "string",
@@ -3450,9 +3475,15 @@
               "embo",
               "elife",
               "plos"
-            ]
+            ],
+            "default": "nature"
+          },
+          "figureId": {
+            "type": "string",
+            "description": "Optional target figureId to verify figure-level Reviewer #2 audit provenance."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3513,11 +3544,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3528,14 +3554,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "title"
-        ],
         "properties": {
           "title": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "journalPreset": {
             "type": "string",
@@ -3547,7 +3568,8 @@
               "embo",
               "elife",
               "plos"
-            ]
+            ],
+            "default": "nature"
           },
           "columnSpan": {
             "type": "string",
@@ -3555,7 +3577,8 @@
               "single",
               "oneAndHalf",
               "double"
-            ]
+            ],
+            "default": "single"
           },
           "assetIds": {
             "type": "array",
@@ -3575,7 +3598,11 @@
               "type": "integer"
             }
           }
-        }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3665,11 +3692,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3680,7 +3702,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "figureId": {
             "type": "string"
@@ -3691,10 +3712,59 @@
               "svg",
               "pdf",
               "tiff_lzw_8bit",
-              "tiff_lzw_16bit"
+              "tiff_lzw_16bit",
+              "osi_panel_svg_v1"
+            ],
+            "default": "svg"
+          },
+          "handoffMode": {
+            "type": "string",
+            "enum": [
+              "figure_scene",
+              "lane_profile"
             ]
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "channelIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "expectedLaneCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24
+          },
+          "journalPreset": {
+            "type": "string",
+            "enum": [
+              "nature",
+              "cell",
+              "science",
+              "jbc",
+              "embo",
+              "elife",
+              "plos"
+            ]
+          },
+          "toApp": {
+            "type": "string",
+            "default": "figsmith"
+          },
+          "label": {
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "outDir": {
+            "type": "string",
+            "description": "Optional workspace-contained directory to publish <handoffId>/{envelope.json,payload/<fileName>,receipts/}."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3800,11 +3870,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3815,22 +3880,225 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "recipe"
-        ],
         "properties": {
           "recipe": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "properties": {
+              "$schema": {
+                "type": "string"
+              },
+              "schemaVersion": {
+                "type": "string",
+                "enum": [
+                  "bioimg-recipe-v1"
+                ]
+              },
+              "recipeId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "engineVersion": {
+                "type": "string"
+              },
+              "determinism": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "prng": {
+                    "type": "string",
+                    "enum": [
+                      "chacha8",
+                      "pcg32"
+                    ]
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "floatPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "ieee754-f64-accumulators",
+                      "exact-u64-i128-and-neumaier-f64"
+                    ]
+                  },
+                  "rawInputHashRequired": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "inputContract": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "modality": {
+                    "type": "string"
+                  },
+                  "requiredChannels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "expectedBitDepth": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "rejectSaturatedFractionAbove": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "stepId": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null",
+                            "array",
+                            "object"
+                          ],
+                          "additionalProperties": false,
+                          "patternProperties": {
+                            "^": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "null"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "expectedParity": {
+                      "type": "string",
+                      "enum": [
+                        "EXACT",
+                        "APPROXIMATE",
+                        "EXTERNAL_MODEL_REQUIRED"
+                      ]
+                    },
+                    "notes": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "stepId",
+                    "op"
+                  ]
+                }
+              },
+              "exportTargets": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "python": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "includeNapariViewer": {
+                        "type": "boolean"
+                      },
+                      "targetPythonVersion": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "ijm": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "batchMode": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sigcurve": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "yTitle": {
+                        "type": "string"
+                      },
+                      "yUnits": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "flowcyto": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "fcsVersion": {
+                        "type": "string",
+                        "enum": [
+                          "3.1",
+                          "3.2"
+                        ]
+                      },
+                      "enableSpatialBackSync": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "recipeId",
+              "name",
+              "createdAt",
+              "engineVersion",
+              "steps"
+            ],
+            "description": "RecipeV1 JSON object."
           },
           "assetId": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "recipe"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -3888,11 +4156,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -3903,18 +4166,215 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "recipe",
-          "target"
-        ],
         "properties": {
           "recipe": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "properties": {
+              "$schema": {
+                "type": "string"
+              },
+              "schemaVersion": {
+                "type": "string",
+                "enum": [
+                  "bioimg-recipe-v1"
+                ]
+              },
+              "recipeId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "engineVersion": {
+                "type": "string"
+              },
+              "determinism": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "prng": {
+                    "type": "string",
+                    "enum": [
+                      "chacha8",
+                      "pcg32"
+                    ]
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "floatPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "ieee754-f64-accumulators",
+                      "exact-u64-i128-and-neumaier-f64"
+                    ]
+                  },
+                  "rawInputHashRequired": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "inputContract": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "modality": {
+                    "type": "string"
+                  },
+                  "requiredChannels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "expectedBitDepth": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "rejectSaturatedFractionAbove": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "stepId": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null",
+                            "array",
+                            "object"
+                          ],
+                          "additionalProperties": false,
+                          "patternProperties": {
+                            "^": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "null"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "expectedParity": {
+                      "type": "string",
+                      "enum": [
+                        "EXACT",
+                        "APPROXIMATE",
+                        "EXTERNAL_MODEL_REQUIRED"
+                      ]
+                    },
+                    "notes": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "stepId",
+                    "op"
+                  ]
+                }
+              },
+              "exportTargets": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "python": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "includeNapariViewer": {
+                        "type": "boolean"
+                      },
+                      "targetPythonVersion": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "ijm": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "batchMode": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "sigcurve": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "yTitle": {
+                        "type": "string"
+                      },
+                      "yUnits": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "flowcyto": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "fcsVersion": {
+                        "type": "string",
+                        "enum": [
+                          "3.1",
+                          "3.2"
+                        ]
+                      },
+                      "enableSpatialBackSync": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "recipeId",
+              "name",
+              "createdAt",
+              "engineVersion",
+              "steps"
+            ]
           },
           "target": {
             "type": "string",
@@ -3923,7 +4383,12 @@
               "ijm"
             ]
           }
-        }
+        },
+        "required": [
+          "recipe",
+          "target"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4000,11 +4465,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4015,12 +4475,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "kind",
-          "label",
-          "geometryPx"
-        ],
         "properties": {
           "assetId": {
             "type": "string"
@@ -4039,23 +4493,71 @@
             ]
           },
           "label": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "geometryPx": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "x1": {
+                "type": "number"
+              },
+              "y1": {
+                "type": "number"
+              },
+              "x2": {
+                "type": "number"
+              },
+              "y2": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number"
+              },
+              "laneIndex": {
+                "type": "integer"
+              },
+              "bandIndex": {
+                "type": "integer"
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              }
             }
           },
           "colorHex": {
-            "type": "string"
+            "type": "string",
+            "default": "#56B4E9"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "Always coerced/enforced to \"proposed\" for AI agents."
           }
-        }
+        },
+        "required": [
+          "kind",
+          "label",
+          "geometryPx"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4141,11 +4643,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4156,35 +4653,21 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "studyTitle",
-          "yTitle",
-          "replicates"
-        ],
         "properties": {
           "studyTitle": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "yTitle": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "yUnits": {
             "type": "string"
           },
           "replicates": {
             "type": "array",
-            "minItems": 2,
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "donor",
-                "condition",
-                "value"
-              ],
               "properties": {
                 "donor": {
                   "type": "string"
@@ -4194,11 +4677,29 @@
                 },
                 "value": {
                   "type": "number"
+                },
+                "biologicalReplicateId": {
+                  "type": "string"
+                },
+                "sampleName": {
+                  "type": "string"
                 }
-              }
-            }
+              },
+              "required": [
+                "donor",
+                "condition",
+                "value"
+              ]
+            },
+            "minItems": 2
           }
-        }
+        },
+        "required": [
+          "studyTitle",
+          "yTitle",
+          "replicates"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4250,11 +4751,6 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4265,14 +4761,9 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "studyTitle"
-        ],
         "properties": {
           "studyTitle": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "assetId": {
             "type": "string"
@@ -4280,7 +4771,11 @@
           "fcsPath": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "studyTitle"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4307,11 +4802,6 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4322,24 +4812,143 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "handoff",
-          "observedBandBpByLane"
-        ],
         "properties": {
           "handoff": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "description": "pstash-gel-ladder-v1 JSON object.",
+            "properties": {
+              "protocol": {
+                "type": "string"
+              },
+              "sourceApp": {
+                "type": "string"
+              },
+              "sourceVersion": {
+                "type": "string"
+              },
+              "handoffId": {
+                "type": "string"
+              },
+              "sentAt": {
+                "type": "string"
+              },
+              "studyTitle": {
+                "type": "string"
+              },
+              "gelConditions": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "matrix": {
+                    "type": "string"
+                  },
+                  "percentage": {
+                    "type": "number"
+                  },
+                  "buffer": {
+                    "type": "string"
+                  },
+                  "stain": {
+                    "type": "string"
+                  }
+                }
+              },
+              "ladder": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "presetId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "laneIndex": {
+                    "type": "integer"
+                  },
+                  "bandsBp": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "brightReferenceBandsBp": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "matchingDefaults": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "sizeTolerancePct": {
+                    "type": "number"
+                  },
+                  "minRelativePeakSnr": {
+                    "type": "number"
+                  }
+                }
+              },
+              "lanes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "laneIndex": {
+                      "type": "integer"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "plasmidId": {
+                      "type": "string"
+                    },
+                    "constructName": {
+                      "type": "string"
+                    },
+                    "enzymes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "primers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "topology": {
+                      "type": "string"
+                    },
+                    "expectedFragmentsBp": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "expectedTotalSizeBp": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
             }
           },
           "observedBandBpByLane": {
             "type": "object",
             "additionalProperties": false,
+            "description": "Map of laneIndex string -> array of observed band sizes in bp.",
             "patternProperties": {
-              "^.+$": {
+              "^": {
                 "type": "array",
                 "items": {
                   "type": "number"
@@ -4347,7 +4956,12 @@
               }
             }
           }
-        }
+        },
+        "required": [
+          "handoff",
+          "observedBandBpByLane"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4406,11 +5020,6 @@
       "batchMode": "pooled",
       "maxItems": 64,
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4421,54 +5030,210 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "panels": {
             "type": "array",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
+              "properties": {
+                "panel_id": {
+                  "type": "string"
+                },
+                "folder_group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "inset_parent_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "check_splice_seams": {
+                  "type": "boolean"
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "pixels": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "assetId": {
+                  "type": "string"
+                },
+                "filePath": {
+                  "type": "string"
+                },
+                "channelIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
-            }
+            },
+            "description": "Array of panels (`{ panel_id, folder_group?, inset_parent_id?, check_splice_seams?, width, height, pixels }` or `{ panel_id, assetId }` or `{ panel_id, filePath }`)."
           },
           "filePaths": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Local image file paths or directories to scan across folders."
           },
           "assetIds": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Loaded MCP workspace asset IDs to compare."
           },
           "spliceOnly": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "When true and a single panel is supplied, run only 1D blot-splice seam detection."
           },
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "properties": {
+              "tile_sizes": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "stride_px": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "min_ncc": {
+                "type": "number"
+              },
+              "min_detrended_ncc": {
+                "type": "number"
+              },
+              "min_high_pass_ncc": {
+                "type": "number"
+              },
+              "max_phash_hamming": {
+                "type": "integer"
+              },
+              "max_dhash_hamming": {
+                "type": "integer"
+              },
+              "min_tile_std": {
+                "type": "number"
+              },
+              "min_texture_ratio": {
+                "type": "number"
+              },
+              "min_match_size_px": {
+                "type": "integer"
+              },
+              "detect_intra_panel": {
+                "type": "boolean"
+              },
+              "detect_splice_seams": {
+                "type": "boolean"
+              },
+              "splice_params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "min_z_score": {
+                    "type": "number"
+                  },
+                  "min_bg_step_sigma": {
+                    "type": "number"
+                  },
+                  "min_coherence": {
+                    "type": "number"
+                  },
+                  "border_margin_px": {
+                    "type": "integer"
+                  },
+                  "strip_width_px": {
+                    "type": "integer"
+                  },
+                  "nms_radius_px": {
+                    "type": "integer"
+                  },
+                  "detect_vertical": {
+                    "type": "boolean"
+                  },
+                  "detect_horizontal": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "known_inset_links": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "description": "Optional ManuscriptScanParams (`min_ncc`, `tile_sizes`, `detect_intra_panel`, `detect_splice_seams`, `splice_params`, `known_inset_links`)."
           },
           "spliceParams": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "properties": {
+              "min_z_score": {
+                "type": "number"
+              },
+              "min_bg_step_sigma": {
+                "type": "number"
+              },
+              "min_coherence": {
+                "type": "number"
+              },
+              "border_margin_px": {
+                "type": "integer"
+              },
+              "strip_width_px": {
+                "type": "integer"
+              },
+              "nms_radius_px": {
+                "type": "integer"
+              },
+              "detect_vertical": {
+                "type": "boolean"
+              },
+              "detect_horizontal": {
+                "type": "boolean"
+              }
+            },
+            "description": "Optional SpliceSeamParams when `spliceOnly: true`."
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
           },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4577,11 +5342,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4592,7 +5352,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
@@ -4631,8 +5390,78 @@
           "psfSpec": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "gaussian2d",
+                  "gaussian3d",
+                  "gibson_lanni3d"
+                ]
+              },
+              "size_x": {
+                "type": "integer"
+              },
+              "size_y": {
+                "type": "integer"
+              },
+              "size_z": {
+                "type": "integer"
+              },
+              "sigma_x": {
+                "type": "number"
+              },
+              "sigma_y": {
+                "type": "number"
+              },
+              "sigma_z": {
+                "type": "number"
+              },
+              "na": {
+                "type": "number"
+              },
+              "wavelength_nm": {
+                "type": "number"
+              },
+              "ni": {
+                "type": "number"
+              },
+              "ni0": {
+                "type": "number"
+              },
+              "ns": {
+                "type": "number"
+              },
+              "ng": {
+                "type": "number"
+              },
+              "ng0": {
+                "type": "number"
+              },
+              "tg_um": {
+                "type": "number"
+              },
+              "tg0_um": {
+                "type": "number"
+              },
+              "ti0_um": {
+                "type": "number"
+              },
+              "particle_depth_um": {
+                "type": "number"
+              },
+              "dx_um": {
+                "type": "number"
+              },
+              "dy_um": {
+                "type": "number"
+              },
+              "dz_um": {
+                "type": "number"
+              },
+              "num_pupil_samples": {
+                "type": "integer"
+              }
             }
           },
           "customPsf": {
@@ -4659,17 +5488,49 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "iterations": {
+                "type": "integer"
+              },
+              "tv_lambda": {
+                "type": "number"
+              },
+              "tv_eps": {
+                "type": "number"
+              },
+              "epsilon": {
+                "type": "number"
+              },
+              "boundary": {
+                "type": "string"
+              },
+              "voxel_size_um": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "stop_rel_tol": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -4794,11 +5655,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -4809,24 +5665,20 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "mode": {
             "type": "string",
             "enum": [
               "segment",
               "measure"
-            ]
+            ],
+            "default": "segment"
           },
           "assetId": {
             "type": "string"
           },
           "filePath": {
             "type": "string"
-          },
-          "channelIndex": {
-            "type": "integer",
-            "minimum": 0
           },
           "volume": {
             "type": "array",
@@ -4838,6 +5690,12 @@
             "type": "array",
             "items": {
               "type": "integer"
+            }
+          },
+          "intensity": {
+            "type": "array",
+            "items": {
+              "type": "number"
             }
           },
           "width": {
@@ -4852,20 +5710,69 @@
             "type": "integer",
             "minimum": 1
           },
+          "voxelSizeUm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "voxel_size_um": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "threshold_method": {
+                "type": "string"
+              },
+              "manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "use_watershed": {
+                "type": "boolean"
+              },
+              "h_maxima_h_um": {
+                "type": "number"
+              },
+              "edt_smooth_sigma_vox": {
+                "type": "number"
+              },
+              "connectivity": {
+                "type": "string"
+              },
+              "min_voxel_count": {
+                "type": "integer"
+              },
+              "fallback_unseeded_components": {
+                "type": "boolean"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5070,11 +5977,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -5085,7 +5987,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "assetId": {
             "type": "string"
@@ -5121,20 +6022,58 @@
             "type": "integer",
             "minimum": 1
           },
+          "use3d": {
+            "type": "boolean"
+          },
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "sigmas": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "alpha": {
+                "type": "number"
+              },
+              "beta": {
+                "type": "number"
+              },
+              "gamma": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "polarity": {
+                "type": "string"
+              },
+              "voxel_size_um": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5275,11 +6214,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -5290,10 +6224,16 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
-          "mode": {
-            "type": "string"
+          "action": {
+            "type": "string",
+            "enum": [
+              "train_and_predict",
+              "train",
+              "predict",
+              "describe_features"
+            ],
+            "default": "train_and_predict"
           },
           "assetId": {
             "type": "string"
@@ -5301,27 +6241,13 @@
           "filePath": {
             "type": "string"
           },
-          "image": {
+          "channels": {
             "type": "array",
-            "items": {
-              "type": "number"
-            }
+            "description": "Array of flat numeric channel planes (`width * height` each)."
           },
-          "samples": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
-          "labelMask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+          "numChannels": {
+            "type": "integer",
+            "minimum": 1
           },
           "width": {
             "type": "integer",
@@ -5331,34 +6257,148 @@
             "type": "integer",
             "minimum": 1
           },
-          "featureConfig": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+          "brushMask": {
+            "type": "array",
+            "items": {
+              "type": "integer"
             }
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "x": {
+                  "type": "integer"
+                },
+                "y": {
+                  "type": "integer"
+                },
+                "class_id": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "class_id"
+              ]
+            }
+          },
+          "modelJson": {
+            "type": "string"
           },
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "features": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "sigmas": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "include_raw": {
+                    "type": "boolean"
+                  },
+                  "include_sobel": {
+                    "type": "boolean"
+                  },
+                  "include_gaussian": {
+                    "type": "boolean"
+                  },
+                  "include_gradient": {
+                    "type": "boolean"
+                  },
+                  "include_log": {
+                    "type": "boolean"
+                  },
+                  "include_hessian": {
+                    "type": "boolean"
+                  },
+                  "include_local_std": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "num_trees": {
+                "type": "integer"
+              },
+              "max_depth": {
+                "type": "integer"
+              },
+              "min_samples_leaf": {
+                "type": "integer"
+              },
+              "max_features": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "class_weight": {
+                "type": "string"
+              },
+              "seed": {
+                "type": "integer"
+              }
             }
           },
-          "model": {
+          "featureConfig": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "sigmas": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "include_raw": {
+                "type": "boolean"
+              },
+              "include_sobel": {
+                "type": "boolean"
+              },
+              "include_gaussian": {
+                "type": "boolean"
+              },
+              "include_gradient": {
+                "type": "boolean"
+              },
+              "include_log": {
+                "type": "boolean"
+              },
+              "include_hessian": {
+                "type": "boolean"
+              },
+              "include_local_std": {
+                "type": "boolean"
+              }
             }
           },
-          "includePreviewPng": {
+          "includeModelJson": {
             "type": "boolean"
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
+          "includePreviewPng": {
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
+          },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5451,11 +6491,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -5466,19 +6501,15 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
             "enum": [
-              "dige",
               "emsa",
-              "tlc",
+              "hill_fit",
+              "dige",
               "cytokine_array",
-              "hill_fit"
+              "tlc"
             ]
           },
           "assetId": {
@@ -5488,6 +6519,30 @@
             "type": "string"
           },
           "image": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "refGel": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "testGel": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "cy2Ref": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "cy2Test": {
             "type": "array",
             "items": {
               "type": "number"
@@ -5525,17 +6580,245 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "concentrations_nm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "lane_bounds": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "lane_width_px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "bound_y_range": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "unbound_y_range": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "polarity": {
+                "type": "string"
+              },
+              "background_mode": {
+                "type": "string"
+              },
+              "rolling_radius_px": {
+                "type": "number"
+              },
+              "margin_px": {
+                "type": "number"
+              },
+              "constrain_bounds": {
+                "type": "boolean"
+              },
+              "sigma_min": {
+                "type": "number"
+              },
+              "sigma_max": {
+                "type": "number"
+              },
+              "num_scales": {
+                "type": "integer"
+              },
+              "min_snr": {
+                "type": "number"
+              },
+              "nms_radius_px": {
+                "type": "number"
+              },
+              "max_match_dist_px": {
+                "type": "number"
+              },
+              "alignment_mode": {
+                "type": "string"
+              },
+              "fold_change_threshold": {
+                "type": "number"
+              },
+              "rows": {
+                "type": "integer"
+              },
+              "cols": {
+                "type": "integer"
+              },
+              "spot_radius_px": {
+                "type": "number"
+              },
+              "bg_ring_inner_pad_px": {
+                "type": "number"
+              },
+              "bg_ring_outer_pad_px": {
+                "type": "number"
+              },
+              "duplicate_axis": {
+                "type": "string"
+              },
+              "corners": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ],
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "control_corners": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ],
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "positive_ref_spots": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "negative_ref_spots": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "analyte_labels": {
+                "type": "object",
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^": {
+                    "type": "string"
+                  }
+                }
+              },
+              "y_origin": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "y_front": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "expected_lanes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "baseline_radius_px": {
+                "type": "number"
+              },
+              "smooth_sigma_px": {
+                "type": "number"
+              },
+              "min_spot_area_pct": {
+                "type": "number"
+              },
+              "min_rf": {
+                "type": "number"
+              },
+              "max_rf": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -5756,11 +7039,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -5771,10 +7049,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
@@ -5851,22 +7125,13 @@
             }
           },
           "bleachMask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+            "type": "array"
           },
           "referenceMask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+            "type": "array"
           },
           "backgroundMask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+            "type": "array"
           },
           "width": {
             "type": "integer",
@@ -5879,17 +7144,101 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "pixel_size_um": {
+                "type": "number"
+              },
+              "sigma_min_px": {
+                "type": "number"
+              },
+              "sigma_max_px": {
+                "type": "number"
+              },
+              "num_scales": {
+                "type": "integer"
+              },
+              "min_snr": {
+                "type": "number"
+              },
+              "min_intensity": {
+                "type": "number"
+              },
+              "nms_radius_px": {
+                "type": "number"
+              },
+              "break_apart_threshold_um": {
+                "type": "number"
+              },
+              "amplification_ratio_threshold": {
+                "type": "number"
+              },
+              "amplification_copy_threshold": {
+                "type": "number"
+              },
+              "polysomy_secondary_threshold": {
+                "type": "number"
+              },
+              "tail_direction": {
+                "type": "string"
+              },
+              "manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "threshold_sigma": {
+                "type": "number"
+              },
+              "min_signal_fraction": {
+                "type": "number"
+              },
+              "min_comet_area_px": {
+                "type": "integer"
+              },
+              "max_comet_area_px": {
+                "type": "integer"
+              },
+              "min_peak_snr": {
+                "type": "number"
+              },
+              "exclude_border_comets": {
+                "type": "boolean"
+              },
+              "border_margin_px": {
+                "type": "integer"
+              },
+              "bleach_frame_idx": {
+                "type": "integer"
+              },
+              "full_scale_normalize": {
+                "type": "boolean"
+              },
+              "max_iterations": {
+                "type": "integer"
+              },
+              "convergence_tol": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6110,11 +7459,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -6125,10 +7469,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
@@ -6186,13 +7526,7 @@
             }
           },
           "channels": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "number"
-              }
-            }
+            "type": "array"
           },
           "calcein": {
             "type": "array",
@@ -6207,10 +7541,7 @@
             }
           },
           "organoidMask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+            "type": "array"
           },
           "width": {
             "type": "integer",
@@ -6223,17 +7554,362 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "pixel_size_mm": {
+                "type": "number"
+              },
+              "disk_diameter_mm": {
+                "type": "number"
+              },
+              "max_halo_radius_mm": {
+                "type": "number"
+              },
+              "radial_step_px": {
+                "type": "number"
+              },
+              "halo_mode": {
+                "type": "string"
+              },
+              "min_contrast_snr": {
+                "type": "number"
+              },
+              "disks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "disk_id": {
+                      "type": "string"
+                    },
+                    "antibiotic_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "center_x": {
+                      "type": "number"
+                    },
+                    "center_y": {
+                      "type": "number"
+                    },
+                    "disk_diameter_mm": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "breakpoints": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "susceptible_min_mm": {
+                          "type": "number"
+                        },
+                        "resistant_max_mm": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "default_breakpoints": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "susceptible_min_mm": {
+                    "type": "number"
+                  },
+                  "resistant_max_mm": {
+                    "type": "number"
+                  }
+                }
+              },
+              "assay_mode": {
+                "type": "string"
+              },
+              "bright_plaques_on_dark_bg": {
+                "type": "boolean"
+              },
+              "rim_exclusion_fraction": {
+                "type": "number"
+              },
+              "min_plaque_area_px": {
+                "type": "integer"
+              },
+              "max_plaque_area_px": {
+                "type": "integer"
+              },
+              "min_circularity": {
+                "type": "number"
+              },
+              "h_maxima_h": {
+                "type": "number"
+              },
+              "manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "countable_min": {
+                "type": "integer"
+              },
+              "countable_max": {
+                "type": "integer"
+              },
+              "wells": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "well_id": {
+                      "type": "string"
+                    },
+                    "center_x": {
+                      "type": "number"
+                    },
+                    "center_y": {
+                      "type": "number"
+                    },
+                    "radius_px": {
+                      "type": "number"
+                    },
+                    "dilution_fraction": {
+                      "type": "number"
+                    },
+                    "inoculum_volume_ml": {
+                      "type": "number"
+                    },
+                    "replicate_group": {
+                      "type": "string"
+                    },
+                    "cells_seeded": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "single_dish_dilution_fraction": {
+                "type": "number"
+              },
+              "single_dish_inoculum_volume_ml": {
+                "type": "number"
+              },
+              "min_colony_area_px": {
+                "type": "integer"
+              },
+              "max_colony_area_px": {
+                "type": "integer"
+              },
+              "plate_roi": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "blue_chrominance_threshold": {
+                "type": "number"
+              },
+              "manual_detection_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "bright_colonies_in_total_channel": {
+                "type": "boolean"
+              },
+              "min_gfp_snr": {
+                "type": "number"
+              },
+              "manual_gfp_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "mode": {
+                "type": "string"
+              },
+              "pixel_size_um": {
+                "type": "number"
+              },
+              "min_spot_area_px": {
+                "type": "integer"
+              },
+              "max_spot_area_px": {
+                "type": "integer"
+              },
+              "min_snr": {
+                "type": "number"
+              },
+              "background_sigma_px": {
+                "type": "number"
+              },
+              "colocalization_radius_px": {
+                "type": "number"
+              },
+              "default_cells_seeded": {
+                "type": "number"
+              },
+              "channel_names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "grid": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rows": {
+                    "type": "integer"
+                  },
+                  "cols": {
+                    "type": "integer"
+                  },
+                  "origin_x": {
+                    "type": "number"
+                  },
+                  "origin_y": {
+                    "type": "number"
+                  },
+                  "pitch_x": {
+                    "type": "number"
+                  },
+                  "pitch_y": {
+                    "type": "number"
+                  },
+                  "well_radius_px": {
+                    "type": "number"
+                  },
+                  "cells_seeded_per_well": {
+                    "type": "number"
+                  }
+                }
+              },
+              "dilution_factor": {
+                "type": "number"
+              },
+              "chamber_depth_mm": {
+                "type": "number"
+              },
+              "square_side_mm": {
+                "type": "number"
+              },
+              "min_cell_area_px": {
+                "type": "integer"
+              },
+              "max_cell_area_px": {
+                "type": "integer"
+              },
+              "live_min_snr": {
+                "type": "number"
+              },
+              "dead_min_snr": {
+                "type": "number"
+              },
+              "min_trypan_blue_index": {
+                "type": "number"
+              },
+              "squares": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "x0": {
+                      "type": "number"
+                    },
+                    "y0": {
+                      "type": "number"
+                    },
+                    "x1": {
+                      "type": "number"
+                    },
+                    "y1": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "pore_diameter_um": {
+                "type": "number"
+              },
+              "pore_diameter_tolerance": {
+                "type": "number"
+              },
+              "min_pore_diameter_um": {
+                "type": "number"
+              },
+              "min_pore_circularity": {
+                "type": "number"
+              },
+              "min_cell_diameter_um": {
+                "type": "number"
+              },
+              "max_cell_diameter_um": {
+                "type": "number"
+              },
+              "manual_threshold_od": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "field_area_mm2": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "num_radial_bins": {
+                "type": "integer"
+              },
+              "core_boundary_fraction": {
+                "type": "number"
+              },
+              "min_organoid_area_px": {
+                "type": "integer"
+              },
+              "min_pi_snr": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6454,11 +8130,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -6469,10 +8140,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
@@ -6525,16 +8192,63 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
+              "properties": {
+                "section_index": {
+                  "type": "integer"
+                },
+                "point_count": {
+                  "type": "integer"
+                },
+                "frames": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "x0": {
+                        "type": "number"
+                      },
+                      "y0": {
+                        "type": "number"
+                      },
+                      "x1": {
+                        "type": "number"
+                      },
+                      "y1": {
+                        "type": "number"
+                      },
+                      "z_top": {
+                        "type": "number"
+                      },
+                      "z_bottom": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                },
+                "objects": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "z": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
               }
             }
           },
           "masksFlat": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+            "type": "array"
           },
           "sectionCount": {
             "type": "integer",
@@ -6551,17 +8265,137 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "mode": {
+                "type": "string"
+              },
+              "stain_preset": {
+                "type": "string"
+              },
+              "white_point_rgb": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "tau_tissue_od": {
+                "type": "number"
+              },
+              "tier_1_od": {
+                "type": "number"
+              },
+              "tier_2_od": {
+                "type": "number"
+              },
+              "tier_3_od": {
+                "type": "number"
+              },
+              "membrane_weak_od": {
+                "type": "number"
+              },
+              "membrane_moderate_od": {
+                "type": "number"
+              },
+              "membrane_strong_od": {
+                "type": "number"
+              },
+              "min_nucleus_area_px": {
+                "type": "integer"
+              },
+              "nuclei_h_maxima_h": {
+                "type": "number"
+              },
+              "membrane_ring_px": {
+                "type": "number"
+              },
+              "membrane_sectors": {
+                "type": "integer"
+              },
+              "membrane_complete_fraction": {
+                "type": "number"
+              },
+              "membrane_incomplete_fraction": {
+                "type": "number"
+              },
+              "her2_positive_cutoff_pct": {
+                "type": "number"
+              },
+              "pdl1_immune_max_area_px": {
+                "type": "integer"
+              },
+              "um_per_px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "preset": {
+                "type": "string"
+              },
+              "area_denominator": {
+                "type": "string"
+              },
+              "pixel_size_um": {
+                "type": "number"
+              },
+              "target_od_threshold": {
+                "type": "number"
+              },
+              "min_object_area_px": {
+                "type": "integer"
+              },
+              "h_maxima_h": {
+                "type": "number"
+              },
+              "section_spacing_um": {
+                "type": "number"
+              },
+              "area_per_point_um2": {
+                "type": "number"
+              },
+              "shape_factor": {
+                "type": "number"
+              },
+              "smoothness": {
+                "type": "string"
+              },
+              "grid_spacing_px": {
+                "type": "number"
+              },
+              "rng_seed": {
+                "type": "integer"
+              },
+              "ssf": {
+                "type": "number"
+              },
+              "asf": {
+                "type": "number"
+              },
+              "hsf": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6782,11 +8616,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -6797,10 +8626,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
@@ -6830,10 +8655,7 @@
             }
           },
           "erMask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+            "type": "array"
           },
           "axonMask": {
             "type": "array",
@@ -6858,17 +8680,104 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "nm_per_px": {
+                "type": "number"
+              },
+              "er_contact_threshold_nm": {
+                "type": "number"
+              },
+              "min_area_px": {
+                "type": "integer"
+              },
+              "min_axon_area_px": {
+                "type": "integer"
+              },
+              "include_unmyelinated": {
+                "type": "boolean"
+              },
+              "dark_particles": {
+                "type": "boolean"
+              },
+              "manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "gaussian_smooth_sigma": {
+                "type": "number"
+              },
+              "fill_holes": {
+                "type": "boolean"
+              },
+              "watershed_split": {
+                "type": "boolean"
+              },
+              "h_maxima_px": {
+                "type": "number"
+              },
+              "edt_smooth_sigma": {
+                "type": "number"
+              },
+              "max_area_px": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "min_circularity": {
+                "type": "number"
+              },
+              "exclude_border": {
+                "type": "boolean"
+              },
+              "apply_hann_window": {
+                "type": "boolean"
+              },
+              "min_d_spacing_nm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "max_d_spacing_nm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "max_peaks": {
+                "type": "integer"
+              },
+              "min_peak_snr": {
+                "type": "number"
+              },
+              "radial_bins": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7089,11 +8998,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -7104,20 +9008,19 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
             "enum": [
-              "miniscope_cnmf",
               "beat_kinetics",
+              "arena_behavior",
               "casa_tracks",
               "casa_stack",
               "dendritic_spines",
-              "arena_behavior"
+              "miniscope_cnmf",
+              "plant_morphology",
+              "microfluidic_droplets",
+              "contact_angle"
             ]
           },
           "assetId": {
@@ -7136,6 +9039,118 @@
             "type": "integer",
             "minimum": 1
           },
+          "image": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "dropletImage": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "cellChannel": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "dendriteMask": {
+            "type": "array"
+          },
+          "shaftMask": {
+            "type": "array"
+          },
+          "rootImage": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "rootWidth": {
+            "type": "integer"
+          },
+          "rootHeight": {
+            "type": "integer"
+          },
+          "leafRgb": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "leafWidth": {
+            "type": "integer"
+          },
+          "leafHeight": {
+            "type": "integer"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "track_id": {
+                  "type": "integer"
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "frame": {
+                        "type": "integer"
+                      },
+                      "x_px": {
+                        "type": "number"
+                      },
+                      "y_px": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "frame",
+                      "x_px",
+                      "y_px"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "track_id",
+                "points"
+              ]
+            }
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "polygon_px": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "polygon_px"
+              ]
+            }
+          },
           "width": {
             "type": "integer",
             "minimum": 1
@@ -7144,40 +9159,290 @@
             "type": "integer",
             "minimum": 1
           },
-          "tracks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
-          "zones": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "fps": {
+                "type": "number"
+              },
+              "pixel_size_um": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "waveform_mode": {
+                "type": "string"
+              },
+              "block_size_px": {
+                "type": "integer"
+              },
+              "max_shift_px": {
+                "type": "integer"
+              },
+              "min_prominence_fraction": {
+                "type": "number"
+              },
+              "min_beat_interval_s": {
+                "type": "number"
+              },
+              "reference_frame_idx": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "px_per_cm": {
+                "type": "number"
+              },
+              "dark_animal": {
+                "type": "boolean"
+              },
+              "manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "min_animal_area_px": {
+                "type": "integer"
+              },
+              "max_jump_px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "freezing_speed_threshold_cm_s": {
+                "type": "number"
+              },
+              "freezing_min_duration_s": {
+                "type": "number"
+              },
+              "heatmap_sigma_px": {
+                "type": "number"
+              },
+              "vap_smooth_window": {
+                "type": "integer"
+              },
+              "min_track_points": {
+                "type": "integer"
+              },
+              "motile_vcl_min_um_s": {
+                "type": "number"
+              },
+              "progressive_vsl_min_um_s": {
+                "type": "number"
+              },
+              "progressive_str_min": {
+                "type": "number"
+              },
+              "casa": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "fps": {
+                    "type": "number"
+                  },
+                  "pixel_size_um": {
+                    "type": "number"
+                  },
+                  "vap_smooth_window": {
+                    "type": "integer"
+                  },
+                  "min_track_points": {
+                    "type": "integer"
+                  },
+                  "motile_vcl_min_um_s": {
+                    "type": "number"
+                  },
+                  "progressive_vsl_min_um_s": {
+                    "type": "number"
+                  },
+                  "progressive_str_min": {
+                    "type": "number"
+                  }
+                }
+              },
+              "dark_objects": {
+                "type": "boolean"
+              },
+              "min_object_area_px": {
+                "type": "integer"
+              },
+              "max_link_dist_px": {
+                "type": "number"
+              },
+              "max_gap_frames": {
+                "type": "integer"
+              },
+              "shaft_radius_px": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "filopodia_min_length_um": {
+                "type": "number"
+              },
+              "filopodia_max_head_neck_ratio": {
+                "type": "number"
+              },
+              "mushroom_min_head_width_um": {
+                "type": "number"
+              },
+              "mushroom_min_head_neck_ratio": {
+                "type": "number"
+              },
+              "stubby_max_head_neck_ratio": {
+                "type": "number"
+              },
+              "stubby_max_length_to_width_ratio": {
+                "type": "number"
+              },
+              "min_spine_area_px": {
+                "type": "integer"
+              },
+              "min_spine_length_um": {
+                "type": "number"
+              },
+              "max_components": {
+                "type": "integer"
+              },
+              "min_corr": {
+                "type": "number"
+              },
+              "min_pnr": {
+                "type": "number"
+              },
+              "neuron_radius_px": {
+                "type": "number"
+              },
+              "max_iters": {
+                "type": "integer"
+              },
+              "merge_corr_threshold": {
+                "type": "number"
+              },
+              "spatial_sparsity": {
+                "type": "number"
+              },
+              "baseline_percentile": {
+                "type": "number"
+              },
+              "pixel_size_mm": {
+                "type": "number"
+              },
+              "dark_roots": {
+                "type": "boolean"
+              },
+              "root_manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "diameter_class_edges_mm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "leaf_background_mode": {
+                "type": "string"
+              },
+              "healthy_hue_min_deg": {
+                "type": "number"
+              },
+              "healthy_hue_max_deg": {
+                "type": "number"
+              },
+              "healthy_min_saturation": {
+                "type": "number"
+              },
+              "healthy_min_value": {
+                "type": "number"
+              },
+              "bg_white_min_value": {
+                "type": "number"
+              },
+              "bg_white_max_saturation": {
+                "type": "number"
+              },
+              "bg_black_max_value": {
+                "type": "number"
+              },
+              "dark_droplets": {
+                "type": "boolean"
+              },
+              "fill_holes": {
+                "type": "boolean"
+              },
+              "watershed_split": {
+                "type": "boolean"
+              },
+              "h_maxima_px": {
+                "type": "number"
+              },
+              "min_droplet_area_px": {
+                "type": "integer"
+              },
+              "min_circularity": {
+                "type": "number"
+              },
+              "exclude_border": {
+                "type": "boolean"
+              },
+              "cell_manual_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cell_snr_threshold": {
+                "type": "number"
+              },
+              "cell_min_area_px": {
+                "type": "integer"
+              },
+              "cell_watershed_split": {
+                "type": "boolean"
+              },
+              "cell_h_maxima_px": {
+                "type": "number"
+              },
+              "dark_drop": {
+                "type": "boolean"
+              },
+              "manual_baseline_y": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "substrate_row_coverage": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7398,11 +9663,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -7413,18 +9673,13 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
             "enum": [
               "ivis_flux",
-              "microct_bone",
-              "tumor_volume_3d",
-              "plant_morphology"
+              "micro_ct_bone",
+              "tumor_volume_3d"
             ]
           },
           "assetId": {
@@ -7439,17 +9694,23 @@
               "type": "number"
             }
           },
+          "volumeHu": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
           "volume": {
             "type": "array",
             "items": {
               "type": "number"
             }
           },
-          "mask": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
+          "voiMask": {
+            "type": "array"
+          },
+          "tumorMask": {
+            "type": "array"
           },
           "width": {
             "type": "integer",
@@ -7466,17 +9727,226 @@
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "fov_cm": {
+                "type": "number"
+              },
+              "fov_height_cm": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "calibration": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "direct_radiance",
+                      "raw_counts"
+                    ]
+                  },
+                  "exposure_s": {
+                    "type": "number"
+                  },
+                  "binning": {
+                    "type": "number"
+                  },
+                  "f_stop": {
+                    "type": "number"
+                  },
+                  "efficiency": {
+                    "type": "number"
+                  },
+                  "dark_offset_counts": {
+                    "type": "number"
+                  },
+                  "binning_mode": {
+                    "type": "string",
+                    "enum": [
+                      "sum",
+                      "average"
+                    ]
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "emission_geometry": {
+                "type": "string"
+              },
+              "manual_background_radiance": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "clamp_negative_radiance": {
+                "type": "boolean"
+              },
+              "rois": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "is_background": {
+                      "type": "boolean"
+                    },
+                    "geometry": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "shape": {
+                          "type": "string",
+                          "enum": [
+                            "circle",
+                            "ellipse",
+                            "rect",
+                            "polygon"
+                          ]
+                        },
+                        "cx": {
+                          "type": "number"
+                        },
+                        "cy": {
+                          "type": "number"
+                        },
+                        "radius_px": {
+                          "type": "number"
+                        },
+                        "rx_px": {
+                          "type": "number"
+                        },
+                        "ry_px": {
+                          "type": "number"
+                        },
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "width": {
+                          "type": "number"
+                        },
+                        "height": {
+                          "type": "number"
+                        },
+                        "vertices": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "shape"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "geometry"
+                  ]
+                }
+              },
+              "voxel_size_um": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "threshold_method": {
+                "type": "string"
+              },
+              "manual_hu_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "exclude_voi_boundary_from_surface": {
+                "type": "boolean"
+              },
+              "bmd_phantom_points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "hu": {
+                      "type": "number"
+                    },
+                    "density_mg_ha_cm3": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "hu",
+                    "density_mg_ha_cm3"
+                  ]
+                }
+              },
+              "voxel_size_mm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "necrosis_threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "relative_necrosis_fraction": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7697,11 +10167,6 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -7712,20 +10177,14 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "assay"
-        ],
         "properties": {
           "assay": {
             "type": "string",
             "enum": [
-              "flim_decay",
               "flim_phasor",
+              "flim_decay",
               "smlm_dbscan",
-              "smlm_frc",
-              "contact_angle",
-              "microfluidic_droplets"
+              "smlm_frc"
             ]
           },
           "assetId": {
@@ -7734,23 +10193,17 @@
           "filePath": {
             "type": "string"
           },
-          "image": {
+          "decayStack": {
             "type": "array",
             "items": {
               "type": "number"
             }
           },
-          "points": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+          "timeBins": {
+            "type": "integer",
+            "minimum": 1
           },
-          "traces": {
+          "referenceDecay": {
             "type": "array",
             "items": {
               "type": "number"
@@ -7764,20 +10217,149 @@
             "type": "integer",
             "minimum": 1
           },
+          "timeNs": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "xNm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "yNm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "zNm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
           "params": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
+            "properties": {
+              "freq_mhz": {
+                "type": "number"
+              },
+              "harmonic": {
+                "type": "integer"
+              },
+              "dt_ns": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "reference_tau_ns": {
+                "type": "number"
+              },
+              "background_per_bin": {
+                "type": "number"
+              },
+              "min_photons": {
+                "type": "number"
+              },
+              "semicircle_tolerance": {
+                "type": "number"
+              },
+              "two_component_tau_ns": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "weighting": {
+                "type": "string"
+              },
+              "fit_start_idx": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "auto_trim_to_peak": {
+                "type": "boolean"
+              },
+              "non_negative_background": {
+                "type": "boolean"
+              },
+              "max_iterations": {
+                "type": "integer"
+              },
+              "convergence_tol": {
+                "type": "number"
+              },
+              "eps_nm": {
+                "type": "number"
+              },
+              "min_pts": {
+                "type": "integer"
+              },
+              "use_3d": {
+                "type": "boolean"
+              },
+              "pixel_size_nm": {
+                "type": "number"
+              },
+              "grid_size": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_grid_size": {
+                "type": "integer"
+              },
+              "threshold": {
+                "type": "number"
+              },
+              "seed": {
+                "type": "integer"
+              },
+              "num_splits": {
+                "type": "integer"
+              },
+              "smooth_curve": {
+                "type": "boolean"
+              },
+              "tukey_taper_fraction": {
+                "type": "number"
+              }
             }
           },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
+          },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "required": [
+          "assay"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -7998,11 +10580,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8013,7 +10590,6 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "tier": {
             "type": "string",
@@ -8022,21 +10598,31 @@
               "tier_b",
               "tier_a_tract",
               "tier_b_gpu_ort"
-            ]
+            ],
+            "description": "Optional filter for Tier A (built-in tract-onnx) or Tier B (opt-in GPU/ORT) templates."
           },
           "task": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional filter matching a ModelTask or decoderTask (e.g. spotiflow_2d, instanseg_2d, stardist_2d)."
           },
           "includeRuntimeReadiness": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Include Tier A/B runtime readiness summary (default true)."
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
           },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -8165,11 +10751,6 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
-      "defaults": {
-        "calibrationUnit": "um_per_px",
-        "palette": "okabe-ito"
-      },
       "exitMap": {
         "0": "ok",
         "1": "failed",
@@ -8180,28 +10761,132 @@
       },
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
           "modelId": {
-            "type": "string"
+            "type": "string",
+            "description": "Catalog model ID (or legacy alias such as microsam-vit-b-encoder-onnx)."
           },
           "manifest": {
             "type": "object",
             "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "license": {
+                "type": "string"
+              },
+              "spdxId": {
+                "type": "string"
+              },
+              "spdx_id": {
+                "type": "string"
+              },
+              "commercialSafe": {
+                "type": "boolean"
+              },
+              "commercial_safe": {
+                "type": "boolean"
+              },
+              "expectedSha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expected_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requiresUserWeights": {
+                "type": "boolean"
+              },
+              "requires_user_weights": {
+                "type": "boolean"
+              },
+              "sizeMb": {
+                "type": "number"
+              },
+              "size_mb": {
+                "type": "number"
+              },
+              "tier": {
+                "type": "string"
+              },
+              "runtime": {
+                "type": "string"
+              },
+              "decoderTask": {
+                "type": "string"
+              },
+              "decoder_task": {
+                "type": "string"
+              },
+              "exportRecipe": {
+                "type": "string"
+              },
+              "export_recipe": {
+                "type": "string"
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "trainingDatasets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "training_datasets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "citation": {
+                "type": "string"
+              },
+              "sourceUrl": {
+                "type": "string"
+              },
+              "source_url": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              }
+            },
+            "description": "Optional user-supplied BYO-ONNX manifest object to validate against the hardened firewall."
           },
           "allowTemplateDigest": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Permit expectedSha256=null on catalog templates with requiresUserWeights=true (default true for catalog lookup, false for user manifest audit)."
+          },
+          "allowDownsampledWsi": {
+            "type": "boolean",
+            "description": "Explicit opt-in required to run quantitative V2 analyses on >2x downsampled WSI (.svs) pyramid overviews."
           },
           "includePreviewPng": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional pixel preview flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           },
           "includeRawPixels": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Optional raw pixel output flag (HARD-BLOCKED under metrics_only_redaction & non-loopback airgapped_local_only)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",

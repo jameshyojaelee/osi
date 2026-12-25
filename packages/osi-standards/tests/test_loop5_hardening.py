@@ -104,10 +104,12 @@ def test_closed_design_boolean_rejection_calibration_source_and_atomic_non_symli
     with pytest.raises(ValueError, match="calibration.status='bound'"):
         validate_envelope(bad_bound_cal)
 
-    # Closed design.v1 checks
+    # Closed design.v1 checks (N >= 2 biological units per condition for inferential tests)
     base = [
         {"sampleId": "s1", "unitId": "u1", "condition": "ctrl", "role": "control_baseline"},
-        {"sampleId": "s2", "unitId": "u2", "condition": "drug", "role": "test"},
+        {"sampleId": "s2", "unitId": "u2", "condition": "ctrl", "role": "control_baseline"},
+        {"sampleId": "s3", "unitId": "u3", "condition": "drug", "role": "test"},
+        {"sampleId": "s4", "unitId": "u4", "condition": "drug", "role": "test"},
     ]
     valid = {
         "schemaVersion": "design.v1",
@@ -116,7 +118,7 @@ def test_closed_design_boolean_rejection_calibration_source_and_atomic_non_symli
         "source": "user_confirmed",
         "samples": base,
     }
-    assert check_design(valid, require_inferential=True)["nUnits"] == 2
+    assert check_design(valid, require_inferential=True)["nUnits"] == 4
 
     for bad_d, expected_code in [
         ({**valid, "schemaVersion": "design.v9"}, "INVALID_ARGUMENT"),
@@ -126,6 +128,7 @@ def test_closed_design_boolean_rejection_calibration_source_and_atomic_non_symli
         ({**valid, "samples": [base[0], {**base[1], "technicalRepOf": "s1"}]}, "INVALID_ARGUMENT"),
         ({**valid, "samples": [{**base[0], "role": "excluded"}]}, "INVALID_ARGUMENT"),
         ({**valid, "samples": [base[0]]}, "DESIGN_INSUFFICIENT_UNITS"),
+        ({**valid, "samples": [base[0], base[2]]}, "DESIGN_INSUFFICIENT_UNITS"),
     ]:
         with pytest.raises(SkillError) as exc_info:
             check_design(bad_d, require_inferential=(expected_code == "DESIGN_INSUFFICIENT_UNITS"))

@@ -226,10 +226,25 @@ function resolveWorkspaceFile(rawPath, fieldName, ctx) {
   if (typeof ctx?.host?.resolveWorkspacePath === 'function') {
     resolved = ctx.host.resolveWorkspacePath(rawPath);
   } else if (ctx?.workspaceRoot) {
-    const canonicalRoot = fs.realpathSync(path.resolve(ctx.workspaceRoot));
-    const candidate = path.isAbsolute(rawPath)
-      ? path.resolve(rawPath)
-      : path.resolve(canonicalRoot, rawPath);
+    const rawRoot = path.resolve(ctx.workspaceRoot);
+    const canonicalRoot = fs.realpathSync(rawRoot);
+    let candidate;
+    if (path.isAbsolute(rawPath)) {
+      const absTarget = path.resolve(rawPath);
+      const relCanon = path.relative(canonicalRoot, absTarget);
+      if (relCanon !== '' && !relCanon.startsWith('..') && !path.isAbsolute(relCanon)) {
+        candidate = absTarget;
+      } else {
+        const relRaw = path.relative(rawRoot, absTarget);
+        if (relRaw !== '' && !relRaw.startsWith('..') && !path.isAbsolute(relRaw)) {
+          candidate = path.resolve(canonicalRoot, relRaw);
+        } else {
+          throw new MicroAppAdapterError('PATH_TRAVERSAL', `${fieldName} escapes configured workspaceRoot`);
+        }
+      }
+    } else {
+      candidate = path.resolve(canonicalRoot, rawPath);
+    }
     const rel = path.relative(canonicalRoot, candidate);
     if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
       throw new MicroAppAdapterError('PATH_TRAVERSAL', `${fieldName} escapes configured workspaceRoot`);
@@ -313,6 +328,37 @@ function parseStrictNumber(rawCell) {
   return Number.isFinite(num) ? num : null;
 }
 
+function parseCsvRow(line) {
+  const cols = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"' && cur === '') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cols.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (inQuotes) {
+    throw new MicroAppAdapterError('INVALID_ARGUMENT', 'Unterminated quoted CSV field');
+  }
+  cols.push(cur);
+  return cols;
+}
+
 function parseSeries(resolvedPath, rawText) {
   if (resolvedPath.toLowerCase().endsWith('.csv')) {
     const rawLines = rawText.split(/\r?\n/);
@@ -325,7 +371,7 @@ function parseSeries(resolvedPath, rawText) {
     const points = [];
     for (let rowIdx = 0; rowIdx < nonEmptyRows.length; rowIdx += 1) {
       const { lineNo, line } = nonEmptyRows[rowIdx];
-      const cols = line.split(',');
+      const cols = parseCsvRow(line);
       if (cols.length !== 2) {
         throw new MicroAppAdapterError(
           'INVALID_ARGUMENT',
@@ -387,10 +433,41 @@ function validateConfirmedDesignRef(designRefPath, ctx) {
       'designRef must reference a design.v1 document with source === "user_confirmed"',
     );
   }
+  if (typeof doc.experimentalUnit !== 'string' || !doc.experimentalUnit.trim()) {
+    throw new MicroAppAdapterError('INVALID_ARGUMENT', 'design.v1 requires non-empty experimentalUnit');
+  }
+  if (doc.unitVsCondition !== 'nested' && doc.unitVsCondition !== 'crossed') {
+    throw new MicroAppAdapterError('INVALID_ARGUMENT', 'design.v1 unitVsCondition must be nested or crossed');
+  }
+  if (!Array.isArray(doc.samples) || doc.samples.length === 0) {
+    throw new MicroAppAdapterError('INVALID_ARGUMENT', 'design.v1 requires a non-empty samples array');
+  }
+  const seenUnits = new Map();
+  for (const s of doc.samples) {
+    if (
+      !isPlainObject(s) ||
+      typeof s.sampleId !== 'string' || !s.sampleId.trim() ||
+      typeof s.unitId !== 'string' || !s.unitId.trim() ||
+      typeof s.condition !== 'string' || !s.condition.trim()
+    ) {
+      throw new MicroAppAdapterError('INVALID_ARGUMENT', 'design.v1 samples require sampleId, unitId, and condition');
+    }
+    if (s.role !== 'excluded' && !s.exclusionReason && doc.unitVsCondition === 'nested') {
+      const prev = seenUnits.get(s.unitId);
+      if (prev !== undefined && prev !== s.condition) {
+        throw new MicroAppAdapterError('DESIGN_CROSSED_CONFLICT', 'Nested unit appears in multiple conditions');
+      }
+      seenUnits.set(s.unitId, s.condition);
+    }
+  }
 }
 
 function summarizeSeries(points) {
-  const round6 = (v) => (v === null ? null : Math.round(v * 1e6) / 1e6);
+  const round6 = (v) => {
+    if (v === null || !Number.isFinite(v)) return null;
+    const scaled = v * 1e6;
+    return Number.isFinite(scaled) ? Math.round(scaled) / 1e6 : v;
+  };
   const n = points.length;
   if (n === 0) {
     return { n_points: 0, mean_y: null, sd_y: null, cv_percent: null };
@@ -398,9 +475,18 @@ function summarizeSeries(points) {
   if (n === 1) {
     return { n_points: 1, mean_y: round6(points[0].y), sd_y: null, cv_percent: null };
   }
-  const meanY = points.reduce((acc, pt) => acc + pt.y, 0) / n;
-  const variance = points.reduce((acc, pt) => acc + (pt.y - meanY) ** 2, 0) / (n - 1);
-  const sdY = Math.sqrt(variance);
+  // Overflow-safe scaled mean & sample SD (handles extreme magnitudes like 1e200 without Infinity).
+  const maxAbs = points.reduce((m, pt) => Math.max(m, Math.abs(pt.y)), 0);
+  if (maxAbs === 0) {
+    return { n_points: n, mean_y: 0, sd_y: 0, cv_percent: null };
+  }
+  const scaledMean = points.reduce((acc, pt) => acc + pt.y / maxAbs, 0) / n;
+  const meanY = scaledMean * maxAbs;
+  const scaledSumSq = points.reduce((acc, pt) => {
+    const d = pt.y / maxAbs - scaledMean;
+    return acc + d * d;
+  }, 0);
+  const sdY = Math.sqrt(scaledSumSq / (n - 1)) * maxAbs;
   const cvPercent = meanY !== 0 ? (sdY / Math.abs(meanY)) * 100 : null;
   return {
     n_points: n,

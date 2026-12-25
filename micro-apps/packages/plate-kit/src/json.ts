@@ -1,10 +1,22 @@
 import type { PlateDocument } from './schema.ts';
 import { assertPlate, PlateError } from './validate.ts';
 
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function assertValidUnicodeString(text: string): void {
+  if (LONE_SURROGATE_RE.test(text)) {
+    throw new TypeError('canonicalJson does not permit lone UTF-16 surrogates');
+  }
+}
+
 function canonicalize(value: unknown, seen: Set<object>): string {
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new TypeError('JSON has no NaN or infinity');
     return Object.is(value, -0) ? '0' : JSON.stringify(value);
+  }
+  if (typeof value === 'string') {
+    assertValidUnicodeString(value);
+    return JSON.stringify(value);
   }
   if (value === null || typeof value !== 'object') {
     const text = JSON.stringify(value);
@@ -22,6 +34,7 @@ function canonicalize(value: unknown, seen: Set<object>): string {
       throw new TypeError('canonicalJson accepts only plain objects, arrays, and JSON primitives');
     }
     const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+    for (const [k] of entries) assertValidUnicodeString(k);
     entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalize(v, seen)}`).join(',')}}`;
   } finally {

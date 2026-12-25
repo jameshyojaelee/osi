@@ -17,6 +17,7 @@ import itertools
 import math
 import os
 import secrets
+import stat
 import sys
 import textwrap
 from pathlib import Path
@@ -653,15 +654,24 @@ def _atomic_write_file(path: str, payload: bytes, mode: int = 0o600) -> None:
     parent = os.path.dirname(target)
     os.makedirs(parent, exist_ok=True)
     _reject_symlink_ancestors(parent)
+    if os.path.lexists(target):
+        st_target = os.lstat(target)
+        if stat.S_ISLNK(st_target.st_mode) or not stat.S_ISREG(st_target.st_mode):
+            raise ValueError(f"refusing to overwrite non-regular/symlink figure output: {os.path.basename(target)}")
     tmp_path = os.path.join(parent, f".{os.path.basename(target)}.tmp.{os.getpid()}.{secrets.token_hex(6)}")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, mode)
     try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as fh:
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
-        if os.path.islink(target):
-            raise ValueError(f"refusing to overwrite symlink figure output: {os.path.basename(target)}")
+        if os.path.lexists(target):
+            st_target = os.lstat(target)
+            if stat.S_ISLNK(st_target.st_mode) or not stat.S_ISREG(st_target.st_mode):
+                raise ValueError(f"refusing to overwrite non-regular/symlink figure output: {os.path.basename(target)}")
         os.replace(tmp_path, target)
     except BaseException:
         try:

@@ -4,10 +4,16 @@ use serde_value::Value;
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+/// RFC 8785 / IEEE-754 exact safe integer bound (`±(2^53 - 1)`).
+const MAX_SAFE_INT_I64: i64 = 9_007_199_254_740_991;
+const MAX_SAFE_INT_U64: u64 = 9_007_199_254_740_991;
+
 fn finite(v: &Value) -> bool {
     match v {
         Value::F32(f) => f.is_finite(),
         Value::F64(f) => f.is_finite(),
+        Value::I64(n) => (-MAX_SAFE_INT_I64..=MAX_SAFE_INT_I64).contains(n),
+        Value::U64(n) => *n <= MAX_SAFE_INT_U64,
         Value::Seq(a) => a.iter().all(finite),
         Value::Map(o) => o.iter().all(|(k, v)| finite(k) && finite(v)),
         Value::Option(Some(v)) | Value::Newtype(v) => finite(v),

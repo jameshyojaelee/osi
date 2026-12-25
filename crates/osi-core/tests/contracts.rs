@@ -96,12 +96,34 @@ fn design() -> Value {
 #[test]
 fn experimental_units_gate() {
     let mut v = design();
+    // Single-condition / N=1 design is allowed descriptively (inferential=false) with biological_n == 1,
+    // and refused for inferential comparison (no N=1 pseudoreplication).
     assert_eq!(
-        validate_design(&v, true)
+        validate_design(&v, false)
             .unwrap()
             .biological_n(None)
             .unwrap(),
         1
+    );
+    assert!(validate_design(&v, true).is_err());
+    // Confirmed 2x2 design passes inferential validation with technical replicates collapsed.
+    let confirmed_2x2 = json!({
+        "schemaVersion":"design.v1","experimentalUnit":"donor","unitVsCondition":"nested","source":"user_confirmed",
+        "samples":[
+            {"sampleId":"a","unitId":"X1","condition":"A","role":"test"},
+            {"sampleId":"b","unitId":"X1","condition":"A","role":"test","technicalRepOf":"a"},
+            {"sampleId":"c","unitId":"X2","condition":"A","role":"test"},
+            {"sampleId":"d","unitId":"Y1","condition":"B","role":"control_baseline"},
+            {"sampleId":"e","unitId":"Y2","condition":"B","role":"control_baseline"},
+            {"sampleId":"f","unitId":"Z","condition":"A","role":"excluded"}
+        ]
+    });
+    assert_eq!(
+        validate_design(&confirmed_2x2, true)
+            .unwrap()
+            .biological_n(None)
+            .unwrap(),
+        4
     );
     v["source"] = json!("inferred_from_filename");
     assert!(validate_design(&v, false).is_ok());

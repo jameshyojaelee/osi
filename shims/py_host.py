@@ -45,10 +45,16 @@ PATH_ARG_KEYS = (
     "dir",
     "config",
     "export",
+    "export_dir",
+    "image",
+    "compare",
+    "sheet",
     "image_path",
     "folder_path",
     "sample_sheet",
 )
+
+MULTI_ARITY_LIST_KEYS = ("region",)
 
 ABS_PATH_SUBSTR_RE = re.compile(
     r"(?:^|(?<=[\s\"':=]))/(?:Users|home|var|tmp|private|opt|etc)/[^\s\"']+"
@@ -146,9 +152,17 @@ def resolve_workspace_path(target_path: str, workspace_root: Optional[str]) -> s
     if not workspace_root:
         return os.path.abspath(target_path)
 
-    canonical_root = os.path.realpath(os.path.abspath(workspace_root))
+    raw_root = os.path.abspath(workspace_root)
+    canonical_root = os.path.realpath(raw_root)
     if os.path.isabs(target_path):
-        candidate = os.path.abspath(target_path)
+        abs_target = os.path.abspath(target_path)
+        if _is_path_inside(canonical_root, abs_target):
+            candidate = abs_target
+        elif _is_path_inside(raw_root, abs_target):
+            rel_from_raw = os.path.relpath(abs_target, raw_root)
+            candidate = canonical_root if rel_from_raw == "." else os.path.abspath(os.path.join(canonical_root, rel_from_raw))
+        else:
+            raise HostError(-32003, "PATH_TRAVERSAL", "Path escapes configured workspace root")
     else:
         candidate = os.path.abspath(os.path.join(canonical_root, target_path))
 
@@ -819,6 +833,14 @@ class PyWorkerHost:
                     for item in val:
                         if isinstance(item, str):
                             resolve_workspace_path(item, root)
+        for key, val in args.items():
+            if key in PATH_ARG_KEYS or key.endswith(("_path", "_dir")):
+                if isinstance(val, str):
+                    resolve_workspace_path(val, root)
+                elif isinstance(val, list):
+                    for item in val:
+                        if isinstance(item, str):
+                            resolve_workspace_path(item, root)
         for list_key in ("files", "paths"):
             if list_key in args and isinstance(args[list_key], list):
                 for item in args[list_key]:
@@ -832,7 +854,18 @@ class PyWorkerHost:
     ) -> Tuple[List[str], Optional[str]]:
         cli_args: List[str] = []
         resolved_outdir: Optional[str] = None
-        path_flags = {"--outdir", "--export", "--config", "--input", "--output", "--sample-sheet"}
+        path_flags = {
+            "--outdir",
+            "--export",
+            "--export-dir",
+            "--config",
+            "--input",
+            "--output",
+            "--sample-sheet",
+            "--image",
+            "--compare",
+            "--sheet",
+        }
 
         if "argv" in args and args["argv"] is not None:
             raw_argv = args["argv"]
@@ -904,14 +937,27 @@ class PyWorkerHost:
                 if val:
                     cli_args.append(flag)
             elif isinstance(val, list):
-                for item in val:
-                    s_item = str(item)
-                    if key in PATH_ARG_KEYS or key in ("files",):
-                        s_item = resolve_workspace_path(s_item, effective_root) if effective_root else os.path.abspath(s_item)
-                    cli_args.extend([flag, s_item])
+                is_path_key = key in PATH_ARG_KEYS or key in ("files",) or key.endswith(("_path", "_dir"))
+                resolved_items = [
+                    (
+                        resolve_workspace_path(str(item), effective_root)
+                        if effective_root
+                        else os.path.abspath(str(item))
+                    )
+                    if is_path_key
+                    else str(item)
+                    for item in val
+                ]
+                if key in MULTI_ARITY_LIST_KEYS:
+                    if resolved_items:
+                        cli_args.append(flag)
+                        cli_args.extend(resolved_items)
+                else:
+                    for s_item in resolved_items:
+                        cli_args.extend([flag, s_item])
             else:
                 s_val = str(val)
-                if key in PATH_ARG_KEYS:
+                if key in PATH_ARG_KEYS or key.endswith(("_path", "_dir")):
                     s_val = resolve_workspace_path(s_val, effective_root) if effective_root else os.path.abspath(s_val)
                     if key == "outdir":
                         resolved_outdir = s_val
@@ -1190,6 +1236,17 @@ class PyWorkerHost:
             exc = error_holder["exc"]
             if isinstance(exc, HostError):
                 raise exc
+            structured_code = getattr(exc, "error_code", None)
+            if isinstance(structured_code, str) and structured_code:
+                rpc_code = getattr(exc, "rpc_code", -32000)
+                if not isinstance(rpc_code, int):
+                    rpc_code = -32000
+                raise HostError(
+                    rpc_code,
+                    structured_code,
+                    str(exc),
+                    executed=bool(getattr(exc, "executed", False)),
+                ) from exc
             raise HostError(
                 -32000,
                 "SUBPROCESS_ERROR",

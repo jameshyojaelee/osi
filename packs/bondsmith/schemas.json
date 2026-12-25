@@ -35,23 +35,24 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
-          "smiles": {
+          "molblock": {
+            "description": "Optional V2000/V3000 molblock (used if smiles omitted)",
             "type": "string"
           },
-          "molblock": {
+          "smiles": {
+            "description": "SMILES string to analyze",
             "type": "string"
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -388,39 +389,43 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": false,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "smiles"
-        ],
         "properties": {
-          "smiles": {
-            "type": "string",
-            "minLength": 1
-          },
-          "x": {
-            "type": "number"
-          },
-          "y": {
-            "type": "number"
-          },
-          "label": {
+          "color": {
+            "description": "Optional hex highlight color (e.g. #c81e32)",
             "type": "string"
           },
-          "color": {
+          "label": {
+            "description": "Optional caption/compound label (supports **bold**, _2, ^+, {#hex|text})",
+            "type": "string"
+          },
+          "smiles": {
+            "description": "SMILES string of the molecule to add",
             "type": "string"
           },
           "style_id": {
+            "description": "Optional canonical style id (acs_journal_14_4pt, rsc_journal_12_2pt, wiley_angewandte, nature_research, slide_16_9_hd)",
             "type": "string"
+          },
+          "x": {
+            "description": "Optional X placement coordinate in pt",
+            "type": "number"
+          },
+          "y": {
+            "description": "Optional Y placement coordinate in pt",
+            "type": "number"
           }
-        }
+        },
+        "required": [
+          "smiles"
+        ],
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -533,16 +538,402 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
+          "caption": {
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "callout_box": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "corner_radius_pt": {
+                      "type": "number"
+                    },
+                    "fill_hex": {
+                      "type": "string"
+                    },
+                    "stroke_hex": {
+                      "type": "string"
+                    },
+                    "stroke_width_pt": {
+                      "type": "number"
+                    },
+                    "top_badge": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "header": {
+                  "type": "string"
+                },
+                "header_fill_hex": {
+                  "type": "string"
+                },
+                "rows": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "item_gap_pt": {
+                        "type": "number"
+                      },
+                      "items": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "above": {
+                              "type": "string"
+                            },
+                            "badges": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "atom_index": {
+                                    "type": "integer"
+                                  },
+                                  "fill_hex": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "label_color_hex": {
+                                    "type": "string"
+                                  },
+                                  "radius_pt": {
+                                    "type": "number"
+                                  },
+                                  "stroke_hex": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "atom_index",
+                                  "fill_hex"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "below": {
+                              "type": "string"
+                            },
+                            "bg_fill_hex": {
+                              "type": "string"
+                            },
+                            "bold_bonds": {
+                              "items": {
+                                "type": "integer"
+                              },
+                              "type": "array"
+                            },
+                            "color": {
+                              "type": "string"
+                            },
+                            "control_dy_pt": {
+                              "type": "number"
+                            },
+                            "fill_hex": {
+                              "type": "string"
+                            },
+                            "font_size_pt": {
+                              "type": "number"
+                            },
+                            "highlight_atoms": {
+                              "items": {
+                                "type": "integer"
+                              },
+                              "type": "array"
+                            },
+                            "highlight_color": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "length_pt": {
+                              "type": "number"
+                            },
+                            "markup": {
+                              "type": "string"
+                            },
+                            "padding_pt": {
+                              "type": "number"
+                            },
+                            "radicals": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "angle_deg": {
+                                    "type": "number"
+                                  },
+                                  "atom_index": {
+                                    "type": "integer"
+                                  },
+                                  "color_hex": {
+                                    "type": "string"
+                                  },
+                                  "show_electron": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "atom_index"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "ring_fills": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "atom_indices": {
+                                    "items": {
+                                      "type": "integer"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "fill_hex": {
+                                    "type": "string"
+                                  },
+                                  "opacity": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "atom_indices",
+                                  "fill_hex"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "scale": {
+                              "type": "number"
+                            },
+                            "smiles": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "enum": [
+                                "molecule",
+                                "arrow",
+                                "stamp",
+                                "text"
+                              ],
+                              "type": "string"
+                            },
+                            "width_pt": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "item_gap_pt": {
+                  "type": "number"
+                },
+                "items": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "above": {
+                        "type": "string"
+                      },
+                      "badges": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "atom_index": {
+                              "type": "integer"
+                            },
+                            "fill_hex": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "label_color_hex": {
+                              "type": "string"
+                            },
+                            "radius_pt": {
+                              "type": "number"
+                            },
+                            "stroke_hex": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "atom_index",
+                            "fill_hex"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "below": {
+                        "type": "string"
+                      },
+                      "bg_fill_hex": {
+                        "type": "string"
+                      },
+                      "bold_bonds": {
+                        "items": {
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      },
+                      "color": {
+                        "type": "string"
+                      },
+                      "control_dy_pt": {
+                        "type": "number"
+                      },
+                      "fill_hex": {
+                        "type": "string"
+                      },
+                      "font_size_pt": {
+                        "type": "number"
+                      },
+                      "highlight_atoms": {
+                        "items": {
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      },
+                      "highlight_color": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "length_pt": {
+                        "type": "number"
+                      },
+                      "markup": {
+                        "type": "string"
+                      },
+                      "padding_pt": {
+                        "type": "number"
+                      },
+                      "radicals": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "angle_deg": {
+                              "type": "number"
+                            },
+                            "atom_index": {
+                              "type": "integer"
+                            },
+                            "color_hex": {
+                              "type": "string"
+                            },
+                            "show_electron": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "atom_index"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "ring_fills": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "atom_indices": {
+                              "items": {
+                                "type": "integer"
+                              },
+                              "type": "array"
+                            },
+                            "fill_hex": {
+                              "type": "string"
+                            },
+                            "opacity": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "atom_indices",
+                            "fill_hex"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "scale": {
+                        "type": "number"
+                      },
+                      "smiles": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "molecule",
+                          "arrow",
+                          "stamp",
+                          "text"
+                        ],
+                        "type": "string"
+                      },
+                      "width_pt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "style_id": {
             "type": "string"
           },
@@ -551,31 +942,9 @@
           },
           "title_bar_fill_hex": {
             "type": "string"
-          },
-          "caption": {
-            "type": "string"
-          },
-          "panels": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
-          "rows": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -659,113 +1028,275 @@
       "effect": "write",
       "batchMode": "single",
       "replaysNative": false,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
-          "style_id": {
-            "type": "string"
+          "add_arrows": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "type": "string"
+                },
+                "below": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string"
+                },
+                "control": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                },
+                "end": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "start": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "add_callout_box": {
+            "additionalProperties": false,
+            "properties": {
+              "corner_radius_pt": {
+                "type": "number"
+              },
+              "fill_hex": {
+                "type": "string"
+              },
+              "stroke_hex": {
+                "type": "string"
+              },
+              "stroke_width_pt": {
+                "type": "number"
+              },
+              "top_badge": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "add_stamps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "type": "string"
+                },
+                "fill_hex": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "scale": {
+                  "type": "number"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "add_text_boxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "align": {
+                  "type": "string"
+                },
+                "bg_fill_hex": {
+                  "type": "string"
+                },
+                "font_size_pt": {
+                  "type": "number"
+                },
+                "markup": {
+                  "type": "string"
+                },
+                "padding_pt": {
+                  "type": "number"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "markup"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "align_components_horizontal_gap_pt": {
+            "type": "number"
+          },
+          "badges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "atom_index": {
+                  "type": "integer"
+                },
+                "fill_hex": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "label_color_hex": {
+                  "type": "string"
+                },
+                "radius_pt": {
+                  "type": "number"
+                },
+                "stroke_hex": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "atom_index",
+                "fill_hex"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bold_bond_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "dashed_bond_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
           },
           "highlight_atom_indices": {
-            "type": "array",
             "items": {
               "type": "integer"
-            }
-          },
-          "highlight_elements": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
+            },
+            "type": "array"
           },
           "highlight_bond_indices": {
-            "type": "array",
             "items": {
               "type": "integer"
-            }
+            },
+            "type": "array"
           },
           "highlight_color": {
             "type": "string"
           },
-          "bold_bond_indices": {
-            "type": "array",
+          "highlight_elements": {
             "items": {
-              "type": "integer"
-            }
-          },
-          "dashed_bond_indices": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
-          },
-          "badges": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+              "type": "string"
+            },
+            "type": "array"
           },
           "ring_fills": {
-            "type": "array",
             "items": {
-              "type": "object",
               "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+              "properties": {
+                "atom_indices": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "fill_hex": {
+                  "type": "string"
+                },
+                "opacity": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "atom_indices",
+                "fill_hex"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
-          "add_text_boxes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
-          "add_arrows": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
-          "add_stamps": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
-          },
-          "add_callout_box": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
-          },
-          "align_components_horizontal_gap_pt": {
-            "type": "number"
+          "style_id": {
+            "type": "string"
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -931,21 +1462,27 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "format"
-        ],
         "properties": {
+          "chemfig_standalone": {
+            "description": "For chemfig LaTeX export: emit a complete compilable standalone document (default false)",
+            "type": "boolean"
+          },
+          "compound_id": {
+            "description": "Explicit compound ID to export when study_path contains multiple compounds",
+            "type": "string"
+          },
+          "emit_osi_sidecar": {
+            "description": "When exporting SVG to output_path, also write a <stem>.osi-molecule.json OSI v2 sidecar (default false)",
+            "type": "boolean"
+          },
           "format": {
-            "type": "string",
             "enum": [
               "svg",
               "pdf",
@@ -955,35 +1492,130 @@
               "mol_v2000",
               "mol_v3000",
               "sdf",
-              "xyz"
-            ]
+              "xyz",
+              "chemfig",
+              "tikz",
+              "nmredata_sdf"
+            ],
+            "type": "string"
+          },
+          "include_hydrogens": {
+            "description": "For XYZ 3D conformer export: sprout explicit 3D implicit hydrogens (default true)",
+            "type": "boolean"
+          },
+          "output_path": {
+            "description": "Optional destination path (extension must match format: .svg, .pdf, .png, .cdx, .cdxml, .mol, .sdf, .xyz, or .tex)",
+            "type": "string"
+          },
+          "overwrite": {
+            "description": "Explicitly allow overwriting an existing file at output_path (default false)",
+            "type": "boolean"
+          },
+          "scene": {
+            "description": "Optional explicit SceneGraph JSON",
+            "properties": {
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "additionalProperties": false
+          },
+          "scene_json": {
+            "description": "Optional alias for explicit SceneGraph JSON",
+            "properties": {
+              "arrows": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "additionalProperties": false
+          },
+          "study_path": {
+            "description": "Optional path to .chem or .chemz file",
+            "type": "string"
           },
           "style_id": {
             "type": "string"
           },
-          "study_path": {
-            "type": "string"
-          },
-          "output_path": {
-            "type": "string"
-          },
-          "overwrite": {
-            "type": "boolean"
-          },
           "title": {
+            "description": "Optional record title for SDF, NMReData SDF, or XYZ chemical exports",
             "type": "string"
-          },
-          "include_hydrogens": {
-            "type": "boolean"
-          },
-          "scene": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
           }
-        }
+        },
+        "required": [
+          "format"
+        ],
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -1213,28 +1845,39 @@
       "effect": "compute",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "bruker_path"
-        ],
         "properties": {
+          "assay_id": {
+            "description": "Optional OSI v2 assay identifier echoed for cross-app SigCurve joins",
+            "type": "string"
+          },
+          "batch_id": {
+            "description": "Optional OSI v2 synthesis batch identifier echoed for cross-app joins",
+            "type": "string"
+          },
           "bruker_path": {
-            "type": "string",
-            "minLength": 1
+            "description": "Optional filesystem path to Bruker 1D experiment folder containing fid and acqus (omit or pass \"live\" to analyze the live desktop NMR spectrum)",
+            "type": "string"
+          },
+          "compound_id": {
+            "description": "Optional OSI v2 compound identifier echoed for cross-app SigCurve joins",
+            "type": "string"
           },
           "max_peaks": {
-            "type": "integer",
-            "minimum": 1
+            "description": "Maximum peaks to return (default 50)",
+            "type": "integer"
           }
-        }
+        },
+        "type": "object",
+        "required": [
+          "bruker_path"
+        ]
       },
       "outputSchema": {
         "type": "object",
@@ -1540,54 +2183,74 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "smiles"
-        ],
         "properties": {
-          "smiles": {
-            "type": "string",
-            "minLength": 1
+          "bruker_path": {
+            "description": "Optional Bruker 1D folder to process & pick peaks from",
+            "type": "string"
           },
           "nucleus": {
-            "type": "string"
-          },
-          "solvent": {
-            "type": "string"
-          },
-          "bruker_path": {
+            "description": "1H or 13C (inferred from Bruker folder if omitted)",
             "type": "string"
           },
           "peaks": {
-            "type": "array",
+            "description": "Peak list (NmrPeak objects with {ppm, rel_intensity, polarity, multiplicity, integral, j_hz, ppm_range}; bare numeric ppm values also accepted)",
             "items": {
-              "type": "object",
               "additionalProperties": false,
-              "required": [
-                "ppm"
-              ],
               "properties": {
-                "ppm": {
+                "integral": {
                   "type": "number"
                 },
-                "rel_intensity": {
-                  "type": "number"
+                "j_hz": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "multiplicity": {
+                  "type": "string"
                 },
                 "polarity": {
                   "type": "string"
+                },
+                "ppm": {
+                  "type": "number"
+                },
+                "ppm_range": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "rel_intensity": {
+                  "type": "number"
                 }
-              }
-            }
+              },
+              "required": [
+                "ppm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "smiles": {
+            "type": "string"
+          },
+          "solvent": {
+            "description": "Solvent name (e.g. CDCl3, DMSO-d6, D2O, CD3OD)",
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "smiles"
+        ],
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -1749,88 +2412,93 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "smiles",
-          "compound_name"
-        ],
         "properties": {
-          "smiles": {
-            "type": "string",
-            "minLength": 1
+          "appearance": {
+            "type": "string"
+          },
+          "bruker_path": {
+            "description": "Optional Bruker 1D folder to extract clustered multiplets from when `peaks` is omitted",
+            "type": "string"
           },
           "compound_name": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "journal": {
-            "type": "string",
             "enum": [
               "acs",
               "rsc",
               "nature"
-            ]
+            ],
+            "type": "string"
           },
           "nucleus": {
+            "type": "string"
+          },
+          "peaks": {
+            "description": "Peak list (NmrPeak objects with {ppm, rel_intensity, polarity, multiplicity, integral, j_hz, ppm_range}; bare numeric ppm values also accepted)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "integral": {
+                  "type": "number"
+                },
+                "j_hz": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "multiplicity": {
+                  "type": "string"
+                },
+                "polarity": {
+                  "type": "string"
+                },
+                "ppm": {
+                  "type": "number"
+                },
+                "ppm_range": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "rel_intensity": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ppm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "smiles": {
+            "type": "string"
+          },
+          "solvent": {
             "type": "string"
           },
           "spectrometer_mhz": {
             "type": "number"
           },
-          "solvent": {
-            "type": "string"
-          },
-          "bruker_path": {
-            "type": "string"
-          },
-          "peaks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "ppm"
-              ],
-              "properties": {
-                "ppm": {
-                  "type": "number"
-                },
-                "multiplicity": {
-                  "type": "string"
-                },
-                "integral": {
-                  "type": "number"
-                },
-                "j_hz": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  }
-                },
-                "ppm_range": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  }
-                }
-              }
-            }
-          },
           "yield_text": {
             "type": "string"
-          },
-          "appearance": {
-            "type": "string"
           }
-        }
+        },
+        "required": [
+          "smiles",
+          "compound_name"
+        ],
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -1964,24 +2632,31 @@
       "effect": "read",
       "batchMode": "per_file",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
+        "properties": {
+          "include_compounds": {
+            "description": "When connected to the live desktop bridge, also fetch the study-level compound list (default false)",
+            "type": "boolean"
+          },
+          "include_spectra_summary": {
+            "description": "When connected to the live desktop bridge, also fetch the study-level multi-spectrum summary (default false)",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Optional path to .chemz archive or .chem directory",
+            "type": "string"
+          }
+        },
+        "type": "object",
         "required": [
           "path"
-        ],
-        "properties": {
-          "path": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
+        ]
       },
       "outputSchema": {
         "type": "object",
@@ -2071,29 +2746,27 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum matches to return (default 8, max 25)",
+            "type": "integer"
+          },
+          "query": {
+            "description": "Reagent name, abbreviation, alias, formula, or role (e.g. HATU, Pd(PPh3)4, 4CzIPN, Dess-Martin, K2CO3, photocatalyst)",
+            "type": "string"
+          }
+        },
         "required": [
           "query"
         ],
-        "properties": {
-          "query": {
-            "type": "string",
-            "minLength": 1
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 25
-          }
-        }
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -2151,23 +2824,24 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
-          "smiles": {
+          "scene_json": {
+            "description": "Optional serialized BondSmith SceneGraph JSON string to validate (omit both `smiles` and `scene_json` to validate the live open canvas)",
             "type": "string"
           },
-          "scene_json": {
+          "smiles": {
+            "description": "Optional SMILES string to validate",
             "type": "string"
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -2305,35 +2979,83 @@
       "effect": "read",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
-          "query": {
-            "type": "string"
-          },
           "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 25
+            "description": "Maximum ranked curated alternatives to return (default 8, max 25)",
+            "type": "integer"
           },
-          "smiles": {
+          "query": {
+            "description": "Chemical name, synonym, abbreviation, systematic IUPAC name, or CAS Registry Number (e.g. \"50-78-2\", \"aspirin\", \"4-bromophenol\")",
             "type": "string"
           },
           "scene_json": {
+            "description": "Optional BondSmith SceneGraph JSON object for structure-to-name lookup when `query` is omitted",
+            "properties": {
+              "arrows": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
+              }
+            },
             "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+            "additionalProperties": false
+          },
+          "smiles": {
+            "description": "Optional SMILES string for structure-to-name lookup when `query` is omitted",
+            "type": "string"
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -2455,35 +3177,84 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
-          "smiles": {
-            "type": "string"
-          },
-          "scene_json": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
-          },
           "nucleus": {
-            "type": "string",
+            "description": "Nucleus to predict: \"1H\", \"13C\", or \"both\" (default \"both\")",
             "enum": [
               "1H",
               "13C",
               "both"
-            ]
+            ],
+            "type": "string"
+          },
+          "scene_json": {
+            "description": "Optional BondSmith SceneGraph JSON object; falls back to the active live canvas when both `smiles` and `scene_json` are omitted",
+            "properties": {
+              "arrows": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "additionalProperties": false
+          },
+          "smiles": {
+            "description": "Optional SMILES string to predict NMR shifts for",
+            "type": "string"
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -2588,54 +3359,151 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "smiles"
-        ],
         "properties": {
-          "smiles": {
-            "type": "string",
-            "minLength": 1
-          },
-          "scene_json": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
-          },
           "bruker_path": {
+            "description": "Optional Bruker 1D experiment folder path containing fid and acqus",
             "type": "string"
           },
+          "is_dept135": {
+            "description": "Optional flag indicating DEPT-135 phase-edited 13C multiplets (inferred from Bruker/live spectrum if omitted)",
+            "type": "boolean"
+          },
           "multiplets": {
-            "type": "array",
+            "description": "Optional experimental multiplets (objects with {ppm or ppm_center, ppm_high, ppm_low, rel_intensity, multiplicity, integral or normalized_h, polarity, j_hz, ppm_range}; bare numeric ppm values also accepted)",
             "items": {
-              "type": "object",
               "additionalProperties": false,
-              "patternProperties": {
-                "^.+$": {}
-              }
-            }
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "integral": {
+                  "type": "number"
+                },
+                "j_hz": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "multiplicity": {
+                  "type": "string"
+                },
+                "normalized_h": {
+                  "type": "number"
+                },
+                "polarity": {
+                  "type": "string"
+                },
+                "ppm": {
+                  "type": "number"
+                },
+                "ppm_center": {
+                  "type": "number"
+                },
+                "ppm_high": {
+                  "description": "Optional downfield multiplet boundary in ppm",
+                  "type": "number"
+                },
+                "ppm_low": {
+                  "description": "Optional upfield multiplet boundary in ppm",
+                  "type": "number"
+                },
+                "ppm_range": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "raw_area": {
+                  "type": "number"
+                },
+                "rel_intensity": {
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "nucleus": {
-            "type": "string",
+            "description": "Observed nucleus: \"1H\" or \"13C\" (inferred from Bruker/live spectrum if omitted, else \"1H\")",
             "enum": [
               "1H",
               "13C"
-            ]
+            ],
+            "type": "string"
           },
-          "is_dept135": {
-            "type": "boolean"
+          "scene_json": {
+            "description": "Optional BondSmith SceneGraph JSON object; falls back to active live canvas if omitted",
+            "properties": {
+              "arrows": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "additionalProperties": false
+          },
+          "smiles": {
+            "description": "Optional SMILES string of the target structure",
+            "type": "string"
           }
-        }
+        },
+        "type": "object",
+        "required": [
+          "smiles"
+        ]
       },
       "outputSchema": {
         "type": "object",
@@ -2737,32 +3605,16 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
-        "required": [
-          "smiles"
-        ],
         "properties": {
-          "smiles": {
-            "type": "string",
-            "minLength": 1
-          },
-          "scene_json": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
-          },
           "adduct": {
-            "type": "string",
+            "description": "ESI ionization adduct for isotope envelope simulation (default \"M+H\")",
             "enum": [
               "M+H",
               "M+Na",
@@ -2771,14 +3623,79 @@
               "M+K",
               "M+2H",
               "Neutral"
-            ]
+            ],
+            "type": "string"
           },
           "resolution": {
-            "type": "number",
-            "minimum": 100,
-            "maximum": 1000000
+            "description": "Mass spectrometer resolving power R = m/\u0394m for Gaussian envelope broadening (default 10000, clamped to 100..=1000000)",
+            "maximum": 1000000.0,
+            "minimum": 100.0,
+            "type": "number"
+          },
+          "scene_json": {
+            "description": "Optional BondSmith SceneGraph JSON object; falls back to active live canvas when omitted",
+            "properties": {
+              "arrows": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "additionalProperties": false
+          },
+          "smiles": {
+            "description": "Optional SMILES string to analyze",
+            "type": "string"
           }
-        }
+        },
+        "type": "object",
+        "required": [
+          "smiles"
+        ]
       },
       "outputSchema": {
         "type": "object",
@@ -3289,45 +4206,63 @@
       "effect": "compute",
       "batchMode": "single",
       "replaysNative": true,
-      "privacyFloor": "summary_only",
       "exitMap": {
         "0": "ok",
         "1": "failed",
         "2": "failed"
       },
       "inputSchema": {
-        "type": "object",
         "additionalProperties": false,
         "properties": {
-          "scene_json": {
-            "type": "object",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^.+$": {}
-            }
+          "assay_id": {
+            "description": "Optional OSI v2 assay identifier echoed for cross-app SigCurve joins",
+            "type": "string"
           },
-          "scale_mmol": {
-            "type": "number",
-            "exclusiveMinimum": 0
+          "batch_id": {
+            "description": "Optional OSI v2 synthesis batch identifier echoed for cross-app joins",
+            "type": "string"
+          },
+          "compound_id": {
+            "description": "Optional OSI v2 compound identifier echoed for cross-app SigCurve joins",
+            "type": "string"
           },
           "isolated_mg": {
-            "type": "number",
-            "minimum": 0
+            "description": "Optional isolated mass of primary product in mg to compute % yield",
+            "type": "number"
           },
           "rows": {
-            "type": "array",
+            "description": "Optional explicit stoichiometry rows (overrides automatic SceneGraph extraction)",
             "items": {
-              "type": "object",
               "additionalProperties": false,
               "properties": {
                 "component_id": {
                   "type": "string"
                 },
+                "density_g_ml": {
+                  "type": "number"
+                },
+                "equivalents": {
+                  "type": "number"
+                },
+                "formula": {
+                  "type": "string"
+                },
+                "is_limiting": {
+                  "type": "boolean"
+                },
+                "molarity_m": {
+                  "type": "number"
+                },
+                "mw": {
+                  "type": "number"
+                },
                 "name": {
                   "type": "string"
                 },
+                "purity_pct": {
+                  "type": "number"
+                },
                 "role": {
-                  "type": "string",
                   "enum": [
                     "reactant",
                     "reagent",
@@ -3335,36 +4270,78 @@
                     "base",
                     "solvent",
                     "product"
-                  ]
+                  ],
+                  "type": "string"
                 },
                 "smiles": {
                   "type": "string"
-                },
-                "formula": {
-                  "type": "string"
-                },
-                "mw": {
-                  "type": "number"
-                },
-                "equivalents": {
-                  "type": "number"
-                },
-                "density_g_ml": {
-                  "type": "number"
-                },
-                "molarity_m": {
-                  "type": "number"
-                },
-                "purity_pct": {
-                  "type": "number"
-                },
-                "is_limiting": {
-                  "type": "boolean"
                 }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "scale_mmol": {
+            "description": "Limiting reagent reaction scale in mmol (default 1.0)",
+            "type": "number"
+          },
+          "scene_json": {
+            "description": "Optional BondSmith reaction SceneGraph JSON object; falls back to active live canvas when both `rows` and `scene_json` are omitted",
+            "properties": {
+              "arrows": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "atoms": {
+                "items": {
+                  "properties": {
+                    "element": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "bonds": {
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "order": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "type": "array"
+              },
+              "style_id": {
+                "type": "string"
               }
-            }
+            },
+            "type": "object",
+            "additionalProperties": false
           }
-        }
+        },
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
@@ -3515,6 +4492,2291 @@
                 ]
               },
               "yield_percent": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "analyze_dft_giao_nmr": {
+      "id": "bondsmith.analyze_dft_giao_nmr",
+      "tool": "analyze_dft_giao_nmr",
+      "description": "Parse ORCA 5/6, Gaussian 16, or xTB/CREST NMR output text or workspace-confined files, compute CHESHIRE Boltzmann-averaged chemical shifts at temp_k (default 298.15 K), and optionally compute DP4+ (uDP4+/sDP4+/DP4+) probabilities across candidate diastereomers.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "dp4_candidates": {
+            "description": "Optional candidate diastereomers to rank with DP4+ (Grimblat-Zanardi-Sarotti 2015)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "observations": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "experimental_ppm": {
+                        "type": "number"
+                      },
+                      "hybridization": {
+                        "enum": [
+                          "sp2",
+                          "sp3"
+                        ],
+                        "type": "string"
+                      },
+                      "nucleus": {
+                        "enum": [
+                          "1H",
+                          "13C"
+                        ],
+                        "type": "string"
+                      },
+                      "shielding_ppm": {
+                        "type": "number"
+                      },
+                      "unscaled_shift_ppm": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "nucleus",
+                      "hybridization",
+                      "experimental_ppm"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 1024,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "label",
+                "observations"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 2,
+            "type": "array"
+          },
+          "dp4_level": {
+            "description": "Built-in DP4+ parameter level (default \"mpw1pw91631_pcm\")",
+            "enum": [
+              "b3lyp631_gas",
+              "b3lyp6311_gas",
+              "b3lyp631_pcm",
+              "b3lyp6311_pcm",
+              "mpw1pw91631_gas",
+              "mpw1pw916311_gas",
+              "mpw1pw91631_pcm",
+              "mpw1pw916311_pcm"
+            ],
+            "type": "string"
+          },
+          "dp4_tms": {
+            "additionalProperties": false,
+            "description": "Optional custom TMS isotropic shieldings (ppm) for DP4+",
+            "properties": {
+              "c_ppm": {
+                "type": "number"
+              },
+              "h_ppm": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "h_ppm",
+              "c_ppm"
+            ],
+            "type": "object"
+          },
+          "energy_source": {
+            "description": "Conformer energy type used for Boltzmann weights (default \"auto\")",
+            "enum": [
+              "auto",
+              "gibbs",
+              "electronic"
+            ],
+            "type": "string"
+          },
+          "engine": {
+            "description": "QM output format parser (default \"auto\")",
+            "enum": [
+              "auto",
+              "orca",
+              "gaussian",
+              "xtb_crest"
+            ],
+            "type": "string"
+          },
+          "experimental_shifts": {
+            "description": "Optional experimental shift assignments for MAE/RMSD/linear-corrected error stats",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "atom_index": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "shift_ppm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "atom_index",
+                "shift_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "max_rel_energy_kcal_mol": {
+            "description": "Optional relative energy cutoff in kcal/mol for pruning high-energy conformers",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "nuclei": {
+            "description": "Nuclei to include in the Boltzmann shift report (empty = all available)",
+            "items": {
+              "enum": [
+                "1H",
+                "13C",
+                "15N",
+                "19F",
+                "31P",
+                "11B",
+                "29Si"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "type": "array"
+          },
+          "output_paths": {
+            "description": "Workspace-confined file paths to finished ORCA, Gaussian, or xTB/CREST outputs",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "output_texts": {
+            "description": "Raw ORCA, Gaussian, or xTB/CREST output text strings (one per conformer or multi-frame xTB XYZ)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "preset": {
+            "description": "CHESHIRE linear scaling preset matching the DFT calculation level (default \"mpw1pw91_6311g2dp_chcl3\")",
+            "enum": [
+              "mpw1pw91_6311g2dp_chcl3",
+              "mpw1pw91_6311g2dp_dmso",
+              "mpw1pw91_6311g2dp_gas",
+              "wb97xd_def2tzvp_chcl3",
+              "wb97xd_def2tzvp_dmso",
+              "b3lyp_6311g2dp_chcl3",
+              "pbe0_pcsseg2_chcl3",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "scaling_overrides": {
+            "description": "Optional user-supplied linear scaling overrides (delta = (intercept - sigma) / (-slope))",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "intercept": {
+                  "type": "number"
+                },
+                "nucleus": {
+                  "enum": [
+                    "1H",
+                    "13C",
+                    "15N",
+                    "19F",
+                    "31P",
+                    "11B",
+                    "29Si"
+                  ],
+                  "type": "string"
+                },
+                "reference_compound": {
+                  "type": "string"
+                },
+                "slope": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "nucleus",
+                "slope",
+                "intercept"
+              ],
+              "type": "object"
+            },
+            "maxItems": 7,
+            "type": "array"
+          },
+          "shielding_level": {
+            "description": "Optional level at which the `dp4_candidates` shieldings were actually computed. Omit it if unknown: DP4+ then warns that the level was not stated, and it also warns if this differs from `dp4_level`. When shieldings are parsed from `output_texts` or `output_paths`, a `preset` other than \"custom\" takes precedence",
+            "enum": [
+              "b3lyp631_gas",
+              "b3lyp6311_gas",
+              "b3lyp631_pcm",
+              "b3lyp6311_pcm",
+              "mpw1pw91631_gas",
+              "mpw1pw916311_gas",
+              "mpw1pw91631_pcm",
+              "mpw1pw916311_pcm"
+            ],
+            "type": "string"
+          },
+          "symmetry_groups": {
+            "description": "Groups of 1-based atom indices sharing equivalent chemical shifts",
+            "items": {
+              "items": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 64,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "temp_k": {
+            "description": "Boltzmann averaging temperature in Kelvin (default 298.15)",
+            "maximum": 1000.0,
+            "minimum": 50.0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "build_biopolymer_helm": {
+      "id": "bondsmith.build_biopolymer_helm",
+      "tool": "build_biopolymer_helm",
+      "description": "Build a peptide, DNA, RNA, modified oligonucleotide (2'-OMe, 2'-F, LNA, phosphorothioate), or HELM 1.0 biopolymer offline, returning Hill formula, exact neutral monoisotopic mass, IUPAC average MW, multi-charge positive/negative ESI m/z envelope, canonical SMILES, monomer bead descriptors, 2D SceneGraph summary, and op",
+      "effect": "compute",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cyclic": {
+            "description": "Build a head-to-tail cyclic biopolymer (default false)",
+            "type": "boolean"
+          },
+          "insert_to_canvas": {
+            "description": "Insert the generated 2D SceneGraph onto the active canvas (default false)",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "Optional biopolymer class (inferred from sequence/HELM prefix when omitted)",
+            "enum": [
+              "peptide",
+              "dna",
+              "rna",
+              "modified_oligo"
+            ],
+            "type": "string"
+          },
+          "sequence": {
+            "description": "1-letter (e.g. Ac-GGRGDS-NH2), 3-letter (Ala-Gly-Ser), modified oligo (5'-mA*mG*C*U-3'), or HELM 1.0 string (PEPTIDE1{A.G.S.K}$$$$, RNA1{R(A)P.R(G)P.R(U)}$$$$)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "build_or_screen_adductome": {
+      "id": "bondsmith.build_or_screen_adductome",
+      "tool": "build_or_screen_adductome",
+      "description": "Build exact covalent biological, xenobiotic, or microplastic adducts (Hill formula, exact delta mass, multi-charge ESI m/z, M+8 isotope envelope, and MS/MS diagnostic neutral-loss/product-ion rules) or batch-screen a workspace-confined .mzML LC-HRMS/MS run against a curated panel or custom adduct list.",
+      "effect": "compute",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adducts": {
+            "description": "Custom list of adduct builder entries to construct or screen against .mzML",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "charge_states": {
+                  "items": {
+                    "enum": [
+                      "neutral",
+                      "[M+H]+",
+                      "[M+2H]2+",
+                      "[M+3H]3+",
+                      "[M+4H]4+",
+                      "[M+5H]5+",
+                      "[M+6H]6+",
+                      "[M+Na]+",
+                      "[M-H]-"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 9,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "custom_electrophile": {
+                  "additionalProperties": false,
+                  "description": "Custom reactive electrophile or xenobiotic reactant",
+                  "properties": {
+                    "category": {
+                      "enum": [
+                        "oxidative_lipid_peroxidation",
+                        "microplastic_polymer_additive",
+                        "environmental_clinical_probe",
+                        "custom"
+                      ],
+                      "type": "string"
+                    },
+                    "default_mechanism": {
+                      "additionalProperties": false,
+                      "description": "Covalent reaction mechanism specification",
+                      "properties": {
+                        "bridging_loss": {
+                          "description": "Bridging formula lost (for crosslink, e.g. \"H2O\", \"H2Cl2\")",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "michael_addition",
+                            "epoxide_ring_opening",
+                            "schiff_base_imine",
+                            "acylation_esterification",
+                            "sn2_alkylation",
+                            "crosslink"
+                          ],
+                          "type": "string"
+                        },
+                        "leaving_group": {
+                          "description": "Leaving-group formula lost per addition (for acylation_esterification or sn2_alkylation, e.g. \"H2O\", \"HCl\", \"HI\")",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "formula": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "smiles": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "formula"
+                  ],
+                  "type": "object"
+                },
+                "custom_nucleophile": {
+                  "additionalProperties": false,
+                  "description": "Custom biological or synthetic nucleophile target",
+                  "properties": {
+                    "class": {
+                      "enum": [
+                        "protein_peptide",
+                        "dna_nucleoside",
+                        "dna_depurinated_base",
+                        "rna_nucleoside",
+                        "custom"
+                      ],
+                      "type": "string"
+                    },
+                    "diagnostic_neutral_losses_da": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 32,
+                      "type": "array"
+                    },
+                    "diagnostic_product_ions_mz": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 32,
+                      "type": "array"
+                    },
+                    "formula": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "smiles": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "formula"
+                  ],
+                  "type": "object"
+                },
+                "electrophile": {
+                  "type": "string"
+                },
+                "max_isotope_offset": {
+                  "maximum": 8,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mechanism": {
+                  "additionalProperties": false,
+                  "description": "Covalent reaction mechanism specification",
+                  "properties": {
+                    "bridging_loss": {
+                      "description": "Bridging formula lost (for crosslink, e.g. \"H2O\", \"H2Cl2\")",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "michael_addition",
+                        "epoxide_ring_opening",
+                        "schiff_base_imine",
+                        "acylation_esterification",
+                        "sn2_alkylation",
+                        "crosslink"
+                      ],
+                      "type": "string"
+                    },
+                    "leaving_group": {
+                      "description": "Leaving-group formula lost per addition (for acylation_esterification or sn2_alkylation, e.g. \"H2O\", \"HCl\", \"HI\")",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                "nucleophile": {
+                  "type": "string"
+                },
+                "stoichiometry": {
+                  "maximum": 6,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "type": "array"
+          },
+          "charge_states": {
+            "description": "ESI charge states to compute or screen",
+            "items": {
+              "enum": [
+                "neutral",
+                "[M+H]+",
+                "[M+2H]2+",
+                "[M+3H]3+",
+                "[M+4H]4+",
+                "[M+5H]5+",
+                "[M+6H]6+",
+                "[M+Na]+",
+                "[M-H]-"
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "type": "array"
+          },
+          "custom_electrophile": {
+            "additionalProperties": false,
+            "description": "Custom reactive electrophile or xenobiotic reactant",
+            "properties": {
+              "category": {
+                "enum": [
+                  "oxidative_lipid_peroxidation",
+                  "microplastic_polymer_additive",
+                  "environmental_clinical_probe",
+                  "custom"
+                ],
+                "type": "string"
+              },
+              "default_mechanism": {
+                "additionalProperties": false,
+                "description": "Covalent reaction mechanism specification",
+                "properties": {
+                  "bridging_loss": {
+                    "description": "Bridging formula lost (for crosslink, e.g. \"H2O\", \"H2Cl2\")",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "michael_addition",
+                      "epoxide_ring_opening",
+                      "schiff_base_imine",
+                      "acylation_esterification",
+                      "sn2_alkylation",
+                      "crosslink"
+                    ],
+                    "type": "string"
+                  },
+                  "leaving_group": {
+                    "description": "Leaving-group formula lost per addition (for acylation_esterification or sn2_alkylation, e.g. \"H2O\", \"HCl\", \"HI\")",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "formula": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "smiles": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "formula"
+            ],
+            "type": "object"
+          },
+          "custom_nucleophile": {
+            "additionalProperties": false,
+            "description": "Custom biological or synthetic nucleophile target",
+            "properties": {
+              "class": {
+                "enum": [
+                  "protein_peptide",
+                  "dna_nucleoside",
+                  "dna_depurinated_base",
+                  "rna_nucleoside",
+                  "custom"
+                ],
+                "type": "string"
+              },
+              "diagnostic_neutral_losses_da": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "diagnostic_product_ions_mz": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "formula": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "smiles": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "formula"
+            ],
+            "type": "object"
+          },
+          "electrophile": {
+            "description": "Built-in reactive electrophile slug or alias (e.g. \"acrolein\", \"4-hne\", \"styrene-oxide\", \"badge\", \"bpde\")",
+            "type": "string"
+          },
+          "max_isotope_offset": {
+            "description": "Maximum nominal isotopologue offset simulated (0..=8, default 8)",
+            "maximum": 8,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mechanism": {
+            "additionalProperties": false,
+            "description": "Covalent reaction mechanism specification",
+            "properties": {
+              "bridging_loss": {
+                "description": "Bridging formula lost (for crosslink, e.g. \"H2O\", \"H2Cl2\")",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "michael_addition",
+                  "epoxide_ring_opening",
+                  "schiff_base_imine",
+                  "acylation_esterification",
+                  "sn2_alkylation",
+                  "crosslink"
+                ],
+                "type": "string"
+              },
+              "leaving_group": {
+                "description": "Leaving-group formula lost per addition (for acylation_esterification or sn2_alkylation, e.g. \"H2O\", \"HCl\", \"HI\")",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          "min_isotope_cosine": {
+            "description": "Minimum HRMS isotope cosine for Tier 1/2 confirmation (default 0.90)",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "min_ms1_intensity": {
+            "description": "Minimum MS1 apex intensity (default 100.0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "min_ms2_intensity": {
+            "description": "Minimum MS2 fragment intensity (default 0.0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "mode": {
+            "description": "Operation mode: \"build\" constructs adduct spec(s)/panel, \"screen\" searches an .mzML run, \"list_presets\" lists built-in nucleophiles and electrophiles",
+            "enum": [
+              "build",
+              "screen",
+              "list_presets"
+            ],
+            "type": "string"
+          },
+          "ms1_ppm_tol": {
+            "description": "MS1 exact-mass matching tolerance in ppm (default 5.0)",
+            "maximum": 1000.0,
+            "minimum": 0.1,
+            "type": "number"
+          },
+          "ms2_ppm_tol": {
+            "description": "MS2 diagnostic fragment/neutral-loss tolerance in ppm (default 10.0)",
+            "maximum": 1000.0,
+            "minimum": 0.1,
+            "type": "number"
+          },
+          "mzml_path": {
+            "description": "Workspace-confined .mzML LC-HRMS/MS run file path (required when mode is \"screen\")",
+            "type": "string"
+          },
+          "nucleophile": {
+            "description": "Built-in biological nucleophile site slug or alias (e.g. \"dG_N2\", \"dG_N7\", \"Glutathione\", \"CysSh\", \"LysNh2\")",
+            "type": "string"
+          },
+          "panel": {
+            "description": "Curated multi-adduct screening panel",
+            "enum": [
+              "dna_adductome",
+              "microplastic_polymer_additives",
+              "oxidative_lipid_stress",
+              "protein_cysteine_probes"
+            ],
+            "type": "string"
+          },
+          "polarity": {
+            "description": "Scan polarity filter (default \"auto\")",
+            "enum": [
+              "auto",
+              "positive",
+              "negative"
+            ],
+            "type": "string"
+          },
+          "precursor_isolation_da": {
+            "description": "Precursor isolation half-window in Da (default 1.0)",
+            "maximum": 50.0,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "rt_window_min": {
+            "description": "Chromatographic RT half-window in minutes for MS2 lookup (default 0.5)",
+            "maximum": 60.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "stoichiometry": {
+            "description": "Electrophile equivalents added (1..=6, default 1)",
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "compile_supporting_info": {
+      "id": "bondsmith.compile_supporting_info",
+      "tool": "compile_supporting_info",
+      "description": "Compile and atomically export a multi-compound Supporting Information PDF 1.4 (.pdf), Experimental Section Word document (.docx), or FAIR NMReData v2.0 archive (.sdf) to a workspace-confined output path with strict symlink and overwrite guards.",
+      "effect": "compute",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "authors": {
+            "description": "Author list",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "compounds": {
+            "description": "Ordered list of compounds to compile",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "appearance_and_yield": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "experimental_paragraph": {
+                  "type": "string"
+                },
+                "formula": {
+                  "type": "string"
+                },
+                "hrms_adduct": {
+                  "type": "string"
+                },
+                "hrms_calcd": {
+                  "type": "number"
+                },
+                "hrms_found": {
+                  "type": "number"
+                },
+                "hrms_method": {
+                  "type": "string"
+                },
+                "ir_cm1": {
+                  "type": "string"
+                },
+                "mp_c": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "nmr_13c_mhz": {
+                  "type": "number"
+                },
+                "nmr_13c_peaks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "multiplicity": {
+                        "type": "string"
+                      },
+                      "ppm": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "ppm"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 256,
+                  "type": "array"
+                },
+                "nmr_13c_text": {
+                  "type": "string"
+                },
+                "nmr_1h_mhz": {
+                  "type": "number"
+                },
+                "nmr_1h_peaks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "integral": {
+                        "type": "number"
+                      },
+                      "j_hz": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "type": "array"
+                      },
+                      "multiplicity": {
+                        "type": "string"
+                      },
+                      "ppm": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "ppm"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 256,
+                  "type": "array"
+                },
+                "nmr_1h_text": {
+                  "type": "string"
+                },
+                "nmr_2d_summary": {
+                  "type": "string"
+                },
+                "procedure": {
+                  "type": "string"
+                },
+                "rf": {
+                  "type": "string"
+                },
+                "scene_json": {
+                  "description": "Optional explicit SceneGraph JSON for this compound",
+                  "properties": {
+                    "arrows": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "type": "array"
+                    },
+                    "atoms": {
+                      "items": {
+                        "properties": {
+                          "element": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "type": "array"
+                    },
+                    "bonds": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "order": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object",
+                        "additionalProperties": false
+                      },
+                      "type": "array"
+                    },
+                    "style_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "additionalProperties": false
+                },
+                "smiles": {
+                  "type": "string"
+                },
+                "solvent": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "name"
+              ],
+              "type": "object"
+            },
+            "maxItems": 128,
+            "type": "array"
+          },
+          "format": {
+            "description": "Target Supporting Information format",
+            "enum": [
+              "pdf",
+              "docx",
+              "nmredata_sdf"
+            ],
+            "type": "string"
+          },
+          "general_methods": {
+            "description": "Optional General Methods paragraph (used in DOCX)",
+            "type": "string"
+          },
+          "include_hrms_summary_table": {
+            "description": "Include HRMS Summary Table in SI PDF/DOCX (default true)",
+            "type": "boolean"
+          },
+          "include_toc": {
+            "description": "Include Table of Contents in SI PDF (default true)",
+            "type": "boolean"
+          },
+          "journal": {
+            "description": "Journal house preset (default \"jacs_acs\")",
+            "enum": [
+              "jacs_acs",
+              "org_lett",
+              "angew_wiley",
+              "rsc",
+              "nature_chem"
+            ],
+            "type": "string"
+          },
+          "manuscript_title": {
+            "description": "Manuscript or SI title (default \"Supporting Information\")",
+            "type": "string"
+          },
+          "output_path": {
+            "description": "Workspace-confined output path ending in .pdf, .docx, or .sdf",
+            "type": "string"
+          },
+          "overwrite": {
+            "description": "Explicitly allow overwriting an existing file at output_path (default false)",
+            "type": "boolean"
+          },
+          "study_path": {
+            "description": "Optional workspace-confined .chem or .chemz study to export when compounds is omitted",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "Optional subtitle or manuscript identifier (used in DOCX)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "output_path"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "compute_qnmr_purity": {
+      "id": "bondsmith.compute_qnmr_purity",
+      "tool": "compute_qnmr_purity",
+      "description": "Compute quantitative 1H NMR (qNMR) purity (% w/w), analyte amount (mmol), external-calibration concentration (mmol/L), signal-to-signal RSD (%), and quality warnings using internal-standard or external-calibration mode.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "analyte_mass_mg": {
+            "description": "Weighed analyte mass in mg (> 0)",
+            "type": "number"
+          },
+          "analyte_mw": {
+            "description": "Analyte average molecular weight in g/mol (optional if analyte_smiles is supplied)",
+            "type": "number"
+          },
+          "analyte_name": {
+            "description": "Analyte name or sample code",
+            "type": "string"
+          },
+          "analyte_smiles": {
+            "description": "Optional analyte SMILES used to compute average MW when analyte_mw is omitted",
+            "type": "string"
+          },
+          "calibration_factor_mmol_per_area": {
+            "description": "External calibration factor in mmol per unit proton-normalized area (external_calibration mode)",
+            "type": "number"
+          },
+          "mode": {
+            "description": "Quantitation mode",
+            "enum": [
+              "internal_standard",
+              "external_calibration"
+            ],
+            "type": "string"
+          },
+          "sample_volume_ml": {
+            "description": "Total NMR sample volume in mL (external_calibration mode)",
+            "type": "number"
+          },
+          "signals": {
+            "description": "Integrated analyte 1H multiplets",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "integral": {
+                  "type": "number"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "num_protons": {
+                  "type": "number"
+                },
+                "ppm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "label",
+                "ppm",
+                "num_protons",
+                "integral"
+              ],
+              "type": "object"
+            },
+            "maxItems": 128,
+            "minItems": 1,
+            "type": "array"
+          },
+          "std_integral": {
+            "description": "Integral of the internal standard signal (internal_standard mode)",
+            "type": "number"
+          },
+          "std_mass_mg": {
+            "description": "Weighed internal standard mass in mg (internal_standard mode)",
+            "type": "number"
+          },
+          "std_mw": {
+            "description": "Internal standard average MW in g/mol (internal_standard mode)",
+            "type": "number"
+          },
+          "std_name": {
+            "description": "Internal standard name (internal_standard mode)",
+            "type": "string"
+          },
+          "std_protons": {
+            "description": "Number of protons in the integrated internal standard signal (internal_standard mode)",
+            "type": "number"
+          },
+          "std_purity_pct": {
+            "description": "Certified internal standard purity in % w/w, (0, 100] (internal_standard mode)",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "analyte_name",
+          "analyte_mass_mg",
+          "signals"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "deconvolve_nmr_region": {
+      "id": "bondsmith.deconvolve_nmr_region",
+      "tool": "deconvolve_nmr_region",
+      "description": "Resolve overlapping 1D NMR peaks in a chemical-shift region [lo_ppm, hi_ppm] into analytical pseudo-Voigt, Lorentzian, or Gaussian line-shape components using bounded Levenberg-Marquardt nonlinear least squares on supplied (ppm_axis, intensity) arrays, a workspace-confined Bruker 1D folder, or the live desktop 1D spect",
+      "effect": "compute",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bruker_path": {
+            "description": "Optional workspace-confined Bruker 1D folder path or \"live\" when ppm_axis/intensity are omitted",
+            "type": "string"
+          },
+          "hi_ppm": {
+            "description": "Region chemical shift bound in ppm (order-insensitive with lo_ppm)",
+            "type": "number"
+          },
+          "intensity": {
+            "description": "Phased, baseline-corrected 1D spectrum intensities",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 262144,
+            "type": "array"
+          },
+          "lo_ppm": {
+            "description": "Region chemical shift bound in ppm (order-insensitive with hi_ppm)",
+            "type": "number"
+          },
+          "max_iterations": {
+            "description": "Maximum Levenberg-Marquardt iterations (default 60)",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_peaks": {
+            "description": "Maximum components to fit (default 16, max 32)",
+            "maximum": 32,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_snr": {
+            "description": "Minimum component height in noise sigma units (default 5.0)",
+            "minimum": 1.0,
+            "type": "number"
+          },
+          "model": {
+            "description": "Analytical line-shape model (default \"pseudo_voigt\")",
+            "enum": [
+              "pseudo_voigt",
+              "lorentzian",
+              "gaussian"
+            ],
+            "type": "string"
+          },
+          "ppm_axis": {
+            "description": "Chemical shift axis in ppm (must match intensity length)",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 262144,
+            "type": "array"
+          },
+          "sfo1_mhz": {
+            "description": "Optional observe frequency in MHz for reporting fwhm_hz",
+            "minimum": 0.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "lo_ppm",
+          "hi_ppm"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "detect_nmr_impurities": {
+      "id": "bondsmith.detect_nmr_impurities",
+      "tool": "detect_nmr_impurities",
+      "description": "Detect ubiquitous trace laboratory solvents, water, and greases in 1H or 13C NMR peak lists (or a workspace Bruker 1D folder / live spectrum) against the embedded Fulmer et al. (2010) library (22 impurities x 10 deuterated solvents), returning multi-signal confidence scores and merged exclusion windows.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bruker_path": {
+            "description": "Optional workspace-confined Bruker 1D folder path or \"live\" when peaks are omitted",
+            "type": "string"
+          },
+          "min_exclusion_confidence": {
+            "description": "Minimum confidence cutoff for generated exclusion windows (default 0.45)",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "nucleus": {
+            "description": "Observed nucleus: \"1H\" or \"13C\" (inferred from Bruker/live spectrum if omitted, else \"1H\")",
+            "enum": [
+              "1H",
+              "13C"
+            ],
+            "type": "string"
+          },
+          "peaks": {
+            "description": "Observed peak list (NmrPeak objects with {ppm, intensity, rel_intensity, polarity, multiplicity, integral, j_hz, ppm_range}; bare numeric ppm values also accepted)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "integral": {
+                  "type": "number"
+                },
+                "intensity": {
+                  "type": "number"
+                },
+                "j_hz": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "multiplicity": {
+                  "type": "string"
+                },
+                "polarity": {
+                  "type": "string"
+                },
+                "ppm": {
+                  "type": "number"
+                },
+                "ppm_range": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "rel_intensity": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 2048,
+            "type": "array"
+          },
+          "solvent": {
+            "description": "Deuterated NMR solvent (e.g. CDCl3, DMSO-d6, CD3OD, D2O, Acetone-d6, CD3CN, C6D6, CD2Cl2, THF-d8, Toluene-d8)",
+            "type": "string"
+          },
+          "tolerance_ppm": {
+            "description": "Chemical-shift matching tolerance in ppm (default 0.05 for 1H, 0.50 for 13C)",
+            "maximum": 5.0,
+            "minimum": 0.001,
+            "type": "number"
+          }
+        },
+        "required": [
+          "solvent"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "generate_dft_giao_deck": {
+      "id": "bondsmith.generate_dft_giao_deck",
+      "tool": "generate_dft_giao_deck",
+      "description": "Generate local ORCA 5/6, Gaussian 16, or xTB/CREST DFT-GIAO NMR input deck(s) from a SMILES string (via ETKDGv3/MMFF94s 3D conformers) or explicit 3D XYZ atoms, returning deck text, 1-based atom mapping, run commands, and optional workspace-confined file write.",
+      "effect": "compute",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "atoms": {
+            "description": "Explicit 3D Cartesian atoms in Angstrom (alternative to smiles)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "element": {
+                  "type": "string"
+                },
+                "scene_atom_id": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "z": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "element",
+                "x",
+                "y",
+                "z"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "minItems": 1,
+            "type": "array"
+          },
+          "charge": {
+            "description": "Total molecular formal charge (inferred from smiles when omitted, otherwise 0)",
+            "maximum": 16,
+            "minimum": -16,
+            "type": "integer"
+          },
+          "compute_j_couplings": {
+            "description": "Request DFT spin-spin J couplings alongside GIAO shieldings (default false)",
+            "type": "boolean"
+          },
+          "conformers": {
+            "description": "Optional multi-conformer 3D coordinate frames matching atoms order",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "coordinates_angstrom": {
+                  "items": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "maxItems": 512,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "coordinates_angstrom"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "custom_level": {
+            "additionalProperties": false,
+            "description": "Required when preset is \"custom\"",
+            "properties": {
+              "basis": {
+                "type": "string"
+              },
+              "functional": {
+                "type": "string"
+              },
+              "solvent": {
+                "type": "string"
+              },
+              "solvent_model": {
+                "enum": [
+                  "smd",
+                  "pcm"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "functional",
+              "basis"
+            ],
+            "type": "object"
+          },
+          "engine": {
+            "description": "Target quantum-chemistry program family",
+            "enum": [
+              "orca",
+              "orca5",
+              "orca6",
+              "gaussian",
+              "gaussian16",
+              "xtb_crest"
+            ],
+            "type": "string"
+          },
+          "extra_keywords": {
+            "description": "Additional single-token engine keywords",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "max_conformers": {
+            "description": "Maximum ETKDGv3 conformers to embed from smiles (default 1)",
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxcore_mb": {
+            "description": "Memory per core in MB (default 2000)",
+            "maximum": 1048576,
+            "minimum": 128,
+            "type": "integer"
+          },
+          "multiplicity": {
+            "description": "Spin multiplicity 2S+1 (default 1)",
+            "maximum": 16,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "nprocs": {
+            "description": "CPU cores requested in the deck (default 4)",
+            "maximum": 256,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "nuclei": {
+            "description": "Nuclei of interest (default [\"1H\", \"13C\"])",
+            "items": {
+              "enum": [
+                "1H",
+                "13C",
+                "15N",
+                "19F",
+                "31P",
+                "11B",
+                "29Si"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "type": "array"
+          },
+          "output_path": {
+            "description": "Optional workspace-confined file path to write the generated single-conformer deck",
+            "type": "string"
+          },
+          "overwrite": {
+            "description": "Allow overwriting an existing file at output_path (default false)",
+            "type": "boolean"
+          },
+          "preset": {
+            "description": "CHESHIRE DFT functional/basis/solvent preset (default \"mpw1pw91_6311g2dp_chcl3\")",
+            "enum": [
+              "mpw1pw91_6311g2dp_chcl3",
+              "mpw1pw91_6311g2dp_dmso",
+              "mpw1pw91_6311g2dp_gas",
+              "wb97xd_def2tzvp_chcl3",
+              "wb97xd_def2tzvp_dmso",
+              "b3lyp_6311g2dp_chcl3",
+              "pbe0_pcsseg2_chcl3",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "seed": {
+            "description": "Deterministic ETKDGv3 RNG seed (default 42)",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "smiles": {
+            "description": "SMILES used to generate ETKDGv3/MMFF94s 3D conformer geometry when explicit atoms are omitted",
+            "type": "string"
+          },
+          "title": {
+            "description": "Job title and suggested file name stem (default \"bondsmith_nmr\")",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "predict_nmr_3d_forward": {
+      "id": "bondsmith.predict_nmr_3d_forward",
+      "tool": "predict_nmr_3d_forward",
+      "description": "Generate ETKDGv3/MMFF94s 3D conformers for a SMILES structure and run geometry-aware 3D forward NMR shift and vicinal Karplus 3J coupling prediction across 1H, 13C, 19F, 31P, and 15N with ring-current, McConnell anisotropy, and gamma-gauche decomposition.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_couplings": {
+            "description": "Predict generalized Karplus 3J(H,H) and 3J(C,H) couplings (default true)",
+            "type": "boolean"
+          },
+          "include_per_conformer": {
+            "description": "Include per-conformer shift/coupling decomposition vectors (default false)",
+            "type": "boolean"
+          },
+          "max_conformers": {
+            "description": "Maximum 3D conformers in the Boltzmann ensemble (default 16)",
+            "maximum": 128,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "nuclei": {
+            "description": "Nuclei to predict (default all five: 1H, 13C, 19F, 31P, 15N)",
+            "items": {
+              "enum": [
+                "1H",
+                "13C",
+                "19F",
+                "31P",
+                "15N"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          },
+          "seed": {
+            "description": "Deterministic ETKDGv3 seed (default 42)",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "smiles": {
+            "description": "Input SMILES string",
+            "type": "string"
+          },
+          "solvent": {
+            "description": "NMR solvent for exchangeable-proton baselines (default \"CDCl3\")",
+            "type": "string"
+          },
+          "temp_k": {
+            "description": "Boltzmann temperature in Kelvin (default 298.15)",
+            "maximum": 1000.0,
+            "minimum": 50.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "smiles"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "process_2d_nmr": {
+      "id": "bondsmith.process_2d_nmr",
+      "tool": "process_2d_nmr",
+      "description": "Load a Bruker 2D (ser/2rr), Varian/Agilent 2D (fid+procpar), or NMRPipe 2D (.ft2/.ft1) dataset from a confined workspace path, run nmr-dsp Pipeline2D (or read a pre-processed 2rr / NMRPipe matrix), pick cross-peaks via pick_cross_peaks_2d, and return experiment type, chemical-shift axes, SNR/noise sigma, and top cross-",
+      "effect": "compute",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "exclude_diagonal_ppm": {
+            "description": "Optional half-width in ppm around the homonuclear diagonal |f2_ppm - f1_ppm| to exclude",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "f1_zf_size": {
+            "description": "Optional F1 FFT zero-fill size when running Pipeline2D",
+            "maximum": 4096,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "f2_zf_size": {
+            "description": "Optional F2 FFT zero-fill size when running Pipeline2D",
+            "maximum": 8192,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "format": {
+            "description": "Optional vendor format hint (default \"auto\")",
+            "enum": [
+              "auto",
+              "bruker_2d",
+              "varian_2d",
+              "nmrpipe_2d"
+            ],
+            "type": "string"
+          },
+          "include_negative": {
+            "description": "Include negative cross-peaks (defaults to true for multiplicity-edited HSQC/HMQC, false otherwise)",
+            "type": "boolean"
+          },
+          "magnitude_mode": {
+            "description": "Force magnitude-mode display when transforming raw time-domain 2D data",
+            "type": "boolean"
+          },
+          "max_peaks": {
+            "description": "Maximum cross-peaks to return sorted by |intensity| (default 50, max 500)",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_snr": {
+            "description": "Minimum cross-peak SNR threshold above noise sigma (default 5.0)",
+            "minimum": 1.0,
+            "type": "number"
+          },
+          "path": {
+            "description": "Workspace-confined path to a Bruker 2D experiment directory, Varian 2D .fid directory, or NMRPipe 2D file",
+            "type": "string"
+          },
+          "prefer_processed": {
+            "description": "For Bruker 2D folders containing pdata/<n>/2rr, read the processed matrix directly instead of re-transforming raw ser (default true)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "rank_regioisomers_case": {
+      "id": "bondsmith.rank_regioisomers_case",
+      "tool": "rank_regioisomers_case",
+      "description": "Deterministically rank candidate regioisomers, constitutional isomers, or diastereomers against HRMS [M+H]+ exact mass, 1D 1H/13C chemical shifts, multiplicity-edited HSQC, long-range HMBC, and 3D NOESY/ROESY evidence via BondSmith's offline CASE referee, returning ranked isomers, confidence margin/score, and per-corre",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "description": "Candidate chemical structures to rank (up to 64)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "description": "Stable candidate identifier (auto-generated if omitted)",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "Human-readable isomer label",
+                  "type": "string"
+                },
+                "noe_distances_3d": {
+                  "description": "Optional 3D through-space heavy-atom interatomic distances for diastereomer NOESY scoring",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "atom_a": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "atom_b": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "distance_angstrom": {
+                        "minimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "atom_a",
+                      "atom_b",
+                      "distance_angstrom"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 256,
+                  "type": "array"
+                },
+                "smiles": {
+                  "description": "Candidate SMILES string",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "smiles"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "hrms_tol_ppm": {
+            "description": "HRMS mass tolerance in ppm (default 5.0)",
+            "type": "number"
+          },
+          "observed_13c_ppm": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_1h_ppm": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_hmbc": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "c_ppm": {
+                  "type": "number"
+                },
+                "h_ppm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "h_ppm",
+                "c_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_hrms_mh": {
+            "description": "Observed [M+H]+ exact mass (m/z in Da)",
+            "type": "number"
+          },
+          "observed_hsqc": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "c_ppm": {
+                  "type": "number"
+                },
+                "h_ppm": {
+                  "type": "number"
+                },
+                "is_ch2": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "h_ppm",
+                "c_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_noesy": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "h1_ppm": {
+                  "type": "number"
+                },
+                "h2_ppm": {
+                  "type": "number"
+                },
+                "intensity": {
+                  "enum": [
+                    "strong",
+                    "medium",
+                    "weak",
+                    "absent"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "h1_ppm",
+                "h2_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidates"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "verify_structure_25_gates": {
+      "id": "bondsmith.verify_structure_25_gates",
+      "tool": "verify_structure_25_gates",
+      "description": "Run all 25 deterministic RDKit chemistry and spectroscopy verification gates (G01-G25) plus the multimodal CASE referee and optional 3D conformer forward NMR Karplus scorer on 1 to 64 candidate structures, returning ranked gate reports, structured CriticDefects, RepairDirectives, and a Markdown evidence trail.",
+      "effect": "read",
+      "batchMode": "single",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_multi_component": {
+            "description": "Permit disconnected salt/solvate fragments in gate G10 (default false)",
+            "type": "boolean"
+          },
+          "allow_radicals": {
+            "description": "Permit unpaired radical electrons in gate G04 (default false)",
+            "type": "boolean"
+          },
+          "candidates": {
+            "description": "Candidate structures to audit across all 25 deterministic gates",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "noe_distances_3d": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "atom_a": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "atom_b": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "distance_angstrom": {
+                        "minimum": 0.1,
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "atom_a",
+                      "atom_b",
+                      "distance_angstrom"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 256,
+                  "type": "array"
+                },
+                "smiles": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "smiles"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "expected_net_charge": {
+            "description": "Expected net formal charge for gate G03/G09 (default 0)",
+            "maximum": 16,
+            "minimum": -16,
+            "type": "integer"
+          },
+          "h1_integral_tolerance": {
+            "description": "Allowed 1H integral tolerance in protons for gate G19 (default 1.0)",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "hrms_ppm_tol": {
+            "description": "HRMS mass tolerance in ppm (default 5.0)",
+            "maximum": 1000.0,
+            "minimum": 0.01,
+            "type": "number"
+          },
+          "max_rounds": {
+            "description": "Maximum closed-loop rounds (default 1 for single-turn deterministic MCP audit)",
+            "maximum": 4,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_confidence_margin": {
+            "description": "Minimum score margin over runner-up (default 0.0)",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "observed_13c_ppm": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_1h_integral_total": {
+            "description": "Total non-exchangeable 1H integral in protons for gate G19",
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "observed_1h_ppm": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_3j_hz": {
+            "description": "Observed vicinal 3J(H,H) couplings in Hz for 3D Karplus scoring",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "observed_carbon_multiplicities": {
+            "additionalProperties": false,
+            "description": "Explicit DEPT-135 / HSQC carbon-type signal counts for gate G20",
+            "properties": {
+              "ch": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "ch2": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "ch3": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "ch_or_ch3": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "cq": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "observed_hmbc": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "c_ppm": {
+                  "type": "number"
+                },
+                "h_ppm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "h_ppm",
+                "c_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_hrms_mh": {
+            "description": "Observed HRMS [M+H]+ m/z in Da",
+            "type": "number"
+          },
+          "observed_hsqc": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "c_ppm": {
+                  "type": "number"
+                },
+                "h_ppm": {
+                  "type": "number"
+                },
+                "is_ch2": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "h_ppm",
+                "c_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "observed_noesy": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "h1_ppm": {
+                  "type": "number"
+                },
+                "h2_ppm": {
+                  "type": "number"
+                },
+                "intensity": {
+                  "enum": [
+                    "strong",
+                    "medium",
+                    "weak"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "h1_ppm",
+                "h2_ppm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 512,
+            "type": "array"
+          },
+          "require_defined_stereo": {
+            "description": "Require all stereogenic centers and double bonds to be explicitly defined in gate G16 (default false)",
+            "type": "boolean"
+          },
+          "sidecar_url": {
+            "description": "Optional loopback-only 3D ML sidecar URL (validated strictly against SSRF)",
+            "type": "string"
+          },
+          "solvent": {
+            "description": "Deuterated NMR solvent for solvent peak exclusion (e.g. \"CDCl3\", \"DMSO-d6\")",
+            "type": "string"
+          },
+          "target_exact_mass_da": {
+            "description": "Target neutral (or ionic) monoisotopic exact mass in Da",
+            "type": "number"
+          },
+          "target_formula": {
+            "description": "Target molecular formula (supports charges and isotopes, e.g. \"C9H8O4\", \"C2H3O2-\", \"C8[13C]H8O4\")",
+            "type": "string"
+          },
+          "target_score": {
+            "description": "Composite spectral score threshold for convergence (default 0.85)",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "use_forward_nmr_3d": {
+            "description": "Enable ETKDGv3 3D conformer forward NMR ring-current and Karplus scoring (default false)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidates"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^": {
                 "type": [
                   "number",
                   "string",

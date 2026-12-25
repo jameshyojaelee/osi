@@ -706,14 +706,26 @@ impl PackCatalog {
         // Collect auxiliary template metadata (buildCommand + binaryCandidates).
         // Never let an auxiliary helper binary replace an interpreter or an existing declared command.
         let mut template_candidates: Vec<(String, bool)> = Vec::new();
+        let mut fallback_build_cmd: Option<String> = None;
         if let Some(templates) = pack
             .schemas_doc
             .get("adapterTemplates")
             .and_then(Value::as_object)
         {
-            for tmpl in templates.values() {
+            for (tmpl_key, tmpl) in templates {
                 if let Some(cmd_str) = tmpl.get("buildCommand").and_then(Value::as_str) {
-                    build_cmd.get_or_insert_with(|| cmd_str.to_owned());
+                    let is_primary = tmpl
+                        .get("role")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| r.starts_with("primary"))
+                        || tmpl_key == "mcpStdio"
+                        || tmpl_key == "pyHost"
+                        || tmpl_key == "jsHost";
+                    if is_primary {
+                        build_cmd = Some(cmd_str.to_owned());
+                    } else {
+                        fallback_build_cmd.get_or_insert_with(|| cmd_str.to_owned());
+                    }
                 }
                 let required = tmpl
                     .get("preflightRequired")
@@ -725,6 +737,9 @@ impl PackCatalog {
                     }
                 }
             }
+        }
+        if build_cmd.is_none() {
+            build_cmd = fallback_build_cmd;
         }
 
         let ep_cmd_raw = pack
@@ -814,9 +829,28 @@ impl PackCatalog {
             }
         }
 
-        // Verify all declared script/adapter paths resolve to files on disk (never skip for bundle.bin)
+        // Verify all declared script/adapter paths (and `--lab-skills-root` dir) resolve on disk.
         if let Some(args) = pack.manifest.entrypoint.get("args").and_then(Value::as_array) {
-            for a in args.iter().filter_map(Value::as_str) {
+            let str_args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
+            for (idx, a) in str_args.iter().enumerate() {
+                if *a == "--lab-skills-root" {
+                    if let Some(dir_raw) = str_args.get(idx + 1) {
+                        let expanded = expand_projects_root(dir_raw, &self.workspace_root);
+                        let candidate = PathBuf::from(&expanded);
+                        checked.push(candidate.to_string_lossy().into_owned());
+                        if !candidate.is_dir() {
+                            return PreflightReport {
+                                app: pack.manifest.id.clone(),
+                                status: PreflightStatus::NotBuilt,
+                                code: Some(ErrorCode::NotBuilt),
+                                checked_paths: checked,
+                                build_command: build_cmd,
+                                resolved_binary: None,
+                            };
+                        }
+                    }
+                    continue;
+                }
                 let expanded = expand_projects_root(a, &self.workspace_root);
                 if is_script_arg_path(&expanded) {
                     let candidate = resolve_pack_arg_path(&expanded, pack, &self.workspace_root);
@@ -1364,7 +1398,15 @@ fn resolve_projects_root(repo_root: &Path) -> PathBuf {
     if let Ok(env_root) = std::env::var("OSI_PROJECTS_ROOT") {
         let trimmed = env_root.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
+            let p = PathBuf::from(trimmed);
+            let abs = if p.is_relative() {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(&p))
+                    .unwrap_or(p)
+            } else {
+                p
+            };
+            return abs.canonicalize().unwrap_or(abs);
         }
     }
     repo_root

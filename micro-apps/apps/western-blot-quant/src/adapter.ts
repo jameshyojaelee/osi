@@ -39,9 +39,9 @@ function check(input: BlotInput): BlotLane[] {
     input.imagePath.startsWith('/') ||
     input.imagePath.startsWith('~/') ||
     /^[A-Za-z][A-Za-z0-9+.-]*:/.test(input.imagePath) ||
-    input.imagePath.split('/').includes('..')
+    input.imagePath.split('/').some((seg) => seg === '..' || (seg.length > 0 && seg.startsWith('.')))
   ) {
-    invalid('imagePath must be a non-empty relative path inside the workspace');
+    invalid('imagePath must be a non-empty relative path inside the workspace without hidden dot-prefixed segments');
   }
   if (!Number.isInteger(input.laneCount) || input.laneCount < 1 || input.laneCount > 24) invalid('A blot has 1 to 24 lanes');
   if (!Array.isArray(input.lanes)) invalid('lanes must be an array');

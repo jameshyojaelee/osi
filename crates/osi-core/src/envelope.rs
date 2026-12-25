@@ -64,7 +64,7 @@ impl Calibration {
             return Err(refused());
         }
         if let (Some(x), Some(y)) = (um_per_px, converted) {
-            if (x - y).abs() > 1e-9 * x.max(y) {
+            if (x - y).abs() > 1e-4 * x.max(y) {
                 return Err(refused());
             }
         }

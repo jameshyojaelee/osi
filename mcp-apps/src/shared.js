@@ -12,7 +12,7 @@ const SAFE_METRIC_KEY_RE = /^[A-Za-z0-9_]{1,64}$/;
 const DEEP_LINK = /^openscienceinfra:\/\/open\/([a-z][a-z0-9-]{1,63})(\?[A-Za-z0-9._~%=&-]*)?$/;
 const SAFE_COLOR_VALUE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\([0-9a-zA-Z .,/%+-]{1,64}\)|[a-zA-Z]{3,24}|\d+(?:\.\d+)?px\s+(?:solid|dashed|dotted)\s+#[0-9a-fA-F]{3,8})$/;
 const SAFE_FONT_VALUE = /^[A-Za-z0-9 ,"'_-]{1,128}$/;
-const FORBIDDEN_CSS_TOKENS = /(?:image-set|-webkit-image-set|var|calc|expression|attr|env)\s*\(|[;{}\\/]|\/\*/i;
+const FORBIDDEN_CSS_TOKENS = /(?:image-set|-webkit-image-set|var|calc|expression|attr|env)\s*\(|[;{}\\]|\/\/|\/\*/i;
 
 const MAX_CANVAS_CSS_W = 1200;
 const MAX_CANVAS_CSS_H = 900;

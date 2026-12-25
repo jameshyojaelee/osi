@@ -106,17 +106,50 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 fn has_absolute(value: &Value) -> bool {
+    const ROOT_PREFIXES: &[&str] = &[
+        "/users/",
+        "/home/",
+        "/var/",
+        "/private/",
+        "/tmp/",
+        "/etc/",
+        "/opt/",
+        "/mnt/",
+        "/volumes/",
+        "/gpfs/",
+        "/scratch/",
+        "/library/",
+        "/root/",
+    ];
     match value {
         Value::Object(map) => map.values().any(has_absolute),
         Value::Array(items) => items.iter().any(has_absolute),
         Value::String(s) => {
-            s.contains('\\')
-                || s.split_whitespace().any(|w| {
-                    w.starts_with('/')
-                        || w.starts_with("~/")
-                        || w.get(1..3) == Some(":/")
-                        || w.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:"))
-                })
+            if s.contains('\\') {
+                return true;
+            }
+            let lower = s.to_ascii_lowercase();
+            if lower.contains("file://")
+                || ROOT_PREFIXES.iter().any(|p| lower.contains(p))
+            {
+                return true;
+            }
+            s.split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '=' | '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';' | '|' | '<' | '>' | '{' | '}'
+                    )
+            })
+            .any(|w| {
+                let w = w.strip_prefix("path:").unwrap_or(w);
+                w.starts_with('/')
+                    || w.starts_with("~/")
+                    || (w.len() >= 3
+                        && w.as_bytes()[0].is_ascii_alphabetic()
+                        && w.get(1..3) == Some(":/"))
+                    || w.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+            })
         }
         _ => false,
     }
@@ -218,7 +251,8 @@ pub fn publish_handoff(vault: &Vault, e: &HandoffEnvelope, bytes: &[u8]) -> Resu
     checked_payload(e, bytes)?;
     let root = vault.studio_folder("handoff")?;
     fs::create_dir_all(&root)?;
-    vault::publish_directory(&root, &e.handoff_id, |stage| {
+    let lock_dir = vault.root().join(".osi");
+    vault::publish_directory(&lock_dir, &root, &e.handoff_id, |stage| {
         let payload = stage.join("payload");
         fs::create_dir(&payload)?;
         fs::create_dir(stage.join("receipts"))?;
@@ -312,7 +346,7 @@ pub fn accept_handoff(vault: &Vault, id: &str, consumer: &str) -> Result<Accepte
 }
 
 /// Record that `consumer` took the handoff, in `receipts/<consumer>.json`. The envelope itself is
-/// immutable. A repeated call keeps the first receipt.
+/// immutable. A repeated or concurrent call atomically keeps the first receipt.
 pub fn record_receipt(vault: &Vault, id: &str, consumer: &str) -> Result<PathBuf> {
     accept_handoff(vault, id, consumer)?;
     let name = format!("Handoff/{id}/receipts/{consumer}.json");
@@ -320,6 +354,39 @@ pub fn record_receipt(vault: &Vault, id: &str, consumer: &str) -> Result<PathBuf
     if path.try_exists()? {
         return Ok(path);
     }
+    let parent = path.parent().ok_or_else(OsiError::path)?;
+    fs::create_dir_all(parent)?;
     let receipt = json!({"handoffId": id, "consumer": consumer, "consumedAtIso": now_iso()});
-    vault.write_atomic(&name, canonical_json(&receipt)?.as_bytes())
+    let data = canonical_json(&receipt)?;
+    let tmp = parent.join(format!(".{}.tmp", crate::canonical::uuid_v7()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&tmp)?;
+    use std::io::Write;
+    let res: Result<()> = (|| {
+        f.write_all(data.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        match fs::hard_link(&tmp, &path) {
+            Ok(()) => {
+                let _ = fs::remove_file(&tmp);
+                crate::vault::sync_dir(parent)?;
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&tmp);
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res.map(|()| path)
 }

@@ -82,6 +82,11 @@ impl Design {
             }
         }
         for row in &self.samples {
+            if let Some(reason) = &row.exclusion_reason {
+                if reason.trim().is_empty() {
+                    return Err(OsiError::invalid("exclusionReason cannot be empty"));
+                }
+            }
             if let Some(id) = &row.technical_rep_of {
                 let parent = by_id
                     .get(id)
@@ -89,11 +94,45 @@ impl Design {
                 if parent.technical_rep_of.is_some()
                     || parent.unit_id != row.unit_id
                     || parent.condition != row.condition
+                    || parent.role != row.role
+                    || parent.exclusion_reason.is_some()
                 {
                     return Err(OsiError::invalid(
-                        "Technical replicate must reference a primary sample of the same unit and condition",
+                        "Technical replicate must reference an active primary sample of the same unit, role, and condition",
                     ));
                 }
+            }
+        }
+        if inferential {
+            let mut cond_units: HashMap<&str, HashSet<&str>> = HashMap::new();
+            let mut unit_conds: HashMap<&str, HashSet<&str>> = HashMap::new();
+            for s in &self.samples {
+                if matches!(
+                    s.role.as_str(),
+                    "test" | "control_baseline" | "control_treatment"
+                ) && s.technical_rep_of.is_none()
+                    && s.exclusion_reason.is_none()
+                {
+                    cond_units.entry(&s.condition).or_default().insert(&s.unit_id);
+                    unit_conds.entry(&s.unit_id).or_default().insert(&s.condition);
+                }
+            }
+            if cond_units.len() < 2 {
+                return Err(OsiError::invalid(
+                    "Inferential design requires at least 2 active conditions",
+                ));
+            }
+            if cond_units.values().any(|units| units.len() < 2) {
+                return Err(OsiError::invalid(
+                    "Inferential design requires at least 2 independent biological units per condition (no N=1 pseudoreplication)",
+                ));
+            }
+            if self.unit_vs_condition == UnitVsCondition::Crossed
+                && !unit_conds.values().any(|conds| conds.len() >= 2)
+            {
+                return Err(OsiError::invalid(
+                    "Crossed design requires at least one unit observed across multiple conditions",
+                ));
             }
         }
         Ok(())
@@ -109,6 +148,7 @@ impl Design {
                     s.role.as_str(),
                     "test" | "control_baseline" | "control_treatment"
                 ) && s.technical_rep_of.is_none()
+                    && s.exclusion_reason.is_none()
                     && condition.is_none_or(|c| c == s.condition)
             })
             .map(|s| &s.unit_id)

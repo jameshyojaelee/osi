@@ -41,10 +41,10 @@ function validateVaultPath(raw: string, label: string, requireStatsPrefix: boole
     invalid(`${label} must be relative to the workspace`);
   }
   const segments = raw.split('/');
-  if (segments.some((seg) => seg === '..')) {
-    invalid(`${label} may not contain .. traversal segments`);
+  if (segments.some((seg) => seg === '..' || (seg.length > 0 && seg.startsWith('.')))) {
+    invalid(`${label} may not contain .. traversal or hidden dot-prefixed segments`);
   }
-  const clean = segments.filter((seg) => seg.length > 0 && seg !== '.').join('/');
+  const clean = segments.filter((seg) => seg.length > 0).join('/');
   if (!clean || clean.startsWith('../') || clean.startsWith('/')) {
     invalid(`${label} escapes the workspace`);
   }
@@ -181,6 +181,11 @@ function wellTable(csv: string, format: PlateFormat): Map<string, Record<string,
   }
   return out;
 }
+const isBlankOrUndetermined = (text: string | undefined) => {
+  if (text === undefined) return true;
+  const t = text.trim().toLowerCase();
+  return t === '' || t === 'undetermined';
+};
 const cell = (text: string | undefined) => (text === undefined || text.trim() === '' ? null : finiteOrNull(Number(text)));
 
 /** A number the engine marked with its own status and limit. */
@@ -217,10 +222,13 @@ export function finishQpcr(prepared: PreparedQpcr, input: unknown, wellsCsv: str
   const wells = plate.wells.filter((w) => w.role === 'sample').map((w): QpcrWell => {
     const row = table.get(w.well);
     if (!row) throw new AppError('COUNT_MISMATCH', `The export has no result for ${w.well}`);
-    const status = MELT.includes(row.melt_status as MeltStatus) ? (row.melt_status as MeltStatus) : 'import_error';
+    const baseStatus = MELT.includes(row.melt_status as MeltStatus) ? (row.melt_status as MeltStatus) : 'import_error';
     const [ct, copies] = [cell(row.Ct), cell(row.copies)];
+    const corruptCt = ct === null && !isBlankOrUndetermined(row.Ct);
+    const status: MeltStatus = corruptCt ? 'import_error' : baseStatus;
     let q: Quantity;
-    if (ct === null) q = bound('<=', low, COPIES_UNIT); // No amplification: at most the lowest standard.
+    if (corruptCt) q = refused(COPIES_UNIT, 'a valid numeric Ct or Undetermined');
+    else if (ct === null) q = bound('<=', low, COPIES_UNIT); // No amplification: at most the lowest standard.
     else if (status === 'fail') q = refused(COPIES_UNIT, 'a melt peak at the product Tm');
     else if (copies === null || !(copies >= 0)) q = refused(COPIES_UNIT, 'a finite copy number from the standard curve');
     else if (copies > high) q = bound('>=', high, COPIES_UNIT);

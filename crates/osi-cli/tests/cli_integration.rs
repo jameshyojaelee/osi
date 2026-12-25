@@ -879,7 +879,9 @@ fn resolve_repo_root_discovers_packs_without_env_and_recipe_export_run_shard_dag
             "source": "user_confirmed",
             "samples": [
                 { "sampleId": "s1", "unitId": "p1", "condition": "ctrl", "role": "control_baseline" },
-                { "sampleId": "s2", "unitId": "p2", "condition": "treat", "role": "test" }
+                { "sampleId": "s2", "unitId": "p2", "condition": "ctrl", "role": "control_baseline" },
+                { "sampleId": "s3", "unitId": "p3", "condition": "treat", "role": "test" },
+                { "sampleId": "s4", "unitId": "p4", "condition": "treat", "role": "test" }
             ]
         }))
         .unwrap(),
@@ -1848,7 +1850,9 @@ fn cli_recipe_inspect_validates_dag_bindings_pins_calibration_design_and_symlink
             "source": "user_confirmed",
             "samples": [
                 { "sampleId": "s1", "unitId": "u1", "condition": "ctrl", "role": "control_baseline" },
-                { "sampleId": "s2", "unitId": "u2", "condition": "drug", "role": "test" }
+                { "sampleId": "s2", "unitId": "u2", "condition": "ctrl", "role": "control_baseline" },
+                { "sampleId": "s3", "unitId": "u3", "condition": "drug", "role": "test" },
+                { "sampleId": "s4", "unitId": "u4", "condition": "drug", "role": "test" }
             ]
         }))
         .unwrap(),
