@@ -2,17 +2,23 @@ pub use crate::envelope::StudyState;
 use crate::{
     OsiError, Result,
     canonical::{canonical_json, canonical_sha256, now_iso, uuid_v7, valid_sha},
-    vault::{Vault, atomic_write, reject_link},
+    vault::{
+        Vault, atomic_write, open_append_nofollow, open_lock_nofollow, open_write_nofollow,
+        read_regular_nofollow, reject_link,
+    },
 };
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::Write,
     path::{Path, PathBuf},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+const MAX_LEDGER_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_HEAD_BYTES: u64 = 1024;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -114,18 +120,14 @@ impl Ledger {
     }
     fn locked<T>(&self, action: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         let dir = Vault::new(&self.root)?.resolve_for_write("Ledger")?;
+        reject_link(&dir)?;
         fs::create_dir_all(&dir)?;
+        reject_link(&dir)?;
         let path = dir.join(".attempts.lock");
-        reject_link(&path)?;
-        let guard = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
+        let guard = open_lock_nofollow(&path)?;
         FileExt::lock_exclusive(&guard)?;
         let result = action(&dir);
-        FileExt::unlock(&guard)?;
+        let _ = FileExt::unlock(&guard);
         result
     }
     pub fn append(&self, attempt: &Attempt) -> Result<LedgerEntry> {
@@ -142,10 +144,7 @@ impl Ledger {
             entry.entry_hash = entry.digest()?;
             let mut line = canonical_json(&entry)?;
             line.push('\n');
-            let mut f = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("attempts.jsonl"))?;
+            let mut f = open_append_nofollow(&dir.join("attempts.jsonl"))?;
             f.write_all(line.as_bytes())?;
             f.sync_all()?;
             // This separate checkpoint also detects deletion of a previously synced suffix.
@@ -158,6 +157,12 @@ impl Ledger {
     }
     pub fn verify_chain(&self) -> Result<Vec<LedgerEntry>> {
         self.locked(|dir| read_verified(dir, false))
+    }
+    /// Verify ledger chain integrity before executing a tool, recovering at most a single torn
+    /// non-newline-terminated trailing write from a prior power loss while still failing closed on
+    /// `.attempts.head` deletion, line truncation, hash/JSON tampering, or suffix forgery.
+    pub fn recover_and_verify_chain(&self) -> Result<Vec<LedgerEntry>> {
+        self.locked(|dir| read_verified(dir, true))
     }
     pub fn generate_methods_summary(&self) -> Result<MethodsSummary> {
         let entries = self.verify_chain()?;
@@ -182,13 +187,16 @@ impl Ledger {
 fn read_verified(dir: &Path, recover: bool) -> Result<Vec<LedgerEntry>> {
     let path = dir.join("attempts.jsonl");
     let head = dir.join(".attempts.head");
-    reject_link(&path)?;
-    reject_link(&head)?;
-    let bytes = if path.try_exists()? {
-        fs::read(&path)?
-    } else {
-        Vec::new()
+    let attempts_opt = read_regular_nofollow(&path, MAX_LEDGER_BYTES)?;
+    let head_opt = read_regular_nofollow(&head, MAX_HEAD_BYTES)?;
+
+    let Some(bytes) = attempts_opt else {
+        if head_opt.is_some() {
+            return Err(invalid());
+        }
+        return Ok(Vec::new());
     };
+
     let n = bytes.iter().rposition(|&x| x == b'\n').map_or(0, |i| i + 1);
     let mut entries = Vec::new();
     for line in bytes[..n].split_inclusive(|&x| x == b'\n') {
@@ -205,29 +213,43 @@ fn read_verified(dir: &Path, recover: bool) -> Result<Vec<LedgerEntry>> {
         }
         entries.push(entry);
     }
-    if head.try_exists()? {
-        let checkpoint = fs::read_to_string(head)?;
-        let (seq, hash) = checkpoint.split_once(' ').ok_or_else(invalid)?;
-        let i = seq
-            .parse::<usize>()
-            .map_err(|_| invalid())?
-            .checked_sub(1)
-            .ok_or_else(invalid)?;
-        if entries.get(i).is_none_or(|entry| entry.entry_hash != hash) {
-            return Err(invalid());
+
+    match head_opt {
+        Some(head_bytes) => {
+            let checkpoint = std::str::from_utf8(&head_bytes)
+                .map_err(|_| invalid())?
+                .trim_end_matches(['\r', '\n']);
+            let (seq, hash) = checkpoint.split_once(' ').ok_or_else(invalid)?;
+            let head_count = seq.parse::<usize>().map_err(|_| invalid())?;
+            if head_count == 0 || !valid_sha(hash) {
+                return Err(invalid());
+            }
+            // Enforce exact count == head_count so neither tail deletion nor `.attempts.head`
+            // rollback + forged suffix can pass undetected.
+            if entries.len() != head_count || entries[head_count - 1].entry_hash != hash {
+                return Err(invalid());
+            }
+        }
+        None => {
+            // Whenever attempts.jsonl exists on disk (except a torn 0-complete-line first write
+            // currently being recovered), `.attempts.head` MUST exist. Deleting `.attempts.head`
+            // on a populated ledger (or emptying attempts.jsonl without `.attempts.head`) fails closed.
+            if !entries.is_empty() || !(recover && n != bytes.len()) {
+                return Err(invalid());
+            }
         }
     }
+
     if n != bytes.len() {
         if !recover {
             return Err(invalid());
         }
         let log = dir.join(".partial_recovery.log");
-        reject_link(&log)?;
-        let mut recovery = OpenOptions::new().create(true).append(true).open(log)?;
+        let mut recovery = open_append_nofollow(&log)?;
         recovery.write_all(&bytes[n..])?;
         recovery.write_all(b"\n")?;
         recovery.sync_all()?;
-        let f = OpenOptions::new().write(true).open(path)?;
+        let f = open_write_nofollow(&path)?;
         f.set_len(n as u64)?;
         f.sync_all()?;
     }

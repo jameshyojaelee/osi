@@ -343,6 +343,8 @@ pub enum RecipeSubcommand {
         #[arg(long, default_value_t = false)]
         offline: bool,
         #[arg(long, default_value_t = false)]
+        attested_local_model: bool,
+        #[arg(long, default_value_t = false)]
         locked: bool,
         #[arg(long)]
         step: Option<String>,
@@ -1418,9 +1420,13 @@ fn handle_recipe(
                     "Cannot pass both --draft and --locked to recipe check",
                 ));
             }
+            crate::connect::reject_symlinks_in_path(&path)?;
             let proj_vault = base_vault.project(project.as_deref())?;
-            let yaml = fs::read_to_string(&path)?;
-            let recipe = parse_recipe(&yaml)?;
+            let yaml_bytes = osi_core::vault::read_regular_nofollow(&path, 4 * 1024 * 1024)?
+                .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Recipe file not found"))?;
+            let yaml = std::str::from_utf8(&yaml_bytes)
+                .map_err(|_| OsiError::invalid("Recipe file is not valid UTF-8"))?;
+            let recipe = parse_recipe(yaml)?;
             let plan = recipe.plan(&packs)?;
             if !draft {
                 recipe.check_locked(&proj_vault)?;
@@ -1442,9 +1448,13 @@ fn handle_recipe(
             project,
             ..
         } => {
+            crate::connect::reject_symlinks_in_path(&path)?;
             let proj_vault = base_vault.project(project.as_deref())?;
-            let yaml = fs::read_to_string(&path)?;
-            let recipe = parse_recipe(&yaml)?;
+            let yaml_bytes = osi_core::vault::read_regular_nofollow(&path, 4 * 1024 * 1024)?
+                .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Recipe file not found"))?;
+            let yaml = std::str::from_utf8(&yaml_bytes)
+                .map_err(|_| OsiError::invalid("Recipe file is not valid UTF-8"))?;
+            let recipe = parse_recipe(yaml)?;
             let compile_target = match target {
                 ExportTargetArg::Cli => RecipeTarget::Cli,
                 ExportTargetArg::Python => RecipeTarget::Python,
@@ -1475,6 +1485,7 @@ fn handle_recipe(
         RecipeSubcommand::Run {
             path,
             offline,
+            attested_local_model,
             locked,
             step,
             shard,
@@ -1482,35 +1493,41 @@ fn handle_recipe(
             project,
             ..
         } => {
+            crate::connect::reject_symlinks_in_path(&path)?;
             let proj_vault = base_vault.project(project.as_deref())?;
-            let yaml = fs::read_to_string(&path)?;
-            let recipe = parse_recipe(&yaml)?;
+            let yaml_bytes = osi_core::vault::read_regular_nofollow(&path, 4 * 1024 * 1024)?
+                .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Recipe file not found"))?;
+            let yaml = std::str::from_utf8(&yaml_bytes)
+                .map_err(|_| OsiError::invalid("Recipe file is not valid UTF-8"))?;
+            let recipe = parse_recipe(yaml)?;
             let plan = recipe.plan(&packs)?;
             if locked {
                 recipe.check_locked(&proj_vault)?;
             }
-            let effective_privacy = if offline {
-                PrivacyTier::StrictOffline
-            } else {
-                privacy
-            };
-            let recipe_dir = match path.parent() {
-                Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-                _ => PathBuf::from("."),
-            };
 
-            let (design_val, samples_items) =
-                load_recipe_design_and_samples(&proj_vault, &recipe_dir, design_flag.as_deref(), recipe.samples.as_deref())?;
-            let resolved_inputs = resolve_recipe_inputs(&proj_vault, &recipe_dir, &recipe)?;
+            let (design_val, samples_items) = load_recipe_design_and_samples(
+                &proj_vault,
+                design_flag.as_deref(),
+                recipe.samples.as_deref(),
+            )?;
+            let resolved_inputs = resolve_recipe_inputs(&proj_vault, &recipe)?;
+            let state_key = compute_recipe_state_key(
+                recipe.source_sha256(),
+                &resolved_inputs,
+                &samples_items,
+            )?;
 
             let catalog = PackCatalog::load_with_osi_home(repo_root, osi_home)?;
             let mut broker = open_broker_with_osi_home(
                 proj_vault.root(),
                 repo_root,
-                effective_privacy,
+                privacy,
                 osi_home,
             )?;
-            let mut step_outputs = load_persisted_step_outputs(&proj_vault, recipe.source_sha256())?;
+            if offline {
+                broker.set_force_offline_worker_env(true);
+            }
+            let mut step_outputs = load_persisted_step_outputs(&proj_vault, &state_key)?;
             let mut executed_steps = Vec::new();
 
             for planned in &plan.steps {
@@ -1539,7 +1556,6 @@ fn handle_recipe(
                     planned.native.as_ref(),
                     cap.replays_native,
                     &proj_vault,
-                    &recipe_dir,
                     locked,
                 )?;
 
@@ -1605,7 +1621,7 @@ fn handle_recipe(
                             require_calibration,
                             dry_run: false,
                             host_launched: true,
-                            attested_local_model: offline,
+                            attested_local_model,
                             target_path: None,
                         })?;
 
@@ -1638,7 +1654,7 @@ fn handle_recipe(
                         let combined = persist_sharded_step_port_output(
                             &proj_vault,
                             &recipe.project.id,
-                            recipe.source_sha256(),
+                            &state_key,
                             &planned.id,
                             &out_port,
                             &indexed_vals,
@@ -1681,7 +1697,7 @@ fn handle_recipe(
                         require_calibration,
                         dry_run: false,
                         host_launched: true,
-                        attested_local_model: offline,
+                        attested_local_model,
                         target_path: None,
                     })?;
 
@@ -1691,7 +1707,7 @@ fn handle_recipe(
                         persist_step_port_output(
                             &proj_vault,
                             &recipe.project.id,
-                            recipe.source_sha256(),
+                            &state_key,
                             &planned.id,
                             out_port,
                             &port_val,
@@ -1823,28 +1839,23 @@ fn parse_shard_for_step(
     Ok(Some((idx, total)))
 }
 
-fn resolve_recipe_rel(proj_vault: &Vault, recipe_dir: &Path, rel: &str) -> Result<Option<PathBuf>> {
-    if let Ok(p) = proj_vault.resolve_existing(rel) {
-        return Ok(Some(p));
-    }
-    let candidate = recipe_dir.join(rel);
-    crate::connect::reject_symlinks_in_path(&candidate)?;
-    if candidate.exists() {
-        Ok(Some(candidate))
-    } else {
-        Ok(None)
+fn resolve_recipe_rel(proj_vault: &Vault, rel: &str) -> Result<Option<PathBuf>> {
+    match proj_vault.resolve_existing(rel) {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if e.code == ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
 fn load_recipe_design_and_samples(
     proj_vault: &Vault,
-    recipe_dir: &Path,
     design_flag: Option<&Path>,
     samples_rel: Option<&str>,
 ) -> Result<(Option<Value>, Vec<Value>)> {
     let mut design_val = if let Some(dp) = design_flag {
         crate::connect::reject_symlinks_in_path(dp)?;
-        let bytes = fs::read(dp)?;
+        let bytes = osi_core::vault::read_regular_nofollow(dp, 16 * 1024 * 1024)?
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Design file not found"))?;
         Some(serde_json::from_slice::<Value>(&bytes)?)
     } else {
         None
@@ -1852,14 +1863,16 @@ fn load_recipe_design_and_samples(
 
     let mut samples_items = Vec::new();
     if let Some(rel) = samples_rel {
-        if let Some(path) = resolve_recipe_rel(proj_vault, recipe_dir, rel)? {
+        if let Some(path) = resolve_recipe_rel(proj_vault, rel)? {
+            let bytes = osi_core::vault::read_regular_nofollow(&path, 16 * 1024 * 1024)?
+                .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Samples file not found"))?;
             let ext = path
                 .extension()
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
             if ext == "json" {
-                let val: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                let val: Value = serde_json::from_slice(&bytes)?;
                 if val.get("schemaVersion") == Some(&Value::String("design.v1".into())) {
                     if let Some(arr) = val.get("samples").and_then(Value::as_array) {
                         samples_items = arr.clone();
@@ -1871,7 +1884,8 @@ fn load_recipe_design_and_samples(
                     samples_items = arr.clone();
                 }
             } else {
-                let text = fs::read_to_string(&path)?;
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| OsiError::invalid("Samples file is not valid UTF-8"))?;
                 let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
                 let header = lines.next();
                 for row in lines {
@@ -1889,18 +1903,19 @@ fn load_recipe_design_and_samples(
 
 fn resolve_recipe_inputs(
     proj_vault: &Vault,
-    recipe_dir: &Path,
     recipe: &osi_core::recipe::Recipe,
 ) -> Result<BTreeMap<String, Vec<Value>>> {
     let mut map = BTreeMap::new();
     for (name, inp) in &recipe.inputs {
         let mut items = Vec::new();
-        if let Some(path) = resolve_recipe_rel(proj_vault, recipe_dir, &inp.refs)? {
+        if let Some(path) = resolve_recipe_rel(proj_vault, &inp.refs)? {
             if path.is_dir() {
                 let mut entries: Vec<PathBuf> = fs::read_dir(&path)?
                     .filter_map(|e| e.ok().map(|de| de.path()))
                     .filter(|p| {
-                        p.is_file()
+                        fs::symlink_metadata(p)
+                            .map(|m| m.is_file() && !m.file_type().is_symlink())
+                            .unwrap_or(false)
                             && !p
                                 .file_name()
                                 .and_then(|s| s.to_str())
@@ -1919,21 +1934,21 @@ fn resolve_recipe_inputs(
                 .extension()
                 .and_then(|s| s.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                && let Some(bytes) = osi_core::vault::read_regular_nofollow(&path, 16 * 1024 * 1024)?
+                && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
             {
-                if let Ok(val) = serde_json::from_slice::<Value>(&fs::read(&path)?) {
-                    if val.get("schema") == Some(&Value::String("osi.refs/1".into())) {
-                        if let Some(refs) = val.get("refs").and_then(Value::as_array) {
-                            for r in refs {
-                                if let Some(local) = r.get("localCopy").and_then(Value::as_str) {
-                                    items.push(Value::String(local.to_owned()));
-                                } else if let Some(src) = r.pointer("/source/path").and_then(Value::as_str) {
-                                    items.push(Value::String(src.to_owned()));
-                                }
+                if val.get("schema") == Some(&Value::String("osi.refs/1".into())) {
+                    if let Some(refs) = val.get("refs").and_then(Value::as_array) {
+                        for r in refs {
+                            if let Some(local) = r.get("localCopy").and_then(Value::as_str) {
+                                items.push(Value::String(local.to_owned()));
+                            } else if let Some(src) = r.pointer("/source/path").and_then(Value::as_str) {
+                                items.push(Value::String(src.to_owned()));
                             }
                         }
-                    } else if let Some(arr) = val.as_array() {
-                        items = arr.clone();
                     }
+                } else if let Some(arr) = val.as_array() {
+                    items = arr.clone();
                 }
             }
         }
@@ -2053,15 +2068,20 @@ fn bind_port_value(
         .pointer(&format!("/properties/{port}/type"))
         .and_then(Value::as_str);
 
+    let source_val = match (expected_type, val) {
+        (Some("string" | "number"), Value::Array(arr)) if arr.len() == 1 => &arr[0],
+        _ => val,
+    };
+
     if expected_type == Some("string") {
-        if let Some(s) = val.as_str() {
+        if let Some(s) = source_val.as_str() {
             args_map.insert(port.to_owned(), Value::String(s.to_owned()));
             return;
         }
-        if let Some(s) = val
+        if let Some(s) = source_val
             .get("sampleId")
-            .or_else(|| val.get("filePath"))
-            .or_else(|| val.get("path"))
+            .or_else(|| source_val.get("filePath"))
+            .or_else(|| source_val.get("path"))
             .and_then(Value::as_str)
         {
             args_map.insert(port.to_owned(), Value::String(s.to_owned()));
@@ -2069,9 +2089,9 @@ fn bind_port_value(
         }
     }
     if expected_type == Some("number") {
-        if let Some(n) = val
+        if let Some(n) = source_val
             .as_f64()
-            .or_else(|| val.get("value").and_then(Value::as_f64))
+            .or_else(|| source_val.get("value").and_then(Value::as_f64))
         {
             if let Some(num) = serde_json::Number::from_f64(n) {
                 args_map.insert(port.to_owned(), Value::Number(num));
@@ -2079,7 +2099,7 @@ fn bind_port_value(
             }
         }
     }
-    args_map.insert(port.to_owned(), val.clone());
+    args_map.insert(port.to_owned(), source_val.clone());
 }
 
 fn extract_step_port_value(
@@ -2103,26 +2123,47 @@ fn extract_step_port_value(
     })
 }
 
-fn recipe_state_dir(proj_vault: &Vault, recipe_sha256: &str) -> PathBuf {
-    proj_vault
-        .root()
-        .join(".osi")
-        .join("recipe_state")
-        .join(recipe_sha256)
+fn compute_recipe_state_key(
+    recipe_sha256: &str,
+    resolved_inputs: &BTreeMap<String, Vec<Value>>,
+    samples_items: &[Value],
+) -> Result<String> {
+    let mut input_hashes: BTreeMap<String, Vec<Value>> = resolved_inputs.clone();
+    input_hashes.insert("__samples__".into(), samples_items.to_vec());
+    let bound = osi_core::canonical::canonical_json(&json!({
+        "recipeSha256": recipe_sha256,
+        "inputs": input_hashes,
+    }))?;
+    Ok(osi_core::canonical::sha256_hex(bound))
+}
+
+fn recipe_state_dir(proj_vault: &Vault, state_key: &str) -> Result<PathBuf> {
+    let osi_dir = proj_vault.root().join(".osi");
+    let state_parent = osi_dir.join("recipe_state");
+    let state_dir = state_parent.join(state_key);
+    for p in [&osi_dir, &state_parent, &state_dir] {
+        if fs::symlink_metadata(p)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(OsiError::new(ErrorCode::PathTraversal, "Symlink rejected in recipe state"));
+        }
+    }
+    Ok(state_dir)
 }
 
 fn persist_step_port_output(
     proj_vault: &Vault,
     project_id: &str,
-    recipe_sha256: &str,
+    state_key: &str,
     step_id: &str,
     out_port: &str,
     val: &Value,
 ) -> Result<()> {
-    let state_dir = recipe_state_dir(proj_vault, recipe_sha256);
+    let state_dir = recipe_state_dir(proj_vault, state_key)?;
     fs::create_dir_all(&state_dir)?;
     let bytes = serde_json::to_vec_pretty(val)?;
-    fs::write(state_dir.join(format!("{step_id}.{out_port}.json")), &bytes)?;
+    osi_core::vault::atomic_write(&state_dir.join(format!("{step_id}.{out_port}.json")), &bytes)?;
     let stats_rel = format!("Stats/recipe_{project_id}_{step_id}_{out_port}.json");
     let _ = proj_vault.write_atomic(&stats_rel, &bytes)?;
     Ok(())
@@ -2131,38 +2172,54 @@ fn persist_step_port_output(
 fn persist_sharded_step_port_output(
     proj_vault: &Vault,
     project_id: &str,
-    recipe_sha256: &str,
+    state_key: &str,
     step_id: &str,
     out_port: &str,
     indexed_vals: &[(usize, Value)],
     reset_all: bool,
 ) -> Result<Value> {
     use fs2::FileExt;
-    let state_dir = recipe_state_dir(proj_vault, recipe_sha256);
+    let state_dir = recipe_state_dir(proj_vault, state_key)?;
     fs::create_dir_all(&state_dir)?;
-    let lock_file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(state_dir.join(format!("{step_id}.{out_port}.lock")))?;
+    let lock_file = osi_core::vault::open_lock_nofollow(
+        &state_dir.join(format!("{step_id}.{out_port}.lock")),
+    )?;
     FileExt::lock_exclusive(&lock_file)?;
 
     let res = (|| -> Result<Value> {
         let items_dir = state_dir.join(format!("{step_id}.{out_port}.items"));
+        if fs::symlink_metadata(&items_dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(OsiError::new(ErrorCode::PathTraversal, "Symlink rejected in recipe state"));
+        }
         if reset_all && items_dir.is_dir() {
-            fs::remove_dir_all(&items_dir)?;
+            for entry in fs::read_dir(&items_dir)? {
+                let entry = entry?;
+                let p = entry.path();
+                if fs::symlink_metadata(&p)?.file_type().is_symlink() {
+                    return Err(OsiError::new(ErrorCode::PathTraversal, "Symlink rejected in recipe state"));
+                }
+                if p.is_file() {
+                    fs::remove_file(&p)?;
+                }
+            }
         }
         fs::create_dir_all(&items_dir)?;
         for (idx, val) in indexed_vals {
             let item_bytes = serde_json::to_vec_pretty(val)?;
-            fs::write(items_dir.join(format!("{idx:06}.json")), &item_bytes)?;
+            osi_core::vault::atomic_write(&items_dir.join(format!("{idx:06}.json")), &item_bytes)?;
         }
         let mut collected: Vec<(usize, Value)> = Vec::new();
         for entry in fs::read_dir(&items_dir)? {
             let entry = entry?;
             let p = entry.path();
-            if !p.is_file() {
+            let meta = fs::symlink_metadata(&p)?;
+            if meta.file_type().is_symlink() {
+                return Err(OsiError::new(ErrorCode::PathTraversal, "Symlink rejected in recipe state"));
+            }
+            if !meta.is_file() {
                 continue;
             }
             let Some(stem) = p
@@ -2172,17 +2229,16 @@ fn persist_sharded_step_port_output(
             else {
                 continue;
             };
-            let val: Value = serde_json::from_slice(&fs::read(&p)?)?;
+            let Some(raw) = osi_core::vault::read_regular_nofollow(&p, 16 * 1024 * 1024)? else {
+                continue;
+            };
+            let val: Value = serde_json::from_slice(&raw)?;
             collected.push((stem, val));
         }
         collected.sort_by_key(|(idx, _)| *idx);
         let values: Vec<Value> = collected.into_iter().map(|(_, v)| v).collect();
-        let combined = if values.len() == 1 {
-            values.into_iter().next().unwrap_or(Value::Null)
-        } else {
-            Value::Array(values)
-        };
-        persist_step_port_output(proj_vault, project_id, recipe_sha256, step_id, out_port, &combined)?;
+        let combined = Value::Array(values);
+        persist_step_port_output(proj_vault, project_id, state_key, step_id, out_port, &combined)?;
         Ok(combined)
     })();
 
@@ -2192,17 +2248,18 @@ fn persist_sharded_step_port_output(
 
 fn load_persisted_step_outputs(
     proj_vault: &Vault,
-    recipe_sha256: &str,
+    state_key: &str,
 ) -> Result<BTreeMap<String, BTreeMap<String, Value>>> {
     let mut out: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
-    let dir = recipe_state_dir(proj_vault, recipe_sha256);
+    let dir = recipe_state_dir(proj_vault, state_key)?;
     if !dir.is_dir() {
         return Ok(out);
     }
     for entry in fs::read_dir(&dir)? {
         let entry = entry?;
         let p = entry.path();
-        if !p.is_file() {
+        let meta = fs::symlink_metadata(&p)?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
             continue;
         }
         let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
@@ -2214,7 +2271,9 @@ fn load_persisted_step_outputs(
         let Some((step_id, port)) = stem.split_once('.') else {
             continue;
         };
-        if let Ok(val) = serde_json::from_slice::<Value>(&fs::read(&p)?) {
+        if let Ok(Some(bytes)) = osi_core::vault::read_regular_nofollow(&p, 16 * 1024 * 1024)
+            && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
+        {
             out.entry(step_id.to_owned())
                 .or_default()
                 .insert(port.to_owned(), val);
@@ -2233,7 +2292,6 @@ fn resolve_and_verify_native(
     native: Option<&osi_core::recipe::Native>,
     replays_native: Option<bool>,
     proj_vault: &Vault,
-    recipe_dir: &Path,
     locked: bool,
 ) -> Result<Option<NativeInfo>> {
     let Some(nat) = native else {
@@ -2251,9 +2309,10 @@ fn resolve_and_verify_native(
             "Native recipe has no sha256, so it is only a draft",
         ));
     }
-    let resolved = resolve_recipe_rel(proj_vault, recipe_dir, &nat.path)?
+    let resolved = resolve_recipe_rel(proj_vault, &nat.path)?
         .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Native recipe file not found"))?;
-    let bytes = fs::read(&resolved)?;
+    let bytes = osi_core::vault::read_regular_nofollow(&resolved, 64 * 1024 * 1024)?
+        .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Native recipe file not found"))?;
     let actual_sha256 = osi_core::canonical::sha256_hex(&bytes);
     if let Some(ref expected) = nat.sha256 {
         if &actual_sha256 != expected {

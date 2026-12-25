@@ -308,9 +308,107 @@ test('OSI_CYTOCOUNT_ENGINE_PATH optional runtime delegation works cleanly with e
     });
     assert.equal(out.mode, 'external_mock');
     assert.ok(Math.abs(out.um_per_px - 1 / 1.1481) < 1e-12);
+
+    // Symlinked OSI_CYTOCOUNT_ENGINE_PATH is refused with PATH_TRAVERSAL
+    const symEngine = path.join(tmp, 'sym-engine.mjs');
+    fs.symlinkSync(mockEngine, symEngine);
+    process.env.OSI_CYTOCOUNT_ENGINE_PATH = symEngine;
+    await assert.rejects(
+      () =>
+        invokeTool('cytocount_calibrate_control_and_spillover', {
+          control_sha256s: ['c'.repeat(64)],
+          px_per_um: 1.1481,
+        }),
+      (err) => err instanceof CytoCountAdapterError && err.errorCode === 'PATH_TRAVERSAL',
+    );
   } finally {
     if (prev === undefined) delete process.env.OSI_CYTOCOUNT_ENGINE_PATH;
     else process.env.OSI_CYTOCOUNT_ENGINE_PATH = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Loop 10 regressions: real SHA-256 image digest, /tmp absolute-path handling, omitted viability_percent flagging, and full-series OLS growth R^2', async () => {
+  const crypto = await import('node:crypto');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-cytocount-l10-'));
+  try {
+    const imgBuf = makeMinimalPng(64, 64);
+    const expectedSha = crypto.createHash('sha256').update(imgBuf).digest('hex');
+    const absImgPath = path.join(tmp, 'slide_real_sha.png');
+    fs.writeFileSync(absImgPath, imgBuf);
+
+    // 1. Both uncanonicalized /tmp/... absolute path and realpath work inside workspaceRoot,
+    //    and image.sha256 is true cryptographic SHA-256 (never 8x repeated FNV-1a!).
+    const slideRes = await cytocount_analyze_slide(
+      { image_path: absImgPath, px_per_um: 1.1481, viability_available: true },
+      { workspaceRoot: tmp },
+    );
+    assert.equal(slideRes.image.sha256, expectedSha);
+    assert.notEqual(slideRes.image.sha256.slice(0, 8).repeat(8), slideRes.image.sha256);
+
+    const realAbsImgPath = path.join(fs.realpathSync(tmp), 'slide_real_sha.png');
+    const slideResCanon = await cytocount_analyze_slide(
+      { image_path: realAbsImgPath, px_per_um: 1.1481, viability_available: false },
+      { workspaceRoot: tmp },
+    );
+    assert.equal(slideResCanon.image.sha256, expectedSha);
+
+    // Batch folder also uses real SHA-256 and supports chamber_depth_mm & dilution_factor
+    const batchDefault = await cytocount_batch_folder(
+      { folder_path: tmp, um_per_px: 0.87, viability_available: false },
+      { workspaceRoot: tmp },
+    );
+    assert.equal(batchDefault.items[0].file_sha256, expectedSha);
+    const batchDiluted = await cytocount_batch_folder(
+      {
+        folder_path: tmp,
+        um_per_px: 0.87,
+        viability_available: false,
+        chamber_depth_mm: 0.2,
+        dilution_factor: 4,
+      },
+      { workspaceRoot: tmp },
+    );
+    // 4x dilution over 2x chamber depth => 2x stock concentration
+    assert.ok(
+      Math.abs(batchDiluted.total_cells_per_ml / batchDefault.total_cells_per_ml - 2.0) < 1e-3,
+    );
+
+    // 2. Omitted viability_percent never claims 100% effective_viable_cells_per_ml (sets null + explicit warning)
+    const omittedViab = await cytocount_plan_workflow({
+      viability_available: true,
+      stock_concentration_cells_per_ml: 1e6,
+      stock_volume_ul: 1000,
+      target_cells: 250000,
+    });
+    assert.equal(omittedViab.required_volume_ul, 250);
+    assert.equal(omittedViab.effective_viable_cells_per_ml, null);
+    assert.equal(omittedViab.viability_percent, null);
+    assert.equal(omittedViab.viability_basis, 'unadjusted_stock_concentration');
+    assert.ok(Array.isArray(omittedViab.warnings) && omittedViab.warnings.length === 1);
+
+    // 3. Full-series OLS log-linear regression uses ALL interior points and flags non-exponential series
+    const expSeries = await cytocount_growth_analytics({
+      timepoints_hr: [0, 12, 24, 36, 48],
+      counts: [1e5, 1.41421356e5, 2e5, 2.82842712e5, 4e5],
+    });
+    assert.equal(expSeries.n_timepoints, 5);
+    assert.ok(expSeries.r_squared > 0.9999);
+    assert.equal(expSeries.qc, 'pass');
+    assert.ok(Math.abs(expSeries.doubling_time_hr - 24) < 1e-3);
+
+    const wildInterior = await cytocount_growth_analytics({
+      timepoints_hr: [0, 12, 24, 36, 48],
+      counts: [100, 1e9, 1, 1e9, 200],
+    });
+    const twoPoint = await cytocount_growth_analytics({
+      timepoints_hr: [0, 48],
+      counts: [100, 200],
+    });
+    assert.equal(wildInterior.qc, 'flagged');
+    assert.ok(wildInterior.r_squared < 0.1, `expected low R^2, got ${wildInterior.r_squared}`);
+    assert.notEqual(wildInterior.growth_rate_per_hr, twoPoint.growth_rate_per_hr);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -12,17 +12,15 @@ use crate::{
     canonical::sha256_hex,
     manifest::AppManifest,
     schema_gate::{RECIPE, did_you_mean, validate_args, validate_contract},
-    vault::{Vault, validate_relative_name},
+    vault::{Vault, read_regular_nofollow, validate_relative_name},
 };
 use regex::Regex;
 use saphyr_parser::{Event, Parser, ScalarStyle, StrInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Write,
-    fs::File,
     sync::LazyLock,
 };
 
@@ -320,6 +318,11 @@ impl Recipe {
                     "`shards` needs `foreach`, or every shard repeats all work",
                 ));
             }
+            if let Some(gb) = step.resources.mem_gb
+                && (!gb.is_finite() || gb <= 0.0 || gb > 65_536.0)
+            {
+                return Err(invalid("`resources.mem_gb` must be finite and <= 65536"));
+            }
         }
         for output in &self.outputs {
             if !matches!(self.reference(output)?, Reference::Step { .. }) {
@@ -544,7 +547,22 @@ impl Recipe {
         let mut bindings = BTreeMap::new();
         for (port, text) in &step.inputs {
             let source = self.reference(text)?;
-            if source != Reference::Samples && tool.input_schema["properties"].get(port).is_none() {
+            if source != Reference::Samples
+                && let Some(props) = tool.input_schema.get("properties").and_then(Value::as_object)
+                && !props.contains_key(port)
+            {
+                if tool.input_schema.get("additionalProperties") == Some(&Value::Bool(false)) {
+                    let mut e = OsiError::new(
+                        ErrorCode::UnknownArgument,
+                        "Unknown recipe step input binding",
+                    );
+                    e.message = format!(
+                        "Step {}: input `{port}` is not an argument of {name}",
+                        step.id
+                    );
+                    e.did_you_mean = did_you_mean(port, props.keys().map(String::as_str));
+                    return Err(e);
+                }
                 warnings.push(format!(
                     "Step {}: input {port} is not an argument of {name}",
                     step.id
@@ -566,9 +584,20 @@ impl Recipe {
         })
     }
 
-    /// The `--locked` check: every native recipe has a SHA-256 and the file still matches it.
+    /// The `--locked` check: every step engine is pinned in `engines`, and every native recipe
+    /// has a SHA-256 whose Vault file still matches it (opened with `O_NOFOLLOW | O_NONBLOCK`).
     pub fn check_locked(&self, project: &Vault) -> Result<()> {
         for step in &self.steps {
+            if let Some((cap_name, _)) = step.op.split_once('/')
+                && let Some((app, _)) = cap_name.split_once('.')
+                && !self.engines.contains_key(app)
+            {
+                return Err(at(
+                    &step.id,
+                    ErrorCode::ReplayUnsupported,
+                    "engine must be pinned in `engines` for locked recipes and exports",
+                ));
+            }
             let Some(native) = &step.native else { continue };
             let Some(expected) = &native.sha256 else {
                 return Err(at(
@@ -577,10 +606,11 @@ impl Recipe {
                     "native recipe has no sha256, so it is only a draft",
                 ));
             };
-            let mut file = File::open(project.resolve_existing(&native.path)?)?;
-            let mut digest = Sha256::new();
-            std::io::copy(&mut file, &mut digest)?;
-            if hex::encode(digest.finalize()) != *expected {
+            let resolved = project.resolve_existing(&native.path)?;
+            let bytes = read_regular_nofollow(&resolved, 64 * 1024 * 1024)?.ok_or_else(|| {
+                OsiError::new(ErrorCode::NotFound, "Vault resource not found")
+            })?;
+            if sha256_hex(&bytes) != *expected {
                 return Err(at(
                     &step.id,
                     ErrorCode::ReplayUnsupported,
@@ -784,7 +814,15 @@ if __name__ == "__main__":
                 write!(submit, " --cpus-per-task={cpus}").unwrap();
             }
             if let Some(gb) = step.resources.mem_gb {
-                write!(submit, " --mem={}M", (gb * 1024.0).ceil() as u64).unwrap();
+                if !gb.is_finite() || gb <= 0.0 || gb > 65_536.0 {
+                    return Err(at(
+                        &step.id,
+                        ErrorCode::InvalidArgument,
+                        "`resources.mem_gb` must be finite and <= 65536",
+                    ));
+                }
+                let mem_mb = (gb * 1024.0).ceil();
+                write!(submit, " --mem={}M", mem_mb as u64).unwrap();
             }
             if let Some(minutes) = step.resources.time_min {
                 write!(submit, " --time={minutes}").unwrap();

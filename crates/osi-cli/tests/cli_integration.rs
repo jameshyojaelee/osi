@@ -1953,3 +1953,213 @@ outputs: ["infer.stats"]
         assert_eq!(sym_err.code, ErrorCode::PathTraversal);
     }
 }
+
+#[test]
+fn loop10_recipe_offline_attestation_vault_confinement_and_slurm_mem_bounds() {
+    let repo = repo_root();
+    let tmp = tempdir().unwrap();
+    let osi_home = tmp.path().join("osi_home");
+    fs::create_dir_all(&osi_home).unwrap();
+    let vault_dir = tmp.path().join("vault");
+    let vault = Vault::new(&vault_dir).unwrap();
+    let proj = vault.init_project("proj_l10").unwrap();
+
+    // 1. `recipe run --offline` MUST NOT auto-grant `attested_local_model` unless `--attested-local-model` is explicitly passed
+    let recipe_path = proj.root().join("offline_check.yaml");
+    fs::write(
+        &recipe_path,
+        r#"osi: 1
+project: { id: "proj_l10", title: "Offline Attestation Gate" }
+engines:
+  cytocount: "2.5.0"
+inputs: {}
+steps:
+  - id: "s1"
+    op: "cytocount.plan_workflow/1"
+    in: {}
+    with:
+      viability_available: true
+      stock_concentration_cells_per_ml: 1000000
+      stock_volume_ul: 500
+      target_cells: 100000
+      viability_percent: 90
+    out: { plan: "osi.table/1" }
+outputs: ["s1.plan"]
+"#,
+    )
+    .unwrap();
+
+    let blocked = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "--osi-home",
+        osi_home.to_str().unwrap(),
+        "--privacy",
+        "strict_offline",
+        "recipe",
+        "run",
+        recipe_path.to_str().unwrap(),
+        "--offline",
+        "--locked",
+        "--project",
+        "proj_l10",
+        "--json",
+    ]))
+    .unwrap_err();
+    assert_eq!(blocked.code, ErrorCode::StrictOfflineBlocked);
+
+    let attested = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "--osi-home",
+        osi_home.to_str().unwrap(),
+        "--privacy",
+        "strict_offline",
+        "recipe",
+        "run",
+        recipe_path.to_str().unwrap(),
+        "--offline",
+        "--attested-local-model",
+        "--locked",
+        "--project",
+        "proj_l10",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(attested.value["ok"], true);
+
+    // 2. External recipe directory outside Vault cannot resolve `native.path` outside `proj_vault`
+    let ext_dir = tmp.path().join("outside_recipe_dir");
+    fs::create_dir_all(ext_dir.join("Raw")).unwrap();
+    let ext_native = br#"{"viability_available":true,"stock_concentration_cells_per_ml":1000000,"stock_volume_ul":500,"target_cells":100000}"#;
+    fs::write(ext_dir.join("Raw/outside_native.json"), ext_native).unwrap();
+    let ext_sha = sha256_hex(ext_native);
+    let ext_recipe = ext_dir.join("osi.yaml");
+    fs::write(
+        &ext_recipe,
+        format!(
+            r#"osi: 1
+project: {{ id: "proj_l10", title: "External Escape Attempt" }}
+engines:
+  cytocount: "2.5.0"
+inputs: {{}}
+steps:
+  - id: "s1"
+    op: "cytocount.plan_workflow/1"
+    in: {{}}
+    native: {{ path: "Raw/outside_native.json", sha256: "{ext_sha}" }}
+    out: {{ plan: "osi.table/1" }}
+outputs: ["s1.plan"]
+"#
+        ),
+    )
+    .unwrap();
+    let escape_err = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "--osi-home",
+        osi_home.to_str().unwrap(),
+        "recipe",
+        "run",
+        ext_recipe.to_str().unwrap(),
+        "--project",
+        "proj_l10",
+        "--json",
+    ]))
+    .unwrap_err();
+    assert_eq!(escape_err.code, ErrorCode::NotFound);
+
+    // 3. Unpinned engines, unknown `in:` port names, and `mem_gb` overflow all fail closed in `recipe export`
+    let unpinned = proj.root().join("unpinned.yaml");
+    fs::write(
+        &unpinned,
+        r#"osi: 1
+project: { id: "proj_l10", title: "Unpinned" }
+engines: {}
+inputs: {}
+steps:
+  - id: "s1"
+    op: "cytocount.plan_workflow/1"
+    in: {}
+    with:
+      viability_available: true
+      stock_concentration_cells_per_ml: 1000000
+      stock_volume_ul: 500
+      target_cells: 100000
+    out: { plan: "osi.table/1" }
+outputs: ["s1.plan"]
+"#,
+    )
+    .unwrap();
+    let unpinned_err = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "--osi-home",
+        osi_home.to_str().unwrap(),
+        "recipe",
+        "export",
+        unpinned.to_str().unwrap(),
+        "--target",
+        "slurm",
+        "--project",
+        "proj_l10",
+        "--json",
+    ]))
+    .unwrap_err();
+    assert_eq!(unpinned_err.code, ErrorCode::ReplayUnsupported);
+
+    let overflow_mem = proj.root().join("overflow_mem.yaml");
+    fs::write(
+        &overflow_mem,
+        r#"osi: 1
+project: { id: "proj_l10", title: "Overflow Mem" }
+engines:
+  cytocount: "2.5.0"
+inputs: {}
+steps:
+  - id: "s1"
+    op: "cytocount.plan_workflow/1"
+    in: {}
+    with:
+      viability_available: true
+      stock_concentration_cells_per_ml: 1000000
+      stock_volume_ul: 500
+      target_cells: 100000
+    resources: { mem_gb: 100000.0 }
+    out: { plan: "osi.table/1" }
+outputs: ["s1.plan"]
+"#,
+    )
+    .unwrap();
+    let mem_err = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "--osi-home",
+        osi_home.to_str().unwrap(),
+        "recipe",
+        "export",
+        overflow_mem.to_str().unwrap(),
+        "--target",
+        "slurm",
+        "--project",
+        "proj_l10",
+        "--json",
+    ]))
+    .unwrap_err();
+    assert_eq!(mem_err.code, ErrorCode::InvalidArgument);
+}

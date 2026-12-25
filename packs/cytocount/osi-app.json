@@ -420,6 +420,14 @@
           "px_per_um": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "chamber_depth_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "dilution_factor": {
+            "type": "number",
+            "minimum": 1
           }
         }
       },
@@ -1105,6 +1113,19 @@
               "null"
             ]
           },
+          "r_squared": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "n_timepoints": {
+            "type": [
+              "integer",
+              "number",
+              "null"
+            ]
+          },
           "timepoints": {
             "type": "array",
             "items": {}
@@ -1134,6 +1155,19 @@
                   "number",
                   "string",
                   "boolean",
+                  "null"
+                ]
+              },
+              "n_timepoints": {
+                "type": [
+                  "integer",
+                  "number",
+                  "null"
+                ]
+              },
+              "r_squared": {
+                "type": [
+                  "number",
                   "null"
                 ]
               },

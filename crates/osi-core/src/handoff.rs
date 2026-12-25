@@ -2,14 +2,13 @@ use crate::{
     ErrorCode, OsiError, Result,
     canonical::{canonical_json, now_iso, sha256_hex, uuid_v7},
     schema_gate::{HANDOFF, validate_contract},
-    svg_firewall::{SanitizedSvg, sanitize_svg},
+    svg_firewall::{SanitizedSvg, sanitize_png, sanitize_svg},
     vault::{self, Vault, component},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
 };
 use unicode_normalization::is_nfc;
@@ -55,6 +54,9 @@ impl HandoffEnvelope {
     ) -> Result<Self> {
         let clean_sha256 = if payload_contract.starts_with("osi.panel.svg") {
             Some(checked_svg(bytes)?.clean_sha256)
+        } else if payload_contract == "osi.panel.png/1" {
+            let clean = sanitize_png(bytes, 64 * 1024 * 1024)?;
+            Some(sha256_hex(&clean))
         } else {
             None
         };
@@ -134,12 +136,20 @@ fn check_v2(value: &Value) -> Result<HandoffEnvelope> {
         return Err(OsiError::path());
     }
     let svg = e.payload_contract.starts_with("osi.panel.svg");
-    let mime = e.mime_type.split(';').next().unwrap_or_default();
+    let png = e.payload_contract == "osi.panel.png/1";
+    let mime = e.mime_type.split(';').next().unwrap_or_default().trim();
     if svg != mime.eq_ignore_ascii_case("image/svg+xml")
         || (!svg && e.file_name.to_ascii_lowercase().ends_with(".svg"))
     {
         return Err(OsiError::invalid(
             "SVG requires an SVG contract and media type",
+        ));
+    }
+    if png != mime.eq_ignore_ascii_case("image/png")
+        || (!png && e.file_name.to_ascii_lowercase().ends_with(".png"))
+    {
+        return Err(OsiError::invalid(
+            "PNG requires osi.panel.png/1 contract and image/png media type",
         ));
     }
     Ok(e)
@@ -173,6 +183,31 @@ fn checked_payload(e: &HandoffEnvelope, bytes: &[u8]) -> Result<Option<Vec<u8>>>
         }
         return Ok(Some(clean.clean.into_bytes()));
     }
+    if e.payload_contract == "osi.panel.png/1" {
+        let clean_png = sanitize_png(bytes, 64 * 1024 * 1024)?;
+        let clean_hash = sha256_hex(&clean_png);
+        match e.clean_sha256.as_ref() {
+            Some(expected) if expected == &clean_hash => {}
+            None if clean_hash == e.raw_sha256 => {}
+            _ => return Err(mismatch()),
+        }
+        if let Some(cal) = e.calibration.as_ref().and_then(Value::as_object) {
+            let png_w = u32::from_be_bytes(clean_png[16..20].try_into().unwrap()) as u64;
+            let png_h = u32::from_be_bytes(clean_png[20..24].try_into().unwrap()) as u64;
+            if cal
+                .get("renderedWidthPx")
+                .and_then(Value::as_u64)
+                .is_some_and(|w| w != png_w)
+                || cal
+                    .get("renderedHeightPx")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|h| h != png_h)
+            {
+                return Err(mismatch());
+            }
+        }
+        return Ok(Some(clean_png));
+    }
     if e.clean_sha256.as_ref().is_some_and(|x| x != &e.raw_sha256) {
         return Err(mismatch());
     }
@@ -193,13 +228,12 @@ pub fn publish_handoff(vault: &Vault, e: &HandoffEnvelope, bytes: &[u8]) -> Resu
     Ok(())
 }
 fn read_payload(path: &Path, size: u64) -> Result<Vec<u8>> {
-    let f = fs::File::open(path)?;
-    let meta = f.metadata()?;
-    if !meta.is_file() || size > MAX_HANDOFF_BYTES || meta.len() != size {
+    if size > MAX_HANDOFF_BYTES {
         return Err(mismatch());
     }
-    let mut bytes = Vec::new();
-    f.take(size + 1).read_to_end(&mut bytes)?;
+    let Some(bytes) = vault::read_regular_nofollow(path, MAX_HANDOFF_BYTES)? else {
+        return Err(mismatch());
+    };
     if bytes.len() as u64 != size {
         return Err(mismatch());
     }
@@ -211,13 +245,18 @@ pub fn accept_handoff(vault: &Vault, id: &str, consumer: &str) -> Result<Accepte
     component(consumer)?;
     let dir = format!("Handoff/{id}");
     let v2 = vault.resolve_for_write(&format!("{dir}/envelope.json"))?;
-    let legacy = !v2.try_exists()?;
+    let legacy = match fs::symlink_metadata(&v2) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(e.into()),
+    };
     let path = if legacy {
         vault.resolve_existing(&format!("{dir}/handoff.json"))?
     } else {
         v2
     };
-    let raw = fs::read(path)?;
+    let raw = vault::read_regular_nofollow(&path, 8 * 1024 * 1024)?
+        .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Handoff manifest not found"))?;
     let manifest: Value = serde_json::from_slice(&raw)?;
     if manifest["handoffId"] != id {
         return Err(mismatch());
@@ -242,6 +281,12 @@ pub fn accept_handoff(vault: &Vault, id: &str, consumer: &str) -> Result<Accepte
                 .is_some_and(|m| m.to_ascii_lowercase().starts_with("image/svg+xml"))
         {
             checked_svg(&bytes)?.clean.into_bytes()
+        } else if name.to_ascii_lowercase().ends_with(".png")
+            || manifest["mimeType"]
+                .as_str()
+                .is_some_and(|m| m.to_ascii_lowercase().starts_with("image/png"))
+        {
+            sanitize_png(&bytes, 64 * 1024 * 1024)?
         } else {
             bytes
         }

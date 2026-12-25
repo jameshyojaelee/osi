@@ -18,9 +18,114 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::fs::{self, File, OpenOptions};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
+
+fn read_pack_file_nofollow(
+    pack_dir: &Path,
+    rel_path: &str,
+    max_bytes: u64,
+) -> Result<Option<Vec<u8>>> {
+    if rel_path.is_empty()
+        || rel_path.contains('\\')
+        || rel_path.chars().any(char::is_control)
+    {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Pack file path contains invalid characters",
+        ));
+    }
+    let rel = Path::new(rel_path);
+    if rel.is_absolute() {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Pack file path must be relative to pack directory",
+        ));
+    }
+    let canon_pack = match fs::canonicalize(pack_dir) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut cur = pack_dir.to_path_buf();
+    let mut saw_normal = false;
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                saw_normal = true;
+                cur.push(seg);
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(OsiError::new(
+                            ErrorCode::PathTraversal,
+                            "Symlinks are not permitted inside pack directories",
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            _ => {
+                return Err(OsiError::new(
+                    ErrorCode::PathTraversal,
+                    "Pack file path escapes pack directory",
+                ));
+            }
+        }
+    }
+    if !saw_normal {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Pack file path must name a file",
+        ));
+    }
+
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match opts.open(&cur) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(OsiError::new(
+                ErrorCode::PathTraversal,
+                "Symlinks are not permitted inside pack directories",
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Pack resource must be a regular file",
+        ));
+    }
+    if meta.len() > max_bytes {
+        return Err(OsiError::invalid("Pack resource exceeds size limit"));
+    }
+    let canon_target = fs::canonicalize(&cur)?;
+    if !canon_target.starts_with(&canon_pack) || canon_target == canon_pack {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Pack file path escapes pack directory",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(OsiError::invalid("Pack resource exceeds size limit"));
+    }
+    Ok(Some(bytes))
+}
 
 #[derive(Debug, Clone)]
 pub struct LoadedPack {
@@ -40,16 +145,25 @@ impl LoadedPack {
     }
 
     pub fn load_from_dir_with_flag(pack_dir: &Path, installed_from_home: bool) -> Result<Self> {
-        let manifest_path = pack_dir.join("osi-app.json");
-        let manifest_bytes = fs::read(&manifest_path)?;
+        if fs::symlink_metadata(pack_dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(OsiError::new(
+                ErrorCode::PathTraversal,
+                "Pack directory must not be a symlink",
+            ));
+        }
+        let manifest_bytes = read_pack_file_nofollow(pack_dir, "osi-app.json", 4 * 1024 * 1024)?
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Pack osi-app.json not found"))?;
         let manifest = parse_manifest(&manifest_bytes)?;
 
-        let schemas_path = pack_dir.join("schemas.json");
-        let schemas_doc: Value = if schemas_path.is_file() {
-            serde_json::from_slice(&fs::read(&schemas_path)?)?
-        } else {
-            json!({"schemaVersion": "osi-schemas.v1", "allowlistOnly": true, "capabilities": {}})
-        };
+        let schemas_doc: Value =
+            if let Some(schema_bytes) = read_pack_file_nofollow(pack_dir, "schemas.json", 8 * 1024 * 1024)? {
+                serde_json::from_slice(&schema_bytes)?
+            } else {
+                json!({"schemaVersion": "osi-schemas.v1", "allowlistOnly": true, "capabilities": {}})
+            };
 
         let allowlist_only = schemas_doc
             .get("allowlistOnly")
@@ -72,25 +186,39 @@ impl LoadedPack {
         }
 
         let skill_digest = if let Some(rel) = &manifest.skill_path {
-            let p = pack_dir
-                .parent()
-                .and_then(Path::parent)
-                .map(|root| root.join(rel))
-                .filter(|p| p.is_file())
-                .or_else(|| {
-                    let local = pack_dir.join("SKILL.digest.json");
-                    local.is_file().then_some(local)
-                });
-            match p {
-                Some(path) => serde_json::from_slice(&fs::read(path)?).ok(),
+            let trimmed = rel.trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with('/')
+                || trimmed.contains('\\')
+                || trimmed.chars().any(char::is_control)
+                || Path::new(trimmed)
+                    .components()
+                    .any(|c| !matches!(c, Component::Normal(_)))
+            {
+                return Err(OsiError::new(
+                    ErrorCode::PathTraversal,
+                    "Pack skillPath must stay confined inside the pack directory",
+                ));
+            }
+            let expected_prefix = format!("packs/{}/", manifest.id);
+            let local_rel = if let Some(rest) = trimmed.strip_prefix(&expected_prefix) {
+                rest
+            } else if trimmed.starts_with("packs/") {
+                return Err(OsiError::new(
+                    ErrorCode::PathTraversal,
+                    "Pack skillPath cannot reference another pack directory",
+                ));
+            } else {
+                trimmed
+            };
+            match read_pack_file_nofollow(pack_dir, local_rel, 2 * 1024 * 1024)? {
+                Some(bytes) => Some(serde_json::from_slice(&bytes)?),
                 None => None,
             }
         } else {
-            let local = pack_dir.join("SKILL.digest.json");
-            if local.is_file() {
-                serde_json::from_slice(&fs::read(local)?).ok()
-            } else {
-                None
+            match read_pack_file_nofollow(pack_dir, "SKILL.digest.json", 2 * 1024 * 1024)? {
+                Some(bytes) => serde_json::from_slice(&bytes).ok(),
+                None => None,
             }
         };
 
@@ -1284,6 +1412,7 @@ pub struct Broker<E: ToolExecutor = LiveExecutor> {
     jobs: JobStore,
     executor: E,
     host_privacy: PrivacyTier,
+    force_offline_worker_env: bool,
     study_state: StudyState,
     strikes: StrikeTracker,
     tainted_sessions: HashSet<String>,
@@ -1317,10 +1446,15 @@ impl<E: ToolExecutor> Broker<E> {
             jobs,
             executor,
             host_privacy,
+            force_offline_worker_env: false,
             study_state: StudyState::default(),
             strikes: StrikeTracker::default(),
             tainted_sessions: HashSet::new(),
         }
+    }
+
+    pub fn set_force_offline_worker_env(&mut self, force: bool) {
+        self.force_offline_worker_env = force;
     }
 
     pub fn vault(&self) -> &Vault {
@@ -1463,6 +1597,12 @@ impl<E: ToolExecutor> Broker<E> {
             ));
         }
 
+        // Verify ledger hash chain & head counter BEFORE executing tools or writing Runs/
+        // (recovering only an uncommitted non-newline power-loss tail).
+        if !req.dry_run {
+            Ledger::new(self.vault.root()).recover_and_verify_chain()?;
+        }
+
         // Pre-execution spatial calibration check from args
         let arg_um = req
             .args
@@ -1496,6 +1636,13 @@ impl<E: ToolExecutor> Broker<E> {
             return Ok(env);
         }
 
+        if self.force_offline_worker_env && cap.effect == "egress" {
+            return Err(OsiError::new(
+                ErrorCode::StrictOfflineBlocked,
+                "Offline recipe execution blocks egress capabilities",
+            ));
+        }
+
         // Preflight check before invoking worker
         let preflight = self.catalog.preflight_pack(pack);
         if preflight.status == PreflightStatus::NotBuilt {
@@ -1517,9 +1664,14 @@ impl<E: ToolExecutor> Broker<E> {
         let input_sha256s =
             collect_input_sha256s(&self.vault, &self.jobs, &req.args, req.input_id.as_deref());
 
-        let exec_res = self
-            .executor
-            .execute(pack, cap, &req.args, self.vault.root(), shield);
+        let exec_shield = if self.force_offline_worker_env {
+            PrivacyShield::new(PrivacyTier::StrictOffline)
+        } else {
+            shield
+        };
+        let exec_res =
+            self.executor
+                .execute(pack, cap, &req.args, self.vault.root(), exec_shield);
 
         match exec_res {
             Ok(worker_out) => {
@@ -1672,9 +1824,9 @@ impl<E: ToolExecutor> Broker<E> {
             return Ok(ActOutcome::PlanRequired { plan, args_sha256 });
         };
 
-        // Atomically consume plan and app-bound single-use approval token in one SQLite transaction
-        self.jobs
-            .consume_plan_and_approval(plan_id, token, &req.app, &req.tool, &args_sha256)?;
+        // Verify ledger integrity AND studio build preflight BEFORE consuming the single-use
+        // approval token or executing side-effecting tools.
+        Ledger::new(self.vault.root()).recover_and_verify_chain()?;
 
         let preflight = self.catalog.preflight_pack(pack);
         if preflight.status == PreflightStatus::NotBuilt {
@@ -1691,6 +1843,10 @@ impl<E: ToolExecutor> Broker<E> {
                 "Studio binary is not built yet; run build command first",
             ));
         }
+
+        // Atomically consume plan and app-bound single-use approval token in one SQLite transaction
+        self.jobs
+            .consume_plan_and_approval(plan_id, token, &req.app, &req.tool, &args_sha256)?;
 
         let input_sha256s = collect_input_sha256s(&self.vault, &self.jobs, &req.args, None);
         let worker_out = self
@@ -1817,35 +1973,64 @@ fn vault_path_is_clinical_by_magic(vault: &Vault, candidate: &str) -> bool {
         &resolved,
         &[vault.root().to_path_buf()],
         SniffOptions {
-            max_depth: 2,
-            max_files: 64,
+            max_depth: 8,
+            max_files: 4096,
         },
     )
-    .is_ok_and(|rep| rep.privacy_floor == PrivacyTier::StrictOffline)
+    .is_ok_and(|rep| rep.privacy_floor == PrivacyTier::StrictOffline || rep.total_files >= 4096)
 }
 
-fn collect_all_string_candidates(val: &Value, out: &mut Vec<String>) {
-    if out.len() >= 128 {
-        return;
+const MAX_WSI_SCAN_DEPTH: usize = 32;
+const MAX_WSI_SCAN_NODES: usize = 65_536;
+
+fn scan_value_for_clinical_wsi(
+    vault: &Vault,
+    val: &Value,
+    current_key: Option<&str>,
+    depth: usize,
+    visited_nodes: &mut usize,
+    checked_strings: &mut HashSet<String>,
+) -> bool {
+    *visited_nodes += 1;
+    if depth > MAX_WSI_SCAN_DEPTH || *visited_nodes > MAX_WSI_SCAN_NODES {
+        // Fail closed to StrictOffline when argument nesting/fan-out exceeds scan budget.
+        return true;
     }
     match val {
         Value::String(s) => {
             let trimmed = s.trim();
-            if !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.contains('\n') {
-                out.push(trimmed.to_owned());
+            if trimmed.is_empty() || trimmed.contains('\n') {
+                return false;
             }
-        }
-        Value::Array(arr) => {
-            for item in arr.iter().take(64) {
-                collect_all_string_candidates(item, out);
+            if trimmed.len() > 4096 {
+                return current_key.is_some_and(is_path_arg_key);
             }
-        }
-        Value::Object(map) => {
-            for v in map.values() {
-                collect_all_string_candidates(v, out);
+            if !checked_strings.insert(trimmed.to_owned()) {
+                return false;
             }
+            is_clinical_wsi_path(trimmed) || vault_path_is_clinical_by_magic(vault, trimmed)
         }
-        _ => {}
+        Value::Array(arr) => arr.iter().any(|item| {
+            scan_value_for_clinical_wsi(
+                vault,
+                item,
+                current_key,
+                depth + 1,
+                visited_nodes,
+                checked_strings,
+            )
+        }),
+        Value::Object(map) => map.iter().any(|(k, v)| {
+            scan_value_for_clinical_wsi(
+                vault,
+                v,
+                Some(k.as_str()),
+                depth + 1,
+                visited_nodes,
+                checked_strings,
+            )
+        }),
+        _ => false,
     }
 }
 
@@ -1867,21 +2052,16 @@ fn effective_privacy_for_request(
             return base;
         }
     }
-    let mut paths = Vec::new();
-    collect_paths_from_value(args, None, &mut paths);
-    if paths
-        .iter()
-        .any(|p| is_clinical_wsi_path(p) || vault_path_is_clinical_by_magic(vault, p))
-    {
-        base.tier = PrivacyTier::StrictOffline;
-        return base;
-    }
-    let mut all_strings = Vec::new();
-    collect_all_string_candidates(args, &mut all_strings);
-    if all_strings
-        .iter()
-        .any(|s| is_clinical_wsi_path(s) || vault_path_is_clinical_by_magic(vault, s))
-    {
+    let mut visited_nodes = 0usize;
+    let mut checked_strings = HashSet::new();
+    if scan_value_for_clinical_wsi(
+        vault,
+        args,
+        None,
+        0,
+        &mut visited_nodes,
+        &mut checked_strings,
+    ) {
         base.tier = PrivacyTier::StrictOffline;
         return base;
     }
@@ -1941,6 +2121,9 @@ fn is_path_arg_key(key: &str) -> bool {
             | "sheet_path"
             | "compareimagepath"
             | "compare_image_path"
+            | "items"
+            | "sampleids"
+            | "sample_ids"
     ) || lower.ends_with("path")
         || lower.ends_with("_path")
         || lower.ends_with("paths")
@@ -2082,10 +2265,123 @@ const ALLOWED_OSI_METRICS: &[&str] = &[
     "coverage_pct",
     "variants",
     "insufficient_coverage",
+    "r_squared",
+    "n_timepoints",
+    "doubling_time_hr",
+    "growth_rate_per_hr",
+    "fold_expansion",
 ];
 
 fn is_allowlisted_osi_metric(k: &str) -> bool {
     ALLOWED_OSI_METRICS.contains(&k)
+}
+
+const ALLOWED_NESTED_METRIC_SEGMENTS: &[&str] = &[
+    "tm",
+    "deltaG",
+    "deltaH",
+    "deltaS",
+    "gcPercent",
+    "gc_percent",
+    "lengthBp",
+    "length_bp",
+    "length",
+    "secondary",
+    "hairpin",
+    "selfDimer",
+    "self_dimer",
+    "crossDimer",
+    "cross_dimer",
+    "homodimer",
+    "heterodimer",
+    "duplex",
+    "channels",
+    "channel",
+    "checks",
+    "check",
+    "stats",
+    "summary",
+    "pooled",
+    "fit",
+    "result",
+    "primary",
+    "calibration",
+    "ci",
+    "ci95",
+    "lowerPct",
+    "upperPct",
+    "lower",
+    "upper",
+    "bounds",
+    "residuals",
+    "parameters",
+    "params",
+    "min",
+    "max",
+    "mean",
+    "median",
+    "mode",
+    "std",
+    "sd",
+    "sem",
+    "cv",
+    "iqr",
+    "mad",
+    "q25",
+    "q50",
+    "q75",
+    "p5",
+    "p95",
+    "p99",
+    "sum",
+    "total",
+    "width",
+    "height",
+    "depth",
+    "planes",
+    "frames",
+    "timepoints",
+    "area",
+    "perimeter",
+    "circularity",
+    "eccentricity",
+    "solidity",
+    "intensity",
+    "background",
+    "snr",
+    "elapsedMs",
+    "elapsed_ms",
+    "totalElapsedMs",
+    "durationMs",
+    "passed",
+    "failed",
+    "warnings",
+    "errors",
+    "error",
+    "events",
+    "eventCount",
+    "event_count",
+    "parCount",
+    "par_count",
+    "parameterCount",
+    "bitDepth",
+    "bit_depth",
+    "dtype",
+    "rSquared",
+    "r_squared",
+    "aic",
+    "bic",
+    "rmse",
+    "sse",
+    "dof",
+];
+
+fn is_allowlisted_nested_segment(seg: &str) -> bool {
+    ALLOWED_NESTED_METRIC_SEGMENTS.contains(&seg) || is_allowlisted_osi_metric(seg)
+}
+
+fn is_array_index_segment(seg: &str) -> bool {
+    !seg.is_empty() && seg.len() <= 4 && seg.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn collect_output_schemas<'a>(pack: &'a LoadedPack, cap: &'a Capability) -> Vec<&'a Value> {
@@ -2102,50 +2398,130 @@ fn collect_output_schemas<'a>(pack: &'a LoadedPack, cap: &'a Capability) -> Vec<
     schemas
 }
 
-fn schema_properties_contain_key(props: &serde_json::Map<String, Value>, key: &str, depth: usize) -> bool {
+fn schema_matches_segments(
+    props: &serde_json::Map<String, Value>,
+    segments: &[String],
+    depth: usize,
+) -> bool {
+    if segments.is_empty() || depth > 8 {
+        return false;
+    }
+    let head = segments[0].as_str();
+    let Some(child) = props.get(head) else {
+        return false;
+    };
+    if segments.len() == 1 {
+        return true;
+    }
+    let rest = &segments[1..];
+    if is_array_index_segment(rest[0].as_str()) {
+        if rest.len() == 1 {
+            return child.get("type").and_then(Value::as_str) == Some("array")
+                || child.get("items").is_some();
+        }
+        if let Some(item_props) = child
+            .get("items")
+            .and_then(|i| i.get("properties"))
+            .and_then(Value::as_object)
+        {
+            return schema_matches_segments(item_props, &rest[1..], depth + 1);
+        }
+        return false;
+    }
+    if let Some(sub) = child.get("properties").and_then(Value::as_object) {
+        return schema_matches_segments(sub, rest, depth + 1);
+    }
+    false
+}
+
+fn schema_allows_path_segments(schemas: &[&Value], segments: &[String]) -> bool {
+    for schema in schemas {
+        if schema
+            .pointer("/properties/metrics/properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| schema_matches_segments(p, segments, 0))
+        {
+            return true;
+        }
+        if schema
+            .pointer("/properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| schema_matches_segments(p, segments, 0))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn schema_declares_top_level_key(schemas: &[&Value], key: &str) -> bool {
+    schemas.iter().any(|schema| {
+        schema
+            .pointer("/properties/metrics/properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.contains_key(key))
+            || schema
+                .pointer("/properties")
+                .and_then(Value::as_object)
+                .is_some_and(|p| p.contains_key(key))
+    })
+}
+
+fn schema_declares_any_property_name(
+    props: &serde_json::Map<String, Value>,
+    name: &str,
+    depth: usize,
+) -> bool {
     if depth > 6 {
         return false;
     }
-    if props.contains_key(key) {
+    if props.contains_key(name) {
         return true;
     }
-    if let Some((head, tail)) = key.split_once('.') {
-        if let Some(child) = props.get(head) {
-            if let Some(sub) = child.get("properties").and_then(Value::as_object) {
-                if schema_properties_contain_key(sub, tail, depth + 1) {
-                    return true;
-                }
-            }
-        }
-    }
     for child in props.values() {
-        if let Some(sub) = child.get("properties").and_then(Value::as_object) {
-            if schema_properties_contain_key(sub, key, depth + 1) {
-                return true;
-            }
+        if let Some(sub) = child.get("properties").and_then(Value::as_object)
+            && schema_declares_any_property_name(sub, name, depth + 1)
+        {
+            return true;
         }
         if let Some(sub) = child
             .get("items")
             .and_then(|i| i.get("properties"))
             .and_then(Value::as_object)
+            && schema_declares_any_property_name(sub, name, depth + 1)
         {
-            if schema_properties_contain_key(sub, key, depth + 1) {
-                return true;
-            }
+            return true;
+        }
+    }
+    false
+}
+
+fn schema_knows_segment_name(schemas: &[&Value], seg: &str) -> bool {
+    for schema in schemas {
+        if schema
+            .pointer("/properties/metrics/properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| schema_declares_any_property_name(p, seg, 0))
+        {
+            return true;
+        }
+        if schema
+            .pointer("/properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| schema_declares_any_property_name(p, seg, 0))
+        {
+            return true;
         }
     }
     false
 }
 
 fn schema_allows_single_key(schemas: &[&Value], key: &str) -> bool {
+    let segments: Vec<String> = key.split('.').map(str::to_owned).collect();
+    if schema_allows_path_segments(schemas, &segments) {
+        return true;
+    }
     for schema in schemas {
-        if schema
-            .pointer("/properties/metrics/properties")
-            .and_then(Value::as_object)
-            .is_some_and(|p| schema_properties_contain_key(p, key, 0))
-        {
-            return true;
-        }
         if schema
             .pointer("/properties/metrics/metricAllowlist")
             .and_then(Value::as_array)
@@ -2157,13 +2533,6 @@ fn schema_allows_single_key(schemas: &[&Value], key: &str) -> bool {
             .get("metricAllowlist")
             .and_then(Value::as_array)
             .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(key)))
-        {
-            return true;
-        }
-        if schema
-            .pointer("/properties")
-            .and_then(Value::as_object)
-            .is_some_and(|p| schema_properties_contain_key(p, key, 0))
         {
             return true;
         }
@@ -2522,8 +2891,41 @@ fn collect_nested_metrics(
     }
 }
 
+fn metric_path_priority_tier(segments: &[String]) -> u8 {
+    if segments.len() == 1 {
+        0
+    } else if segments.iter().any(|s| is_array_index_segment(s)) {
+        4
+    } else if segments.len() == 2 && segments[0] == segments[1] {
+        1
+    } else if segments.len() == 2
+        && matches!(
+            segments[0].as_str(),
+            "tm" | "result" | "summary" | "stats" | "fit" | "pooled" | "primary" | "calibration"
+        )
+    {
+        2
+    } else {
+        3
+    }
+}
+
+fn nested_segments_safe_for_summary(segments: &[String], output_schemas: &[&Value]) -> bool {
+    if schema_allows_path_segments(output_schemas, segments) {
+        return true;
+    }
+    segments.iter().all(|seg| {
+        is_array_index_segment(seg)
+            || is_allowlisted_nested_segment(seg)
+            || schema_knows_segment_name(output_schemas, seg)
+    })
+}
+
 fn resolve_nested_metric_key(
     segments: &[String],
+    tier: u8,
+    leaf_collision_count: usize,
+    source_root_keys: &HashSet<String>,
     shield: PrivacyShield,
     output_schemas: &[&Value],
     existing: &serde_json::Map<String, Value>,
@@ -2533,35 +2935,114 @@ fn resolve_nested_metric_key(
     let dotted = segments.join(".");
     let underscored = segments.join("_");
 
+    // Determine whether this path may claim the bare `leaf` key:
+    // - Top-level scalars (tier 0) always claim their own key.
+    // - Self-named / primary summary 2-segment containers (tiers 1 & 2, e.g. `tm.tm`, `tm.deltaG`)
+    //   claim `leaf` when not already occupied by a top-level scalar and not colliding with a
+    //   distinct top-level sibling container named `leaf`.
+    // - Secondary 2-segment objects (tier 3, depth == 2) only claim `leaf` when no other
+    //   non-array path shares `leaf` AND no distinct top-level key/schema property has name `leaf`.
+    // - Deeper paths (depth >= 3, e.g. `secondary.hairpin.tm`) and array-element paths (tier 4,
+    //   e.g. `checks.0.elapsedMs`, `channels.0.min`) NEVER hijack bare `leaf` names.
+    let collides_with_distinct_root = segments.len() >= 2
+        && segments[0] != leaf
+        && (source_root_keys.contains(leaf) || schema_declares_top_level_key(output_schemas, leaf));
+    let can_claim_bare_leaf = match tier {
+        0 => true,
+        1 | 2 => !collides_with_distinct_root,
+        3 => segments.len() == 2 && leaf_collision_count <= 1 && !collides_with_distinct_root,
+        _ => false,
+    };
+
     if shield.tier == PrivacyTier::OpenLocalDefault {
-        if !existing.contains_key(leaf) {
+        if can_claim_bare_leaf && !existing.contains_key(leaf) {
             return leaf.to_owned();
+        }
+        if !existing.contains_key(&dotted) {
+            return dotted;
         }
         if !existing.contains_key(&underscored) {
             return underscored;
         }
+        return next_metric_alias(existing, alias_counter);
+    }
+
+    let bare_leaf_allowed = can_claim_bare_leaf
+        && (schema_allows_metric_key(output_schemas, leaf)
+            || is_allowlisted_osi_metric(leaf)
+            || (tier <= 2 && is_allowlisted_nested_segment(leaf))
+            || (tier <= 2 && schema_knows_segment_name(output_schemas, leaf)));
+    if bare_leaf_allowed && !existing.contains_key(leaf) {
+        return leaf.to_owned();
+    }
+
+    let dotted_allowed = schema_allows_metric_key(output_schemas, &dotted)
+        || nested_segments_safe_for_summary(segments, output_schemas);
+    if dotted_allowed && !existing.contains_key(&dotted) {
         return dotted;
     }
 
-    let dotted_allowed = schema_allows_metric_key(output_schemas, &dotted);
-    let underscored_allowed =
-        schema_allows_metric_key(output_schemas, &underscored) || is_allowlisted_osi_metric(&underscored);
-    let leaf_allowed =
-        schema_allows_metric_key(output_schemas, leaf) || is_allowlisted_osi_metric(leaf);
-
-    if dotted_allowed || underscored_allowed || leaf_allowed {
-        if leaf_allowed && !existing.contains_key(leaf) {
-            return leaf.to_owned();
-        }
-        if underscored_allowed && !existing.contains_key(&underscored) {
-            return underscored;
-        }
-        if dotted_allowed && !existing.contains_key(&dotted) {
-            return dotted;
-        }
+    let underscored_allowed = schema_allows_metric_key(output_schemas, &underscored)
+        || is_allowlisted_osi_metric(&underscored);
+    if underscored_allowed && !existing.contains_key(&underscored) {
+        return underscored;
     }
 
     next_metric_alias(existing, alias_counter)
+}
+
+fn build_sanitized_metrics_map(
+    extracted: Vec<(Vec<String>, Value)>,
+    source_obj: Option<&serde_json::Map<String, Value>>,
+    shield: PrivacyShield,
+    output_schemas: &[&Value],
+    alias_counter: &mut usize,
+) -> serde_json::Map<String, Value> {
+    let source_root_keys: HashSet<String> = source_obj
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+
+    let mut leaf_counts: HashMap<String, usize> = HashMap::new();
+    for (segments, _) in &extracted {
+        if !segments.iter().any(|s| is_array_index_segment(s))
+            && let Some(leaf) = segments.last()
+        {
+            *leaf_counts.entry(leaf.clone()).or_insert(0) += 1;
+        }
+    }
+
+    let mut indexed: Vec<(usize, u8, Vec<String>, Value)> = extracted
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (segments, val))| {
+            let tier = metric_path_priority_tier(&segments);
+            (idx, tier, segments, val)
+        })
+        .collect();
+    // Sort by (priority_tier, original_order) so primary/summary metrics always claim canonical
+    // keys before secondary or array-element metrics while preserving deterministic source order.
+    indexed.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut m = serde_json::Map::new();
+    for (_, tier, segments, v) in indexed {
+        let leaf_collision_count = segments
+            .last()
+            .and_then(|l| leaf_counts.get(l))
+            .copied()
+            .unwrap_or(0);
+        let safe_k = resolve_nested_metric_key(
+            &segments,
+            tier,
+            leaf_collision_count,
+            &source_root_keys,
+            shield,
+            output_schemas,
+            &m,
+            alias_counter,
+        );
+        m.insert(safe_k, v);
+    }
+    m
 }
 
 fn sanitize_envelope_data(
@@ -2580,32 +3061,24 @@ fn sanitize_envelope_data(
         if let Some(metrics) = obj.get("metrics") {
             let mut extracted = Vec::new();
             collect_nested_metrics(metrics, &[], 0, true, &mut extracted);
-            let mut m = serde_json::Map::new();
-            for (segments, v) in extracted {
-                let safe_k = resolve_nested_metric_key(
-                    &segments,
-                    shield,
-                    output_schemas,
-                    &m,
-                    &mut alias_counter,
-                );
-                m.insert(safe_k, v);
-            }
+            let m = build_sanitized_metrics_map(
+                extracted,
+                metrics.as_object(),
+                shield,
+                output_schemas,
+                &mut alias_counter,
+            );
             out.insert("metrics".into(), Value::Object(m));
         } else {
             let mut extracted = Vec::new();
             collect_nested_metrics(raw, &[], 0, false, &mut extracted);
-            let mut m = serde_json::Map::new();
-            for (segments, v) in extracted {
-                let safe_k = resolve_nested_metric_key(
-                    &segments,
-                    shield,
-                    output_schemas,
-                    &m,
-                    &mut alias_counter,
-                );
-                m.insert(safe_k, v);
-            }
+            let m = build_sanitized_metrics_map(
+                extracted,
+                Some(obj),
+                shield,
+                output_schemas,
+                &mut alias_counter,
+            );
             if !m.is_empty() {
                 out.insert("metrics".into(), Value::Object(m));
             }
@@ -3359,5 +3832,297 @@ mod tests {
             })
             .unwrap();
         assert_eq!(env.qc["auto"], "pass");
+    }
+
+    struct NestedMetricsExecutor {
+        payload: Value,
+    }
+    impl ToolExecutor for NestedMetricsExecutor {
+        fn execute(
+            &self,
+            _pack: &LoadedPack,
+            _cap: &Capability,
+            _args: &Value,
+            _workspace_root: &Path,
+            _privacy: PrivacyShield,
+        ) -> Result<WorkerExecutionResult> {
+            Ok(WorkerExecutionResult {
+                status: AttemptStatus::Ok,
+                data: self.payload.clone(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[test]
+    fn nested_metric_extraction_preserves_primary_oligo_tm_and_array_paths_without_phi_leak() {
+        // Reproduces P0-P10-1 (`pstash oligo_thermodynamics` + `sigcurve` `checks[]` + PHI dict):
+        // Alphabetically, `checks` and `secondary` precede `tm` and `totalElapsedMs`.
+        let raw = json!({
+            "Patient_JaneDoe_MRN8821": { "secretScore": 99.0 },
+            "checks": [
+                { "elapsedMs": 1.2, "error": 0.0 },
+                { "elapsedMs": 3.4, "error": 0.0 }
+            ],
+            "channels": [
+                { "min": 10.0, "max": 4095.0 }
+            ],
+            "secondary": {
+                "hairpin": { "tm": 50.7, "deltaG": -0.95 },
+                "selfDimer": { "tm": 51.4, "deltaG": -12.94 }
+            },
+            "tm": {
+                "tm": 67.49,
+                "deltaG": -24.07,
+                "gcPercent": 55.0
+            },
+            "totalElapsedMs": 4.6
+        });
+
+        let out_schema = json!({
+            "type": "object",
+            "properties": {
+                "tm": {
+                    "type": "object",
+                    "properties": {
+                        "tm": { "type": "number" },
+                        "deltaG": { "type": "number" },
+                        "gcPercent": { "type": "number" }
+                    }
+                },
+                "secondary": {
+                    "type": "object",
+                    "properties": {
+                        "hairpin": {
+                            "type": "object",
+                            "properties": {
+                                "tm": { "type": "number" },
+                                "deltaG": { "type": "number" }
+                            }
+                        },
+                        "selfDimer": {
+                            "type": "object",
+                            "properties": {
+                                "tm": { "type": "number" },
+                                "deltaG": { "type": "number" }
+                            }
+                        }
+                    }
+                },
+                "totalElapsedMs": { "type": "number" }
+            }
+        });
+
+        let sanitized = sanitize_envelope_data(
+            &raw,
+            PrivacyShield::new(PrivacyTier::SummaryOnly),
+            &[&out_schema],
+        );
+        let metrics = sanitized["metrics"].as_object().unwrap();
+
+        // Primary primer duplex values MUST win bare `"tm"` and `"deltaG"`!
+        assert_eq!(metrics.get("tm").and_then(Value::as_f64), Some(67.49));
+        assert_eq!(metrics.get("deltaG").and_then(Value::as_f64), Some(-24.07));
+        assert_eq!(metrics.get("gcPercent").and_then(Value::as_f64), Some(55.0));
+        // Secondary structures get readable dotted paths instead of hijacking `"tm"` or becoming `metric_06`
+        assert_eq!(
+            metrics.get("secondary.hairpin.tm").and_then(Value::as_f64),
+            Some(50.7)
+        );
+        assert_eq!(
+            metrics
+                .get("secondary.hairpin.deltaG")
+                .and_then(Value::as_f64),
+            Some(-0.95)
+        );
+        assert_eq!(
+            metrics
+                .get("secondary.selfDimer.tm")
+                .and_then(Value::as_f64),
+            Some(51.4)
+        );
+        // Array items keep indexed dotted paths and never steal top-level scalar names
+        assert_eq!(
+            metrics.get("totalElapsedMs").and_then(Value::as_f64),
+            Some(4.6)
+        );
+        assert_eq!(
+            metrics.get("checks.0.elapsedMs").and_then(Value::as_f64),
+            Some(1.2)
+        );
+        assert_eq!(
+            metrics.get("checks.1.elapsedMs").and_then(Value::as_f64),
+            Some(3.4)
+        );
+        assert_eq!(
+            metrics.get("channels.0.max").and_then(Value::as_f64),
+            Some(4095.0)
+        );
+        // Unknown PHI dynamic key MUST be redacted to `metric_01`
+        assert!(
+            !metrics.keys().any(|k| k.contains("JaneDoe") || k.contains("MRN")),
+            "PHI key leaked into metrics: {metrics:?}"
+        );
+        assert_eq!(metrics.get("metric_01").and_then(Value::as_f64), Some(99.0));
+    }
+
+    #[test]
+    fn broker_blocks_corrupted_ledger_before_exec_wsi_at_index_70_and_skill_path_traversal() {
+        let dir = tempdir().unwrap();
+        let outside_secret = dir.path().join("secret.json");
+        fs::write(&outside_secret, br#"{"leaked":true}"#).unwrap();
+
+        // 1. P0-L9-6: LoadedPack refuses `../secret.json`, `/etc/passwd`, and cross-pack `packs/other/...`
+        let bad_pack_dir = dir.path().join("packs/evil");
+        fs::create_dir_all(&bad_pack_dir).unwrap();
+        for bad_skill in [
+            "../secret.json",
+            "../../secret.json",
+            "/etc/passwd",
+            "packs/other/SKILL.digest.json",
+        ] {
+            let manifest_json = json!({
+                "schemaVersion": "osi-app.v2",
+                "id": "evil",
+                "name": "Evil",
+                "version": "1.0.0",
+                "tier": "B",
+                "discipline": "biology",
+                "engineOwner": "evil",
+                "runtime": "cli",
+                "entrypoint": { "command": "evil", "args": [] },
+                "consumes": [],
+                "produces": [],
+                "capabilities": [],
+                "privacyFloor": "summary_only",
+                "supportedExtensions": [],
+                "skillPath": bad_skill,
+                "permissions": {
+                    "vaultRead": [],
+                    "vaultWrite": [],
+                    "networkAllowlist": [],
+                    "subprocess": false
+                }
+            });
+            fs::write(
+                bad_pack_dir.join("osi-app.json"),
+                serde_json::to_vec(&manifest_json).unwrap(),
+            )
+            .unwrap();
+            let err = LoadedPack::load_from_dir(&bad_pack_dir).unwrap_err();
+            assert_eq!(err.code, ErrorCode::PathTraversal, "skillPath={bad_skill}");
+        }
+
+        // 2. P0-L9-5: Clinical WSI at array index 70 (>64) escalates to StrictOffline!
+        let vault = Vault::new(dir.path().join("vault")).unwrap();
+        let mut pack = test_pack("web-wasm", "node", None);
+        let batch_cap = Capability {
+            id: "demo.scan_batch".into(),
+            tool: "scan_batch".into(),
+            description: "Scan batch".into(),
+            effect: "compute".into(),
+            batch_mode: "pooled".into(),
+            input_schema: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["labels"],
+                "properties": {
+                    "labels": { "type": "array", "items": { "type": "string" } }
+                }
+            }),
+            replays_native: None,
+            max_items: None,
+            exit_map: None,
+            output_schema: None,
+        };
+        pack.manifest.capabilities.push(batch_cap.clone());
+        pack.capabilities_by_tool
+            .insert("scan_batch".into(), batch_cap);
+        pack.schemas_doc = json!({
+            "schemaVersion": "osi-schemas.v1",
+            "allowlistOnly": true,
+            "capabilities": {
+                "analyze": {},
+                "publish": {},
+                "scan_batch": {}
+            }
+        });
+
+        let catalog = PackCatalog::from_packs(dir.path(), vec![pack]);
+        let jobs = JobStore::open(vault.root()).unwrap();
+        let mut broker = Broker::with_executor(
+            vault.clone(),
+            catalog,
+            jobs,
+            NestedMetricsExecutor {
+                payload: json!({"metrics": {"count": 71}}),
+            },
+            PrivacyTier::SummaryOnly,
+        );
+
+        let mut items: Vec<Value> = (0..70).map(|i| json!(format!("Raw/item_{i}.csv"))).collect();
+        items.push(json!("Raw/patient_slide.svs"));
+        let wsi_err = broker
+            .run(RunRequest {
+                session_id: "s-wsi".into(),
+                app: "demo".into(),
+                tool: "scan_batch".into(),
+                args: json!({ "labels": items }),
+                input_id: None,
+                design: None,
+                inferential: false,
+                require_calibration: false,
+                dry_run: false,
+                host_launched: true,
+                attested_local_model: false,
+                target_path: None,
+            })
+            .unwrap_err();
+        assert_eq!(wsi_err.code, ErrorCode::StrictOfflineBlocked);
+
+        // 3. P0-L9-1: Corrupt ledger blocks `broker.run` BEFORE executing tool or writing `Runs/`
+        let ok_env = broker
+            .run(RunRequest {
+                session_id: "s-ok".into(),
+                app: "demo".into(),
+                tool: "scan_batch".into(),
+                args: json!({ "labels": ["Raw/a.csv"] }),
+                input_id: None,
+                design: None,
+                inferential: false,
+                require_calibration: false,
+                dry_run: false,
+                host_launched: true,
+                attested_local_model: false,
+                target_path: None,
+            })
+            .unwrap();
+        assert!(vault.root().join(format!("Runs/{}/osi-run.json", ok_env.run_id)).is_file());
+        let runs_before = fs::read_dir(vault.root().join("Runs")).unwrap().count();
+
+        // Delete `.attempts.head` to simulate head deletion tampering
+        fs::remove_file(vault.root().join("Ledger/.attempts.head")).unwrap();
+        let tamper_err = broker
+            .run(RunRequest {
+                session_id: "s-tamper".into(),
+                app: "demo".into(),
+                tool: "scan_batch".into(),
+                args: json!({ "labels": ["Raw/b.csv"] }),
+                input_id: None,
+                design: None,
+                inferential: false,
+                require_calibration: false,
+                dry_run: false,
+                host_launched: true,
+                attested_local_model: false,
+                target_path: None,
+            })
+            .unwrap_err();
+        assert_eq!(tamper_err.code, ErrorCode::InvalidArgument);
+        let runs_after = fs::read_dir(vault.root().join("Runs")).unwrap().count();
+        assert_eq!(
+            runs_after, runs_before,
+            "Broker must NOT write Runs/<id>/osi-run.json when Ledger verification fails!"
+        );
     }
 }

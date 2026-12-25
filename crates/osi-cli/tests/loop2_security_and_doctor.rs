@@ -476,12 +476,25 @@ fn p0_2_blocks_spoofed_schema_summaries_and_clinical_magic_byte_handoffs() {
     .unwrap();
 
     // 2. Clinical magic-byte handoff payloads disguised as `.tif` and extensionless binary
+    //    (Note: `osi.panel.png/1` rejects non-PNG bytes upfront at the PNG firewall!)
     let vault = Vault::new(&vault_dir).unwrap();
     let aperio_tif = b"II*\x00\x08\x00\x00\x00Aperio Image Library";
+    assert!(
+        HandoffEnvelope::new(
+            "pixelogy",
+            "cytocount",
+            "osi.panel.png/1",
+            "image/tiff",
+            "slide.tif",
+            &sha256_hex(aperio_tif),
+            aperio_tif,
+        )
+        .is_err()
+    );
     let aperio_ho = HandoffEnvelope::new(
         "pixelogy",
         "cytocount",
-        "osi.panel.png/1",
+        "osi.roi/1",
         "image/tiff",
         "slide.tif",
         &sha256_hex(aperio_tif),

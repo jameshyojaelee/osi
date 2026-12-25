@@ -100,7 +100,7 @@ fn map_nofollow_open_err(err: std::io::Error) -> OsiError {
 
 /// Open or create a lock file without following symlinks (`O_NOFOLLOW | O_NONBLOCK`) and verify
 /// the opened descriptor is a regular file (rejecting FIFOs/devices/directories).
-pub(crate) fn open_lock_nofollow(path: &Path) -> Result<File> {
+pub fn open_lock_nofollow(path: &Path) -> Result<File> {
     reject_link(path)?;
     let mut opts = OpenOptions::new();
     opts.create(true).truncate(false).read(true).write(true);
@@ -119,7 +119,7 @@ pub(crate) fn open_lock_nofollow(path: &Path) -> Result<File> {
 
 /// Read an optional regular state file without following symlinks (`O_NOFOLLOW | O_NONBLOCK`)
 /// and with an explicit upper bound `max_bytes`.
-pub(crate) fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>> {
+pub fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>> {
     reject_link(path)?;
     let mut opts = OpenOptions::new();
     opts.read(true);
@@ -142,13 +142,47 @@ pub(crate) fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Optio
     }
     Ok(Some(buf))
 }
+
+/// Open or create an append-only regular file without following symlinks (`O_NOFOLLOW | O_NONBLOCK`).
+pub(crate) fn open_append_nofollow(path: &Path) -> Result<File> {
+    reject_link(path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = opts.open(path).map_err(map_nofollow_open_err)?;
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::path());
+    }
+    Ok(file)
+}
+
+/// Open an existing regular file for writing/truncation without following symlinks (`O_NOFOLLOW | O_NONBLOCK`).
+pub(crate) fn open_write_nofollow(path: &Path) -> Result<File> {
+    reject_link(path)?;
+    let mut opts = OpenOptions::new();
+    opts.write(true);
+    #[cfg(unix)]
+    {
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = opts.open(path).map_err(map_nofollow_open_err)?;
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::path());
+    }
+    Ok(file)
+}
 pub(crate) fn sync_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
     Ok(())
 }
 /// Low-level write for trusted, already confined parent directories.
-pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or_else(OsiError::path)?;
     reject_link(path)?;
     let tmp = parent.join(format!(".{}.tmp", uuid_v7()));

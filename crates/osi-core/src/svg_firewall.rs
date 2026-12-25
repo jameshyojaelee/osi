@@ -295,46 +295,95 @@ fn encode_base64_std(bytes: &[u8]) -> String {
     out
 }
 
-fn sanitize_png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if bytes.len() > 16 * 1024 * 1024 || !bytes.starts_with(SIG) {
-        return None;
+fn invalid_png() -> OsiError {
+    OsiError::invalid("Invalid or unsupported PNG")
+}
+
+/// IEEE 802.3 CRC-32 as specified in ISO/IEC 15948 (PNG) Annex D.
+pub fn png_crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        let mut c = (crc ^ (b as u32)) & 0xff;
+        for _ in 0..8 {
+            c = if (c & 1) != 0 {
+                0xedb8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        crc = (crc >> 8) ^ c;
     }
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_limits(png::Limits {
-        bytes: 32 * 1024 * 1024,
-    });
-    decoder.set_ignore_text_chunk(true);
-    decoder.set_ignore_iccp_chunk(true);
-    let reader = decoder.read_info().ok()?;
-    if reader.info().animation_control.is_some() {
-        return None;
+    !crc
+}
+
+/// Validate a static PNG binary (signature, chunk framing, IEEE 802.3 CRC-32 on every chunk,
+/// unique `IHDR`, non-empty `IDAT` deflate scanlines, exact `IEND` termination, zero APNG
+/// `acTL`/`fcTL`/`fdAT` chunks) and strip all non-allowlisted ancillary metadata (`tEXt`, `zTXt`,
+/// `iTXt`, `eXIf`, `iCCP`, `tIME`, vendor chunks) so PHI cannot cross handoff boundaries.
+pub fn sanitize_png(bytes: &[u8], max_bytes: usize) -> Result<Vec<u8>> {
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() > max_bytes || bytes.len() < 33 || !bytes.starts_with(SIG) {
+        return Err(invalid_png());
     }
 
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(SIG);
     let mut pos = 8usize;
     let mut first = true;
-    let mut saw_idat = false;
+    let mut saw_nonempty_idat = false;
+    let mut reached_iend = false;
 
     while pos < bytes.len() {
         if pos + 12 > bytes.len() {
-            return None;
+            return Err(invalid_png());
         }
-        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
-        let end = pos.checked_add(12)?.checked_add(len)?;
+        let len = u32::from_be_bytes(
+            bytes[pos..pos + 4]
+                .try_into()
+                .map_err(|_| invalid_png())?,
+        ) as usize;
+        let crc_offset = pos
+            .checked_add(8)
+            .and_then(|v| v.checked_add(len))
+            .ok_or_else(invalid_png)?;
+        let end = crc_offset.checked_add(4).ok_or_else(invalid_png)?;
         if end > bytes.len() {
-            return None;
+            return Err(invalid_png());
         }
         let kind = &bytes[pos + 4..pos + 8];
+        if !kind.iter().all(u8::is_ascii_alphabetic) {
+            return Err(invalid_png());
+        }
+        let expected_crc = u32::from_be_bytes(
+            bytes[crc_offset..end]
+                .try_into()
+                .map_err(|_| invalid_png())?,
+        );
+        if png_crc32(&bytes[pos + 4..crc_offset]) != expected_crc {
+            return Err(OsiError::invalid("PNG chunk CRC-32 mismatch"));
+        }
+
         if first {
             if kind != b"IHDR" || len != 13 {
-                return None;
+                return Err(invalid_png());
+            }
+            let width = u32::from_be_bytes(bytes[pos + 8..pos + 12].try_into().unwrap());
+            let height = u32::from_be_bytes(bytes[pos + 12..pos + 16].try_into().unwrap());
+            if width == 0 || height == 0 || width > 65_535 || height > 65_535 {
+                return Err(invalid_png());
             }
             first = false;
+        } else if kind == b"IHDR" {
+            return Err(invalid_png());
         }
-        if kind == b"IDAT" {
-            saw_idat = true;
+
+        if matches!(kind, b"acTL" | b"fcTL" | b"fdAT") {
+            return Err(OsiError::invalid(
+                "Animated PNG (APNG) is not permitted in static panel contracts",
+            ));
+        }
+        if kind == b"IDAT" && len > 0 {
+            saw_nonempty_idat = true;
         }
         if matches!(
             kind,
@@ -354,13 +403,35 @@ fn sanitize_png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
         }
         pos = end;
         if kind == b"IEND" {
-            if len != 0 || !saw_idat || pos != bytes.len() {
-                return None;
+            if len != 0 || !saw_nonempty_idat || pos != bytes.len() {
+                return Err(invalid_png());
             }
-            return Some(out);
+            reached_iend = true;
+            break;
         }
     }
-    None
+
+    if !reached_iend {
+        return Err(invalid_png());
+    }
+
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(&out));
+    decoder.set_limits(png::Limits {
+        bytes: 64 * 1024 * 1024,
+    });
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let mut reader = decoder.read_info().map_err(|_| invalid_png())?;
+    if reader.info().animation_control.is_some() {
+        return Err(invalid_png());
+    }
+    while reader.next_row().map_err(|_| invalid_png())?.is_some() {}
+
+    Ok(out)
+}
+
+fn sanitize_png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    sanitize_png(bytes, 16 * 1024 * 1024).ok()
 }
 
 fn sanitize_jpeg_bytes(bytes: &[u8]) -> Option<Vec<u8>> {

@@ -508,3 +508,158 @@ fn handoff_tampering_on_disk_is_detected() {
     fs::write(folder.join("envelope.json"), pretty).unwrap();
     assert!(accept_handoff(&vault, &e.handoff_id, "figsmith").is_err());
 }
+
+#[test]
+fn ledger_blocks_head_deletion_truncation_and_rollback_suffix_forgery() {
+    let (dir, ledger, file) = ledger_with(3);
+    let head = dir.path().join("Ledger/.attempts.head");
+    assert!(head.is_file());
+
+    // 1. Deleting `.attempts.head` + truncating last line MUST fail closed on verify, recover, & append
+    let orig_lines = fs::read_to_string(&file).unwrap();
+    let orig_head = fs::read(&head).unwrap();
+    let two_lines: Vec<&str> = orig_lines.lines().take(2).collect();
+    fs::write(&file, format!("{}\n", two_lines.join("\n"))).unwrap();
+    fs::remove_file(&head).unwrap();
+
+    assert!(ledger.verify_chain().is_err(), "deleted .attempts.head went undetected!");
+    assert!(
+        ledger.recover_and_verify_chain().is_err(),
+        "recover_and_verify_chain must fail closed when .attempts.head is missing"
+    );
+    assert!(
+        ledger.append(&attempt(99, AttemptStatus::Ok)).is_err(),
+        "append must refuse to recreate a deleted .attempts.head on non-empty ledger"
+    );
+
+    // 2. Rolling `.attempts.head` back to seq=2 while 3 valid lines exist MUST fail closed
+    let entry2: LedgerEntry = serde_json::from_str(two_lines[1]).unwrap();
+    fs::write(&file, &orig_lines).unwrap();
+    fs::write(&head, format!("2 {}\n", entry2.entry_hash)).unwrap();
+    assert!(
+        ledger.verify_chain().is_err(),
+        "rollback of .attempts.head with extra trailing lines must be detected"
+    );
+    assert!(ledger.recover_and_verify_chain().is_err());
+
+    // Restore valid state -> passes cleanly
+    fs::write(&head, &orig_head).unwrap();
+    assert_eq!(ledger.verify_chain().unwrap().len(), 3);
+    assert_eq!(ledger.recover_and_verify_chain().unwrap().len(), 3);
+}
+
+fn build_png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let crc = osi_core::svg_firewall::png_crc32(&out[4..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+    out
+}
+
+fn build_valid_png_with_text(width: u32, height: u32, text_payload: Option<&[u8]>) -> Vec<u8> {
+    let mut buf = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut buf, width, height);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        let pixels = vec![0x42u8; (width * height * 3) as usize];
+        writer.write_image_data(&pixels).unwrap();
+    }
+    let Some(txt) = text_payload else {
+        return buf;
+    };
+    // Splice a valid CRC-checked `tEXt` chunk right before `IEND` (last 12 bytes)
+    let split = buf.len() - 12;
+    let mut with_meta = Vec::from(&buf[..split]);
+    with_meta.extend_from_slice(&build_png_chunk(b"tEXt", txt));
+    with_meta.extend_from_slice(&buf[split..]);
+    with_meta
+}
+
+#[test]
+fn handoff_png_firewall_strips_phi_chunks_and_rejects_corrupt_crc_apng_and_polyglots() {
+    assert_eq!(osi_core::svg_firewall::png_crc32(b"IEND"), 0xae42_6082);
+
+    let dir = tempdir().unwrap();
+    let vault = Vault::new(dir.path()).unwrap();
+
+    // 1. Valid PNG containing PHI `tEXt` chunk: `HandoffEnvelope::new` sets `cleanSha256` to the
+    //    stripped digest, and `accept_handoff` returns PHI-stripped PNG bytes!
+    let phi_png = build_valid_png_with_text(4, 3, Some(b"Comment\0Patient_JaneDoe_MRN8821"));
+    assert!(
+        phi_png
+            .windows(b"MRN8821".len())
+            .any(|w| w == b"MRN8821")
+    );
+    let mut env = envelope("osi.panel.png/1", "image/png", "panel.png", &phi_png);
+    assert!(env.clean_sha256.is_some());
+    assert_ne!(env.clean_sha256.as_deref(), Some(env.raw_sha256.as_str()));
+    env.calibration = Some(json!({
+        "status": "measured",
+        "umPerPx": 0.5,
+        "renderedWidthPx": 4,
+        "renderedHeightPx": 3
+    }));
+
+    publish_handoff(&vault, &env, &phi_png).unwrap();
+    let accepted = accept_handoff(&vault, &env.handoff_id, "figsmith").unwrap();
+    assert!(
+        !accepted
+            .payload
+            .windows(b"MRN8821".len())
+            .any(|w| w == b"MRN8821"),
+        "PHI tEXt chunk leaked through osi.panel.png/1 handoff!"
+    );
+    assert_eq!(
+        Some(sha256_hex(&accepted.payload)),
+        env.clean_sha256
+    );
+
+    // Mismatched calibration renderedWidthPx vs PNG IHDR is rejected
+    let mut bad_cal = env.clone();
+    bad_cal.handoff_id = uuid::Uuid::new_v4().to_string();
+    bad_cal.calibration = Some(json!({
+        "status": "measured",
+        "umPerPx": 0.5,
+        "renderedWidthPx": 999,
+        "renderedHeightPx": 3
+    }));
+    assert!(publish_handoff(&vault, &bad_cal, &phi_png).is_err());
+
+    // 2. Forged/omitted `cleanSha256` on a PHI-bearing PNG is refused (cannot smuggle raw PHI)
+    let mut no_clean = env.clone();
+    no_clean.handoff_id = uuid::Uuid::new_v4().to_string();
+    no_clean.clean_sha256 = None;
+    assert!(publish_handoff(&vault, &no_clean, &phi_png).is_err());
+
+    // 3. Corrupt CRC-32, non-PNG polyglot, trailing bytes after IEND, and APNG `acTL` all fail closed
+    let clean_png = build_valid_png_with_text(2, 2, None);
+    let mut bad_crc = clean_png.clone();
+    let flip_idx = bad_crc.len() - 1;
+    bad_crc[flip_idx] ^= 0x01;
+    assert!(
+        HandoffEnvelope::new(
+            "pixelogy",
+            "figsmith",
+            "osi.panel.png/1",
+            "image/png",
+            "bad.png",
+            &sha256_hex("s"),
+            &bad_crc,
+        )
+        .is_err()
+    );
+
+    let mut trailing = clean_png.clone();
+    trailing.extend_from_slice(b"<script>alert(1)</script>");
+    assert!(osi_core::svg_firewall::sanitize_png(&trailing, 1024 * 1024).is_err());
+
+    let split = clean_png.len() - 12;
+    let mut apng = Vec::from(&clean_png[..split]);
+    apng.extend_from_slice(&build_png_chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]));
+    apng.extend_from_slice(&clean_png[split..]);
+    assert!(osi_core::svg_firewall::sanitize_png(&apng, 1024 * 1024).is_err());
+}
