@@ -37,6 +37,8 @@ const MAX_SCAN_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_SIBLINGS: usize = 32;
 const MAX_SCAN_ENTRIES: usize = 20_000;
 const MAX_SCAN_DEPTH: usize = 5;
+const MAX_TOTAL_SCAN_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_HISTOLOGY_OD: f64 = 10.0;
 
 struct Widget {
     uri: &'static str,
@@ -203,12 +205,25 @@ pub fn run_id(doc: &Value) -> Option<&str> {
     uuid::Uuid::parse_str(hex).ok().map(|_| id)
 }
 
-/// Link to the desktop studio. It names the target only by opaque IDs.
+fn percent_encode_query_val(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Link to the desktop studio. It names the target only by opaque, percent-encoded IDs.
 pub fn deep_link(app: &str, run_id: Option<&str>, input_id: &str, step: Option<&str>) -> String {
-    let mut link = format!("openscienceinfra://open/{app}?studio={app}");
+    let encoded_app = percent_encode_query_val(app);
+    let mut link = format!("openscienceinfra://open/{encoded_app}?studio={encoded_app}");
     for (key, value) in [("runId", run_id), ("inputId", Some(input_id)), ("step", step)] {
         if let Some(value) = value {
-            link.push_str(&format!("&{key}={value}"));
+            link.push_str(&format!("&{key}={}", percent_encode_query_val(value)));
         }
     }
     link
@@ -229,12 +244,12 @@ pub fn find_by_id(vault: &Vault, target: &str) -> Result<Option<String>> {
         return Ok(None);
     };
     let mut found = Vec::new();
-    for_each_json(vault, |name, path| {
-        if fs::read(path).is_ok_and(|bytes| sha256_hex(bytes).starts_with(hash)) {
+    for_each_json_bytes(vault, |name, bytes| {
+        if sha256_hex(bytes).starts_with(hash) {
             found.push(name.to_owned());
         }
     })?;
-    only(found).map(Some)
+    only_for_vault(vault, found).map(Some)
 }
 
 /// The run's folder, or the file itself if no file describes the folder.
@@ -242,14 +257,17 @@ fn find_run(vault: &Vault, id: &str) -> Result<String> {
     let direct_folder = format!("Runs/{id}");
     let direct_file = format!("{direct_folder}/osi-run.json");
     if let Ok(path) = vault.resolve_existing(&direct_file) {
-        if read_json(&path, MAX_SCAN_BYTES).is_some_and(|doc| run_id(&doc) == Some(id)) {
+        if read_json(&path, MAX_DOC_BYTES).is_some_and(|doc| run_id(&doc) == Some(id)) {
             return Ok(direct_folder);
         }
     }
     let mut folders = BTreeSet::new();
     let mut files = Vec::new();
-    for_each_json(vault, |name, path| {
-        if read_json(path, MAX_SCAN_BYTES).is_some_and(|doc| run_id(&doc) == Some(id)) {
+    for_each_json_bytes(vault, |name, bytes| {
+        if serde_json::from_slice::<Value>(bytes)
+            .ok()
+            .is_some_and(|doc| run_id(&doc) == Some(id))
+        {
             match name.rsplit_once('/') {
                 Some((folder, file)) if RUN_FILES.contains(&file) => {
                     folders.insert(folder.to_owned());
@@ -259,11 +277,31 @@ fn find_run(vault: &Vault, id: &str) -> Result<String> {
         }
     })?;
     // Outputs and notes can repeat the ID of their run.
-    only(if folders.is_empty() { files } else { folders.into_iter().collect() })
+    only_for_vault(
+        vault,
+        if folders.is_empty() {
+            files
+        } else {
+            folders.into_iter().collect()
+        },
+    )
 }
 
-fn only(mut found: Vec<String>) -> Result<String> {
+fn only_for_vault(vault: &Vault, mut found: Vec<String>) -> Result<String> {
     if found.len() > 1 {
+        // Prevent a planted open_local_default duplicate from acting as a collision oracle against a strict_offline run:
+        // surface any strict_offline match first so PrivacyShield::check_client blocks unattested callers uniformly.
+        let strict_matches: Vec<String> = found
+            .iter()
+            .filter(|candidate| {
+                target_privacy_floor(vault, candidate).unwrap_or(PrivacyTier::StrictOffline)
+                    == PrivacyTier::StrictOffline
+            })
+            .cloned()
+            .collect();
+        if strict_matches.len() == 1 {
+            return Ok(strict_matches.into_iter().next().unwrap());
+        }
         return Err(OsiError::invalid(
             "More than one vault file has this ID. Pass the vault path instead",
         ));
@@ -273,10 +311,11 @@ fn only(mut found: Vec<String>) -> Result<String> {
         .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "No vault file has this ID"))
 }
 
-/// Visit the small JSON files of the vault, except reviews and the ledger, with their vault paths.
-fn for_each_json(vault: &Vault, mut visit: impl FnMut(&str, &Path)) -> Result<()> {
+/// Visit the small JSON files of the vault, except reviews, ledger, handoff, and quarantine, with O_NOFOLLOW and a cumulative byte cap.
+fn for_each_json_bytes(vault: &Vault, mut visit: impl FnMut(&str, &[u8])) -> Result<()> {
     let mut folders = vec![(vault.root().to_path_buf(), String::new(), 0)];
-    let mut seen = 0;
+    let mut seen = 0usize;
+    let mut total_bytes = 0u64;
     while let Some((folder, prefix, depth)) = folders.pop() {
         for entry in fs::read_dir(folder)?.flatten() {
             seen += 1;
@@ -288,19 +327,25 @@ fn for_each_json(vault: &Vault, mut visit: impl FnMut(&str, &Path)) -> Result<()
             let (Ok(file_type), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
                 continue;
             };
-            if name.starts_with('.') || name == "Reviews" || name == "Ledger" {
+            if name.starts_with('.')
+                || matches!(name.as_str(), "Reviews" | "Ledger" | "Handoff" | "Quarantine")
+            {
                 continue;
             }
             // A symlink is neither a file nor a folder here, so the search never leaves the vault.
             let path = entry.path();
             if file_type.is_dir() && depth < MAX_SCAN_DEPTH {
                 folders.push((path, format!("{prefix}{name}/"), depth + 1));
-            } else if file_type.is_file()
-                && name != POLICY_FILE
-                && is_json(&path)
-                && entry.metadata().is_ok_and(|m| m.len() <= MAX_SCAN_BYTES)
-            {
-                visit(&format!("{prefix}{name}"), &path);
+            } else if file_type.is_file() && name != POLICY_FILE && is_json(&path) {
+                if let Ok(bytes) = read_bytes_bounded(&path, MAX_SCAN_BYTES) {
+                    total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+                    if total_bytes > MAX_TOTAL_SCAN_BYTES {
+                        return Err(OsiError::invalid(
+                            "This vault exceeds the ID-search byte budget. Pass the vault path instead",
+                        ));
+                    }
+                    visit(&format!("{prefix}{name}"), &bytes);
+                }
             }
         }
     }
@@ -322,6 +367,8 @@ pub struct TargetDocs {
     /// Other JSON files of an opened folder, by vault path. One of them may hold the rows of the run.
     siblings: Vec<(String, Value)>,
     too_large: bool,
+    /// True when any JSON target/sibling could not be fully parsed/inspected (e.g. >32 siblings, oversized, or corrupt JSON).
+    force_strict_offline: bool,
     /// Vault path of the target. Never shown, but a folder or file name can be all that names the stain.
     path: String,
 }
@@ -336,10 +383,19 @@ impl TargetDocs {
 
     /// The tier that the files ask for. A result can name a clinical slide that is not next to it.
     pub fn privacy_floor(&self) -> PrivacyTier {
+        if self.force_strict_offline || names_clinical_slide(&self.path) {
+            return PrivacyTier::StrictOffline;
+        }
         let strict = self.all().any(|doc| {
-            any_text(doc, &mut |_, text| names_clinical_slide(text) || text == "strict_offline")
+            any_text(doc, &mut |_, text| {
+                names_clinical_slide(text) || text.trim().eq_ignore_ascii_case("strict_offline")
+            })
         });
         if strict { PrivacyTier::StrictOffline } else { PrivacyTier::OpenLocalDefault }
+    }
+
+    fn any_simulated(&self) -> bool {
+        self.all().any(doc_is_simulated)
     }
 }
 
@@ -350,8 +406,18 @@ pub fn load_target_docs(vault: &Vault, target: &str) -> Result<TargetDocs> {
         ..TargetDocs::default()
     };
     if !path.is_dir() {
-        docs.too_large = is_json(&path) && fs::metadata(&path)?.len() > MAX_DOC_BYTES;
-        docs.main = read_json(&path, MAX_DOC_BYTES);
+        if is_json(&path) {
+            match read_json_checked(&path, MAX_DOC_BYTES) {
+                Ok(doc) => docs.main = Some(doc),
+                Err(ReadError::TooLarge) => {
+                    docs.too_large = true;
+                    docs.force_strict_offline = true;
+                }
+                Err(ReadError::Other) => {
+                    docs.force_strict_offline = true;
+                }
+            }
+        }
         let policy_rel = match target.rsplit_once('/') {
             Some((parent, _)) => format!("{parent}/{POLICY_FILE}"),
             None => POLICY_FILE.to_owned(),
@@ -368,11 +434,21 @@ pub fn load_target_docs(vault: &Vault, target: &str) -> Result<TargetDocs> {
         }
         return Ok(docs);
     }
-    let mut names: Vec<String> = fs::read_dir(&path)?
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| !n.starts_with('.') && is_json(Path::new(n)))
-        .collect();
+    let mut names: Vec<String> = Vec::new();
+    for entry in fs::read_dir(&path)?.flatten() {
+        let Ok(entry_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if entry_name.starts_with('.') {
+            continue;
+        }
+        if names_clinical_slide(&entry_name) {
+            docs.force_strict_offline = true;
+        }
+        if is_json(Path::new(&entry_name)) {
+            names.push(entry_name);
+        }
+    }
     names.sort();
     // Resolving each file again keeps the vault's symlink and containment checks; propagate PathTraversal!
     let base_target = target.trim_end_matches('/');
@@ -395,23 +471,40 @@ pub fn load_target_docs(vault: &Vault, target: &str) -> Result<TargetDocs> {
     });
     for name in RUN_FILES {
         if docs.main.is_none() {
-            docs.main = resolve(name)?.and_then(|f| read_json(&f, MAX_DOC_BYTES));
+            if let Some(f) = resolve(name)? {
+                match read_json_checked(&f, MAX_DOC_BYTES) {
+                    Ok(doc) => docs.main = Some(doc),
+                    Err(ReadError::TooLarge) => {
+                        docs.too_large = true;
+                        docs.force_strict_offline = true;
+                    }
+                    Err(ReadError::Other) => {
+                        docs.force_strict_offline = true;
+                    }
+                }
+            }
         }
     }
-    if names.len() <= MAX_SIBLINGS && !docs.main.as_ref().is_some_and(is_contact_sheet) {
+    if names.len() > MAX_SIBLINGS {
+        // Cannot inspect all JSON siblings within budget -> fail closed to strict_offline.
+        docs.force_strict_offline = true;
+    } else {
         let mut sibs = Vec::new();
         for n in names
             .iter()
             .filter(|n| !RUN_FILES.contains(&n.as_str()) && n.as_str() != POLICY_FILE)
         {
             if let Some(resolved_sib) = resolve(n)? {
-                if let Some(doc) = read_json(&resolved_sib, MAX_SCAN_BYTES) {
-                    let sib_rel = if base_target.is_empty() || base_target == "." {
-                        n.clone()
-                    } else {
-                        format!("{base_target}/{n}")
-                    };
-                    sibs.push((sib_rel, doc));
+                let sib_rel = if base_target.is_empty() || base_target == "." {
+                    n.clone()
+                } else {
+                    format!("{base_target}/{n}")
+                };
+                match read_json_checked(&resolved_sib, MAX_SCAN_BYTES) {
+                    Ok(doc) => sibs.push((sib_rel, doc)),
+                    Err(_) => {
+                        docs.force_strict_offline = true;
+                    }
                 }
             }
         }
@@ -437,11 +530,66 @@ fn is_json(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
-fn read_json(path: &Path, max_bytes: u64) -> Option<Value> {
-    if !is_json(path) || fs::metadata(path).ok()?.len() > max_bytes {
-        return None;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadError {
+    TooLarge,
+    Other,
+}
+
+fn read_bytes_bounded(path: &Path, max_bytes: u64) -> std::result::Result<Vec<u8>, ReadError> {
+    let meta = fs::symlink_metadata(path).map_err(|_| ReadError::Other)?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(ReadError::Other);
     }
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    if meta.len() > max_bytes {
+        return Err(ReadError::TooLarge);
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x0100 | 0x0004); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", not(any(target_arch = "arm", target_arch = "aarch64"))))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x20000 | 0x0800); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x8000 | 0x0800); // O_NOFOLLOW | O_NONBLOCK
+    }
+    let file = opts.open(path).map_err(|_| ReadError::Other)?;
+    let fmeta = file.metadata().map_err(|_| ReadError::Other)?;
+    if !fmeta.is_file() {
+        return Err(ReadError::Other);
+    }
+    if fmeta.len() > max_bytes {
+        return Err(ReadError::TooLarge);
+    }
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(fmeta.len() as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|_| ReadError::Other)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(ReadError::TooLarge);
+    }
+    Ok(buf)
+}
+
+fn read_json_checked(path: &Path, max_bytes: u64) -> std::result::Result<Value, ReadError> {
+    if !is_json(path) {
+        return Err(ReadError::Other);
+    }
+    let bytes = read_bytes_bounded(path, max_bytes)?;
+    serde_json::from_slice(&bytes).map_err(|_| ReadError::Other)
+}
+
+fn read_json(path: &Path, max_bytes: u64) -> Option<Value> {
+    read_json_checked(path, max_bytes).ok()
 }
 
 /// Whether `test(key, text)` holds for any text in `value`. Keys count as text, because file names are
@@ -459,9 +607,16 @@ fn any_text(value: &Value, test: &mut impl FnMut(&str, &str) -> bool) -> bool {
 }
 
 fn names_clinical_slide(text: &str) -> bool {
-    text.split(|c: char| c.is_whitespace() || "?#&,;:|\"'()[]<>".contains(c))
-        .map(|part| part.trim_end_matches('.'))
-        .any(|part| crate::mcp_server::is_clinical_wsi_extension(Path::new(part)))
+    text.split(|c: char| c.is_whitespace() || "/\\?#&,;:|\"'()[]<>=".contains(c))
+        .map(|part| part.trim_matches('.'))
+        .filter(|part| !part.is_empty())
+        .any(|part| {
+            crate::mcp_server::is_clinical_wsi_extension(Path::new(part))
+                || part.split('.').skip(1).any(|ext| {
+                    !ext.is_empty()
+                        && crate::mcp_server::is_clinical_wsi_extension(Path::new(&format!("slide.{ext}")))
+                })
+        })
 }
 
 fn is_contact_sheet(doc: &Value) -> bool {
@@ -511,12 +666,111 @@ enum Refused {
 }
 type Filtered<T> = std::result::Result<T, Refused>;
 
+fn has_simulated_finding(findings: &Value) -> bool {
+    findings.as_array().is_some_and(|arr| {
+        arr.iter().any(|x| {
+            x.as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("SIMULATED_STUB_OUTPUT"))
+                || x.get("code")
+                    .or_else(|| x.get("id"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("SIMULATED_STUB_OUTPUT"))
+        })
+    })
+}
+
+fn doc_is_simulated(doc: &Value) -> bool {
+    let body_sim = bodies(doc).any(|b| {
+        b.get("simulated") == Some(&Value::Bool(true))
+            || b.get("isStub") == Some(&Value::Bool(true))
+            || b.get("is_stub") == Some(&Value::Bool(true))
+            || b.get("mode").and_then(Value::as_str).is_some_and(|m| {
+                matches!(
+                    m.to_ascii_lowercase().as_str(),
+                    "stub" | "simulated" | "mock" | "synthetic"
+                )
+            })
+            || b.get("qc").is_some_and(|qc| {
+                qc.get("findings").is_some_and(has_simulated_finding)
+            })
+    });
+    if body_sim {
+        return true;
+    }
+    for ptr in ["/qc/findings", "/data/qc/findings", "/result/qc/findings", "/report/qc/findings"] {
+        if doc.pointer(ptr).is_some_and(has_simulated_finding) {
+            return true;
+        }
+    }
+    if is_contact_sheet(doc) {
+        if let Some(items) = doc["items"].as_array() {
+            if items.iter().any(|it| {
+                doc_is_simulated(it)
+                    || it["qc"].as_array().is_some_and(|arr| {
+                        arr.iter().any(|f| {
+                            f.as_str().is_some_and(|s| {
+                                s.eq_ignore_ascii_case("SIMULATED_STUB_OUTPUT")
+                                    || s.eq_ignore_ascii_case("simulated")
+                            })
+                        })
+                    })
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_explicit_calibration_refusal(doc: &Value) -> bool {
+    let stated = [
+        doc.get("calibration"),
+        doc.pointer("/data/calibration"),
+        doc.pointer("/result/calibration"),
+    ];
+    if let Some(cal) = stated.into_iter().flatten().find(|c| !c.is_null()) {
+        return scale_of(cal).is_none();
+    }
+    if let Some(body) = bodies(doc).find(|b| b.contains_key("calibration_source")) {
+        return measured_scale(doc).is_none() && body.get("calibration_source").is_some();
+    }
+    false
+}
+
+fn strip_spatial_metrics_from_payload(payload: &mut Value) {
+    if let Some(Value::Object(numbers)) = payload.get_mut("metrics") {
+        numbers.retain(|name, _| !is_spatial_metric_name_or_unit(name, None));
+    }
+}
+
 /// Data for the widget that matches the opened target, or `None` if no widget does.
 pub fn widget_payload(app: &str, step: Option<&str>, docs: &TargetDocs) -> Option<Value> {
+    let folder_simulated = docs.any_simulated();
+    let apply_folder_simulated = |mut p: Value| -> Value {
+        if folder_simulated {
+            p["simulated"] = json!(true);
+        }
+        p
+    };
+
     let main = payload_of(app, step, docs.main.as_ref(), &docs.path, docs.too_large)?;
-    if main["status"] != "empty" {
-        return Some(main);
+    if main["status"] != "empty" || docs.main.as_ref().is_some_and(is_contact_sheet) {
+        return Some(apply_folder_simulated(main));
     }
+
+    // Never allow sibling fallback to erase main's membrane-stain refusal or folder-level membrane taint.
+    let main_membrane_refused =
+        app == "pixelogy" && docs.main.as_ref().is_some_and(|m| !is_nuclear(m, &docs.path));
+    if main_membrane_refused && main["uri"] == HISTOLOGY {
+        let mut unsupported = main;
+        unsupported["status"] = json!("unsupported");
+        unsupported["data"] = Value::Null;
+        unsupported["metrics"] = Value::Null;
+        return Some(apply_folder_simulated(unsupported));
+    }
+
+    let main_cal_refused = docs.main.as_ref().is_some_and(has_explicit_calibration_refusal);
+
     // The run file has no rows. Another file of the folder counts only if it is the only one that does.
     let mut ready = docs
         .siblings
@@ -524,8 +778,14 @@ pub fn widget_payload(app: &str, step: Option<&str>, docs: &TargetDocs) -> Optio
         .filter_map(|(path, doc)| payload_of(app, step, Some(doc), path, false))
         .filter(|p| p["status"] != "empty");
     match (ready.next(), ready.next()) {
-        (Some(only), None) => Some(only),
-        _ => Some(main),
+        (Some(mut only), None) => {
+            if main_cal_refused {
+                only["calibration"] = scale_status(None);
+                strip_spatial_metrics_from_payload(&mut only);
+            }
+            Some(apply_folder_simulated(only))
+        }
+        _ => Some(apply_folder_simulated(main)),
     }
 }
 
@@ -552,11 +812,11 @@ fn payload_of(app: &str, step: Option<&str>, doc: Option<&Value>, path: &str, to
         Err(Refused::Unsupported) => ("unsupported", Value::Null),
     };
     let calibration = scale_status(doc.and_then(measured_scale));
-    let mut metrics = doc.and_then(metrics_of);
-    if let Some(Value::Object(numbers)) = &mut metrics {
-        if calibration["status"] == "refused" {
-            // Without a scale these came from an assumed one.
-            numbers.retain(|name, _| !name.contains("_um") && !name.ends_with("_per_ml") && !name.ends_with("_per_mm2"));
+    let calibrated = calibration["status"] == "measured";
+    let mut metrics = doc.and_then(|d| metrics_of(d, calibrated));
+    if !calibrated {
+        if let Some(Value::Object(numbers)) = &mut metrics {
+            numbers.retain(|name, _| !is_spatial_metric_name_or_unit(name, None));
         }
     }
     if status == "unsupported" {
@@ -569,14 +829,7 @@ fn payload_of(app: &str, step: Option<&str>, doc: Option<&Value>, path: &str, to
         "schema": PAYLOAD_SCHEMA,
         "status": status,
         "calibration": calibration,
-        // Without an engine, an adapter makes up its numbers and says so in the file. The model has to
-        // know that too, so this is not among the rows.
-        "simulated": doc.is_some_and(|d| {
-            bodies(d).any(|b| b.get("mode").is_some_and(|m| m == "stub"))
-                || d.pointer("/qc/findings")
-                    .and_then(Value::as_array)
-                    .is_some_and(|f| f.iter().any(|x| x == "SIMULATED_STUB_OUTPUT"))
-        }),
+        "simulated": doc.is_some_and(doc_is_simulated),
         "metrics": metrics,
         "data": data
     }))
@@ -591,17 +844,17 @@ fn bodies(doc: &Value) -> impl Iterator<Item = &Fields> {
 }
 
 /// The run's numbers. Only a run's own `data.metrics` may have names that are not known, as aliases.
-fn metrics_of(doc: &Value) -> Option<Value> {
+fn metrics_of(doc: &Value, calibrated: bool) -> Option<Value> {
     if let Some(metrics) = doc.pointer("/data/metrics") {
-        return Some(numeric_metrics(metrics, &mut BTreeMap::new()));
+        return Some(numeric_metrics(metrics, &mut BTreeMap::new(), calibrated));
     }
     let known = |body: &Fields| -> Fields {
         let known = body.iter().filter(|(k, _)| KNOWN_METRICS.contains(&k.as_str()));
         known.map(|(k, v)| (k.clone(), v.clone())).collect()
     };
     bodies(doc)
-        .map(|body| numeric_metrics(&Value::Object(known(body)), &mut BTreeMap::new()))
-        .chain(doc.get("measurements").map(|m| numeric_metrics(m, &mut BTreeMap::new())))
+        .map(|body| numeric_metrics(&Value::Object(known(body)), &mut BTreeMap::new(), calibrated))
+        .chain(doc.get("measurements").map(|m| numeric_metrics(m, &mut BTreeMap::new(), calibrated)))
         .find(|m| m.as_object().is_some_and(|m| !m.is_empty()))
 }
 
@@ -669,34 +922,100 @@ fn copy(from: &Fields, keys: &[&str], out: &mut Fields) {
 
 /// Whether a word names a stain that is scored on the membrane. "HER-2" and "PD L1" are two words.
 fn names_membrane_stain(text: &str) -> bool {
-    const STAINS: [&str; 4] = ["HER2", "ERBB2", "PDL1", "CD274"];
+    const STAINS: &[&str] = &[
+        "HER2", "HER2NEU", "ERBB2", "PDL1", "CD274", "B7H1", "PD1", "CD279",
+        "EGFR", "HER1", "ECADHERIN", "CDH1", "CD20", "MS4A1", "EPCAM",
+    ];
+    let is_hex_digest = |w: &str| w.len() >= 32 && w.bytes().all(|b| b.is_ascii_hexdigit());
     let words: Vec<String> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
+        .filter(|w| !w.is_empty() && !is_hex_digest(w))
         .map(str::to_ascii_uppercase)
         .collect();
     let pairs = words.windows(2).map(|w| w.concat());
     words.iter().cloned().chain(pairs).any(|word| {
-        let word = word.strip_prefix("ANTI").unwrap_or(&word);
-        STAINS.iter().any(|s| word.starts_with(s))
+        let stripped = word.strip_prefix("ANTI").unwrap_or(&word);
+        STAINS.contains(&stripped)
     })
 }
 
-/// Whether nuclear tiers may be shown. What the file says about its stain decides. If it says nothing,
-/// any mention of a membrane stain is enough to refuse, in the file or in its vault path.
+fn has_non_hdab_preset(doc: &Value) -> bool {
+    let check_obj = |obj: &Fields| -> bool {
+        let Some(p) = obj.get("preset") else {
+            return false;
+        };
+        let name = p.as_str().or_else(|| p.get("preset").and_then(Value::as_str));
+        name.is_some_and(|n| !n.eq_ignore_ascii_case("hdab"))
+    };
+    bodies(doc).any(check_obj)
+        || doc
+            .pointer("/data/widget")
+            .and_then(Value::as_object)
+            .is_some_and(check_obj)
+}
+
+fn any_string_value(value: &Value, test: &mut impl FnMut(&str, &str) -> bool) -> bool {
+    fn walk(value: &Value, key: &str, test: &mut impl FnMut(&str, &str) -> bool) -> bool {
+        match value {
+            Value::String(text) => test(key, text),
+            Value::Array(list) => list.iter().any(|v| walk(v, key, test)),
+            Value::Object(map) => map.iter().any(|(k, v)| walk(v, k, test)),
+            _ => false,
+        }
+    }
+    walk(value, "", test)
+}
+
+fn any_non_null_key(value: &Value, test: &mut impl FnMut(&str) -> bool) -> bool {
+    match value {
+        Value::Array(list) => list.iter().any(|v| any_non_null_key(v, test)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| (!v.is_null() && test(k)) || any_non_null_key(v, test)),
+        _ => false,
+    }
+}
+
+fn file_stem_names_nuclear(path: &str) -> bool {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    file_name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| nuclear_marker(w).is_some())
+}
+
+/// Whether nuclear tiers may be shown. Any membrane stain inside the document or non-HDAB preset
+/// refuses unconditionally; a membrane word in the path is only overridden when both the document
+/// and the file's own basename explicitly name a nuclear marker (e.g. `HER2_cohort_ki67.json`).
 fn is_nuclear(doc: &Value, path: &str) -> bool {
     const STAIN_FIELDS: [&str; 9] = [
         "mode", "marker", "biomarker", "antibody", "protein", "stain", "target", "assay", "compartment",
     ];
-    let states_stain = |key: &str| STAIN_FIELDS.contains(&key.to_ascii_lowercase().as_str());
-    let membrane = |text: &str| names_membrane_stain(text) || text.to_ascii_lowercase().contains("membran");
-    if any_text(doc, &mut |key, text| states_stain(key) && membrane(text))
-        || bodies(doc).any(|b| ["her2", "pdl1"].iter().any(|k| b.get(*k).is_some_and(Value::is_object)))
-    {
+    const ALLOWED_CELL_MEMBRANE_KEYS: [&str; 3] = [
+        "membrane_area_px", "membrane_dab_od", "membrane_completeness",
+    ];
+    if has_non_hdab_preset(doc) {
         return false;
     }
-    any_text(doc, &mut |key, text| states_stain(key) && nuclear_marker(text).is_some())
-        || !(names_membrane_stain(path) || any_text(doc, &mut |key, text| !key.is_empty() && names_membrane_stain(text)))
+    let states_stain = |key: &str| STAIN_FIELDS.contains(&key.to_ascii_lowercase().as_str());
+    let is_membrane_text =
+        |text: &str| names_membrane_stain(text) || text.to_ascii_lowercase().contains("membran");
+    if any_string_value(doc, &mut |_, text| is_membrane_text(text)) {
+        return false;
+    }
+    if any_non_null_key(doc, &mut |key| {
+        names_membrane_stain(key)
+            || (key.to_ascii_lowercase().contains("membran")
+                && !ALLOWED_CELL_MEMBRANE_KEYS.contains(&key))
+    }) {
+        return false;
+    }
+    if is_membrane_text(path) {
+        let doc_states_nuclear = any_string_value(doc, &mut |key, text| {
+            states_stain(key) && nuclear_marker(text).is_some()
+        });
+        return doc_states_nuclear && file_stem_names_nuclear(path);
+    }
+    true
 }
 
 fn nuclear_marker(text: &str) -> Option<&'static str> {
@@ -851,24 +1170,41 @@ fn fit_fields(doc: &Value, id: Option<&str>, result: &Value, fit: &Value) -> Fil
             .ok_or(Refused::Invalid)
     };
     let half = param(half)?;
-    if linear && half <= 0.0 {
+    if !half.is_finite() || (linear && half <= 0.0) {
+        return Err(Refused::Invalid);
+    }
+    let bottom = param("Bottom")?;
+    let top = param("Top")?;
+    let hill_slope = sign * param("HillSlope")?;
+    if !bottom.is_finite() || !top.is_finite() || !hill_slope.is_finite() || hill_slope.abs() < 1e-12 {
         return Err(Refused::Invalid);
     }
     let mut params = json!({
-        "bottom": param("Bottom")?,
-        "top": param("Top")?,
+        "bottom": bottom,
+        "top": top,
         "logEC50": if linear { half.log10() } else { half },
-        "hillSlope": sign * param("HillSlope")?
+        "hillSlope": hill_slope
     });
     if model == "5pl" {
-        params["s"] = json!(param("S")?);
+        let s_val = param("S")?;
+        if !s_val.is_finite() || s_val <= 0.0 {
+            return Err(Refused::Invalid);
+        }
+        params["s"] = json!(s_val);
     }
 
     let mut points: Vec<Value> = Vec::new();
     let mut residuals: Vec<Value> = Vec::new();
+    let mut point_refs: Vec<Option<Value>> = Vec::new();
     for r in list(fit, "residuals") {
         points.push(json!([r["x"], r["yObserved"], 0]));
         residuals.push(r["residual"].clone());
+        point_refs.push(
+            r["rowIndex"]
+                .as_u64()
+                .zip(r["subcolumnIndex"].as_u64())
+                .map(|(row, sub)| json!([row, sub])),
+        );
     }
 
     // Excluded points are not among the residuals. They are still in the data table.
@@ -884,7 +1220,10 @@ fn fit_fields(doc: &Value, id: Option<&str>, result: &Value, fit: &Value) -> Fil
     let listed = found.len() as u64 == excluded;
     if listed {
         residuals.extend(found.iter().map(|_| Value::Null));
-        points.extend(found);
+        for (pt, pt_ref) in found {
+            points.push(pt);
+            point_refs.push(Some(pt_ref));
+        }
     }
 
     let mut out = Map::new();
@@ -892,6 +1231,10 @@ fn fit_fields(doc: &Value, id: Option<&str>, result: &Value, fit: &Value) -> Fil
     out.insert("params".into(), params);
     out.insert("xScale".into(), json!(if linear { "linear" } else { "log10" }));
     out.insert("points".into(), json!(points));
+    if !point_refs.is_empty() && point_refs.iter().all(Option::is_some) {
+        let clean_refs: Vec<Value> = point_refs.into_iter().flatten().collect();
+        out.insert("pointRefs".into(), json!(clean_refs));
+    }
     out.insert("residuals".into(), json!(residuals));
     out.insert("excludedNotListed".into(), json!(if listed { 0 } else { excluded }));
     for key in ["converged", "ambiguous"] {
@@ -910,8 +1253,8 @@ fn fit_fields(doc: &Value, id: Option<&str>, result: &Value, fit: &Value) -> Fil
     Ok(out)
 }
 
-/// Excluded points of one series of an XY table: `[x, y, 1]`.
-fn excluded_points(table: &Value, series_id: &Value) -> Vec<Value> {
+/// Excluded points of one series of an XY table: `([x, y, 1], [rowIndex, subcolumnIndex])`.
+fn excluded_points(table: &Value, series_id: &Value) -> Vec<(Value, Value)> {
     let Some(series) = list(table, "series").find(|s| s["id"] == *series_id) else {
         return Vec::new();
     };
@@ -928,7 +1271,7 @@ fn excluded_points(table: &Value, series_id: &Value) -> Vec<Value> {
     for (column, values) in columns {
         for (row, (x, y)) in list(table, "xValues").zip(values.as_array().into_iter().flatten()).enumerate() {
             if x.is_number() && y.is_number() && is_excluded(row, column) {
-                points.push(json!([x, y, 1]));
+                points.push((json!([x, y, 1]), json!([row, column])));
             }
         }
     }
@@ -1010,6 +1353,25 @@ fn histology_data(s: &Map<String, Value>) -> Filtered<Value> {
     };
     let total = tiers.as_ref().map(|t| t.iter().sum());
     let (cells, omitted) = rows_or_total(rows(s.get("cells"), 3..=3), total)?;
+    if let Value::Array(ref arr) = cells {
+        for cell in arr {
+            let od = cell.get(2).and_then(Value::as_f64).ok_or(Refused::Invalid)?;
+            if !od.is_finite() || !(0.0..=MAX_HISTOLOGY_OD).contains(&od) {
+                return Err(Refused::Invalid);
+            }
+        }
+    }
+    if let Some(th) = s.get("thresholds").filter(|v| !v.is_null()) {
+        let arr = th.as_array().filter(|l| l.len() == 3).ok_or(Refused::Invalid)?;
+        let mut prev = 0.0;
+        for item in arr {
+            let v = item.as_f64().ok_or(Refused::Invalid)?;
+            if !v.is_finite() || v < prev || v > MAX_HISTOLOGY_OD {
+                return Err(Refused::Invalid);
+            }
+            prev = v;
+        }
+    }
     if s.get("compartment").and_then(Value::as_str) != Some("nuclear") {
         return Err(Refused::Unsupported);
     }
@@ -1026,6 +1388,10 @@ fn histology_data(s: &Map<String, Value>) -> Filtered<Value> {
     Ok(out)
 }
 
+fn is_binary_flag(value: &Value) -> bool {
+    value.as_f64().is_some_and(|v| v == 0.0 || v == 1.0)
+}
+
 fn slide_data(s: &Map<String, Value>) -> Filtered<Value> {
     let viability = s.get("viabilityAvailable") == Some(&Value::Bool(true));
     let widths = if viability { 3..=3 } else { 2..=3 };
@@ -1033,8 +1399,28 @@ fn slide_data(s: &Map<String, Value>) -> Filtered<Value> {
         None => None,
         Some(given) => Some(slide_counts(given, viability)?),
     };
+    if let Some(dil) = s.get("dilutionFactor").filter(|v| !v.is_null()) {
+        if !dil.as_f64().is_some_and(|v| v.is_finite() && v >= 1.0) {
+            return Err(Refused::Invalid);
+        }
+    }
     let total = counts.as_ref().and_then(|c| c["total"].as_u64());
-    let (markers, omitted) = rows_or_total(rows(s.get("markers"), widths), total)?;
+    let (mut markers, omitted) = rows_or_total(rows(s.get("markers"), widths), total)?;
+    if let Value::Array(ref mut arr) = markers {
+        for row in arr.iter_mut() {
+            let Some(cols) = row.as_array_mut() else {
+                return Err(Refused::Invalid);
+            };
+            if viability {
+                if !cols.get(2).is_some_and(is_binary_flag) {
+                    return Err(Refused::Invalid);
+                }
+            } else {
+                // Never leak an unvalidated 3rd column when viabilityAvailable is false.
+                cols.truncate(2);
+            }
+        }
+    }
     let mut out = json!({
         "markers": markers,
         "rowsOmitted": omitted,
@@ -1064,7 +1450,8 @@ fn slide_counts(given: &Value, viability: bool) -> Filtered<Value> {
 }
 
 fn gating_data(s: &Map<String, Value>) -> Filtered<Value> {
-    let (mut out, channels) = if let Some(histograms) = s.get("histograms").filter(|_| !s.contains_key("events")) {
+    let has_non_null_events = s.get("events").is_some_and(|v| !v.is_null());
+    let (mut out, channels) = if let Some(histograms) = s.get("histograms").filter(|_| !has_non_null_events) {
         let list = histograms
             .as_array()
             .filter(|l| (1..=4).contains(&l.len()))
@@ -1080,7 +1467,7 @@ fn gating_data(s: &Map<String, Value>) -> Filtered<Value> {
         (json!({ "events": events }), channels)
     };
     copy_number_list(s, "thresholds", channels, &mut out);
-    if let Some(matrix) = s.get("spillover") {
+    if let Some(matrix) = s.get("spillover").filter(|v| !v.is_null()) {
         let matrix = rows(Some(matrix), channels..=channels)?;
         if matrix.len() != channels {
             return Err(Refused::Invalid);
@@ -1102,7 +1489,9 @@ fn histogram(value: &Value) -> Filtered<Value> {
         .as_array()
         .filter(|c| c.len() == 32 && c.iter().all(Value::is_u64))
         .ok_or(Refused::Invalid)?;
-    if !value["min"].is_number() || !value["max"].is_number() {
+    let min = value["min"].as_f64().filter(|v| v.is_finite()).ok_or(Refused::Invalid)?;
+    let max = value["max"].as_f64().filter(|v| v.is_finite()).ok_or(Refused::Invalid)?;
+    if !(max > min) {
         return Err(Refused::Invalid);
     }
     Ok(json!({ "min": value["min"], "max": value["max"], "counts": counts }))
@@ -1133,11 +1522,21 @@ fn curve_data(s: &Map<String, Value>) -> Filtered<Value> {
     if names.iter().any(|n| params.get(*n).is_none()) {
         return Err(Refused::Invalid);
     }
+    let hill_slope = params["hillSlope"].as_f64().ok_or(Refused::Invalid)?;
+    if !hill_slope.is_finite() || hill_slope.abs() < 1e-12 {
+        return Err(Refused::Invalid);
+    }
+    if model == "5pl" && !params["s"].as_f64().is_some_and(|s_val| s_val.is_finite() && s_val > 0.0) {
+        return Err(Refused::Invalid);
+    }
     let scale = s
         .get("xScale")
         .and_then(Value::as_str)
         .filter(|v| matches!(*v, "log10" | "linear"));
     let points = rows(s.get("points"), 2..=3)?;
+    if points.is_empty() || points.iter().any(|r| r.len() == 3 && !is_binary_flag(&r[2])) {
+        return Err(Refused::Invalid);
+    }
     let mut out = json!({
         "model": model,
         "params": params,
@@ -1151,6 +1550,17 @@ fn curve_data(s: &Map<String, Value>) -> Filtered<Value> {
             return Err(Refused::Invalid);
         }
         out["residuals"] = json!(residuals);
+    }
+    if let Some(refs) = s.get("pointRefs").and_then(Value::as_array) {
+        if refs.len() != points.len()
+            || !refs.iter().all(|r| {
+                r.as_array()
+                    .is_some_and(|pair| pair.len() == 2 && pair[0].is_u64() && pair[1].is_u64())
+            })
+        {
+            return Err(Refused::Invalid);
+        }
+        out["pointRefs"] = json!(refs);
     }
     out["points"] = json!(points);
     for key in ["converged", "ambiguous"] {
@@ -1188,16 +1598,24 @@ fn contact_sheet_data(doc: &Value) -> Filtered<Value> {
     }
     let mut aliases = BTreeMap::new();
     let mut items = Vec::new();
+    let mut seen_ids = BTreeSet::new();
     let mut all_pulled = true;
     for item in list {
+        if !item.is_object() {
+            return Err(Refused::Invalid);
+        }
         let digest = sha256_hex(canonical_json(item).map_err(|_| Refused::Invalid)?.as_bytes());
         let pulled = item["artifactId"].as_str().filter(|id| is_pull_id(id));
         all_pulled &= pulled.is_some();
         let id = pulled.map_or_else(|| format!("item_{}", &digest[..16]), str::to_owned);
+        if !seen_ids.insert(id.clone()) {
+            return Err(Refused::Invalid);
+        }
         // A sheet without scales for its images says so. Tables have no scale to miss.
         let calibration = item
             .get("calibration")
             .map(|c| scale_status(scale_of(c))["status"].clone());
+        let item_calibrated = calibration.as_ref().is_some_and(|c| c == "measured");
         let entry = json!({
             "id": id,
             // The view stays blinded. A person unblinds in the desktop studio.
@@ -1205,7 +1623,7 @@ fn contact_sheet_data(doc: &Value) -> Filtered<Value> {
             "qc": qc_codes(&item["qc"]),
             "outlier": item["outlier"].as_bool(),
             "calibration": calibration,
-            "metrics": numeric_metrics(&item["metrics"], &mut aliases)
+            "metrics": numeric_metrics(&item["metrics"], &mut aliases, item_calibrated)
         });
         items.push((digest, entry));
     }
@@ -1259,19 +1677,73 @@ const KNOWN_METRICS: &[&str] = &[
     "syx", "top", "total_cells", "total_cells_per_ml", "viability_percent", "viable_cells", "viable_cells_per_ml",
 ];
 
+fn is_spatial_metric_name_or_unit(key: &str, unit: Option<&str>) -> bool {
+    let lower = key.to_ascii_lowercase();
+    let key_spatial = lower.contains("_um")
+        || lower.contains("_mm")
+        || lower.ends_with("um")
+        || lower.contains("um2")
+        || lower.contains("um3")
+        || lower.contains("mm2")
+        || lower.contains("mm3")
+        || lower.contains("per_ml")
+        || lower.contains("perml")
+        || lower.contains("per_ul")
+        || lower.contains("perul")
+        || lower.contains("per_mm")
+        || lower.contains("permm")
+        || lower.contains("diameter")
+        || lower.contains("radius")
+        || lower.contains("perimeter")
+        || ((lower.contains("area") || lower.contains("volume") || lower.contains("density"))
+            && !lower.contains("_px")
+            && !lower.ends_with("px")
+            && !lower.contains("fraction")
+            && !lower.contains("pct")
+            && !lower.contains("percent")
+            && !lower.contains("optical"));
+    if key_spatial {
+        return true;
+    }
+    if let Some(u) = unit {
+        let u_low = u
+            .trim()
+            .to_ascii_lowercase()
+            .replace('\u{3bc}', "u")
+            .replace('µ', "u");
+        if u_low.contains("um")
+            || u_low.contains("mm")
+            || u_low.contains("/ml")
+            || u_low.contains("/ul")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Numbers from `{key: number}`, `[{key, value}]` or `[{metric, value}]`. A key is free text and could name a condition, so
-/// an unknown one becomes `metric_NN`, the same for every item that shares `aliases`.
-fn numeric_metrics(value: &Value, aliases: &mut BTreeMap<String, String>) -> Value {
-    let pairs: Vec<(&str, &Value)> = match value {
-        Value::Object(map) => map.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+/// an unknown one becomes `metric_NN`, the same for every item that shares `aliases`. Uncalibrated spatial metrics are dropped BEFORE aliasing.
+fn numeric_metrics(value: &Value, aliases: &mut BTreeMap<String, String>, calibrated: bool) -> Value {
+    let pairs: Vec<(&str, Option<&str>, &Value)> = match value {
+        Value::Object(map) => map.iter().map(|(k, v)| (k.as_str(), None, v)).collect(),
         Value::Array(list) => list
             .iter()
-            .filter_map(|m| Some((m.get("key").or(m.get("metric"))?.as_str()?, m.get("value")?)))
+            .filter_map(|m| {
+                Some((
+                    m.get("key").or(m.get("metric"))?.as_str()?,
+                    m.get("unit").and_then(Value::as_str),
+                    m.get("value")?,
+                ))
+            })
             .collect(),
         _ => Vec::new(),
     };
     let mut out = Map::new();
-    for (key, number) in pairs.into_iter().filter(|(_, v)| v.is_number()).take(32) {
+    for (key, unit, number) in pairs.into_iter().filter(|(_, _, v)| v.is_number()).take(32) {
+        if !calibrated && is_spatial_metric_name_or_unit(key, unit) {
+            continue;
+        }
         let name = if KNOWN_METRICS.contains(&key) {
             key.to_owned()
         } else {

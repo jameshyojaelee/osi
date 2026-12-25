@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
-const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;";
+const CSP_PREFIX: &str = "default-src 'none'; script-src 'sha256-";
 const MIME: &str = "text/html;profile=mcp-app";
 const WIDGETS: [&str; 6] = [
     "ui://pixelogy/histology-inspector",
@@ -126,8 +126,20 @@ fn resources_read_serves_self_contained_html_under_a_strict_csp() {
         assert_eq!(content["_meta"]["ui"]["csp"]["connectDomains"], json!([]));
         let html = content["text"].as_str().unwrap();
         assert!(html.starts_with("<!DOCTYPE html>"));
-        let policy = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}");
+        let policy = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_PREFIX}");
         assert_eq!(html.matches(&policy).count(), 1, "{uri}");
+        assert!(!html.contains("script-src 'unsafe-inline'"), "{uri} still uses script-src unsafe-inline");
+        for required_directive in [
+            "connect-src 'none'",
+            "object-src 'none'",
+            "frame-src 'none'",
+            "media-src 'none'",
+            "worker-src 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ] {
+            assert!(html.contains(required_directive), "{uri} missing {required_directive}");
+        }
         assert!(html.find(&policy) < html.find("<script>"), "the policy must precede scripts");
         assert!(html.contains(uri), "{uri} serves another widget's page");
         for banned in ["http://", "https://", "innerHTML", "src=", "@import"] {
@@ -983,4 +995,199 @@ fn saved_clinical_slide_run_stays_strict_offline_for_unattested_clients() {
         .unwrap()["result"]
         .clone();
     assert_eq!(corrupt_open["structuredContent"]["code"], "STRICT_OFFLINE_BLOCKED");
+}
+
+#[test]
+fn loop6_strict_offline_fails_closed_on_many_siblings_corrupt_json_multi_ext_and_collision_oracle() {
+    // 1. Folder with >32 JSON siblings where sibling #34 references a clinical .svs slide
+    let mut f = fixture_with(PrivacyTier::SummaryOnly, false);
+    f.write("Runs/big_folder/osi-run.json", &json!({"runId": RUN_ID}));
+    for idx in 0..33 {
+        f.write(&format!("Runs/big_folder/sib_{idx:02}.json"), &json!({"idx": idx}));
+    }
+    f.write("Runs/big_folder/sib_34.json", &json!({"input": "Patient_99.svs"}));
+    let res = f.open(json!({"app": "pixelogy", "target": "Runs/big_folder"}));
+    assert_eq!(res["structuredContent"]["code"], "STRICT_OFFLINE_BLOCKED", "{res}");
+
+    // 2. Contact-sheet folder with a sibling referencing .svs
+    let sheet = json!({"schema": "osi.contact-sheet/1", "items": [{"artifactId": "pull_111111111111_222222222222_001", "metrics": []}]});
+    f.write("Imaging/cs_folder/contact-sheet.json", &sheet);
+    f.write("Imaging/cs_folder/provenance.json", &json!({"source": "Case_01.svs"}));
+    let cs_res = f.open(json!({"app": "pixelogy", "target": "Imaging/cs_folder"}));
+    assert_eq!(cs_res["structuredContent"]["code"], "STRICT_OFFLINE_BLOCKED", "{cs_res}");
+
+    // 3. Corrupt JSON file and folder with corrupt sibling fail closed to strict_offline
+    let mut f_corrupt = fixture_with(PrivacyTier::SummaryOnly, false);
+    f_corrupt.vault.write_atomic("Imaging/corrupt.json", b"{not valid json").unwrap();
+    let corrupt_file = f_corrupt.open(json!({"app": "pixelogy", "target": "Imaging/corrupt.json"}));
+    assert_eq!(corrupt_file["structuredContent"]["code"], "STRICT_OFFLINE_BLOCKED");
+
+    // 4. Multi-extension clinical slide names (.svs.png, .svs.osi.json, folder.svs/report.json) and uppercase STRICT_OFFLINE
+    for (rel, doc) in [
+        ("Imaging/multi1.json", json!({"preview": "Patient_01.svs.png"})),
+        ("Imaging/multi2.json", json!({"sidecar": "Patient_01.svs.osi.json"})),
+        ("Imaging/multi3.json", json!({"report": "Runs/Patient_01.svs/report.json"})),
+        ("Imaging/upper.json", json!({"privacyTier": "STRICT_OFFLINE"})),
+    ] {
+        let mut f_case = fixture_with(PrivacyTier::SummaryOnly, false);
+        f_case.write(rel, &doc);
+        let r = f_case.open(json!({"app": "pixelogy", "target": rel}));
+        assert_eq!(r["structuredContent"]["code"], "STRICT_OFFLINE_BLOCKED", "{rel}: {r}");
+        assert!(!r.to_string().contains("Patient_01"));
+    }
+
+    // 5. Planted open_local_default duplicate cannot trigger an INVALID_ARGUMENT collision oracle against a strict_offline runId
+    let mut f_oracle = fixture_with(PrivacyTier::SummaryOnly, false);
+    let clinical_id = "0199f0a0-9999-7222-8333-444455557777";
+    f_oracle.write("Imaging/clinical_case/osi-run.json", &json!({"runId": clinical_id, "privacyTier": "strict_offline"}));
+    f_oracle.write("Stats/planted_probe/osi-run.json", &json!({"runId": clinical_id}));
+    let probe = f_oracle.open(json!({"app": "pixelogy", "target": clinical_id}));
+    assert_eq!(probe["structuredContent"]["code"], "STRICT_OFFLINE_BLOCKED", "{probe}");
+}
+
+#[test]
+fn loop6_sibling_fallback_preserves_simulated_calibration_and_membrane_refusal_and_filters_camelcase_spatial_metrics() {
+    let mut f = fixture();
+
+    // 1. Sibling fallback keeps main's SIMULATED_STUB_OUTPUT and explicit calibration refusal
+    f.write(
+        "Runs/sim_fallback/osi-run.json",
+        &json!({
+            "runId": RUN_ID,
+            "calibration": {"status": "refused", "umPerPx": null},
+            "data": {"qc": {"findings": ["SIMULATED_STUB_OUTPUT"]}}
+        }),
+    );
+    f.write("Runs/sim_fallback/ki67.json", &saved("ihc-ki67.json"));
+    let sim_widget = f.widget("pixelogy", "Runs/sim_fallback");
+    assert_eq!(sim_widget["status"], "ready");
+    assert_eq!(sim_widget["simulated"], true, "{sim_widget}");
+    assert_eq!(sim_widget["calibration"]["status"], "refused", "{sim_widget}");
+    assert!(sim_widget["metrics"].get("cells_per_mm2").is_none(), "{sim_widget}");
+
+    // 2. Sibling fallback never erases main's membrane-stain refusal
+    f.write(
+        "Runs/her2_fallback/osi-run.json",
+        &json!({"runId": RUN_ID, "marker": "HER2"}),
+    );
+    f.write("Runs/her2_fallback/ki67.json", &saved("ihc-ki67.json"));
+    let her2_fb = f.widget("pixelogy", "Runs/her2_fallback");
+    assert_eq!(her2_fb["status"], "unsupported", "{her2_fb}");
+    assert_eq!(her2_fb["data"], Value::Null);
+    assert_eq!(her2_fb["metrics"], Value::Null);
+
+    // 3. All P0-5 membrane-stain bypasses fail closed to unsupported
+    for (rel, doc) in [
+        (
+            "Imaging/HER2_slide.json",
+            json!({
+                "marker": "ki67",
+                "data": {"widget": {"compartment": "nuclear", "width": 10, "height": 10, "cells": [[1, 1, 0.5]]}}
+            }),
+        ),
+        (
+            "Imaging/mixed_desc.json",
+            json!({
+                "description": "HER2 3+ control",
+                "mode": "ki67",
+                "tier_counts": [1, 1, 0, 0],
+                "width": 10,
+                "height": 10
+            }),
+        ),
+        (
+            "Imaging/key_her2.json",
+            json!({
+                "her2_tps": 80,
+                "data": {"widget": {"compartment": "nuclear", "width": 10, "height": 10, "cells": [[1, 1, 0.5]]}}
+            }),
+        ),
+        (
+            "Imaging/key_pdl1.json",
+            json!({
+                "pdl1_cps": 50,
+                "data": {"widget": {"compartment": "nuclear", "width": 10, "height": 10, "cells": [[1, 1, 0.5]]}}
+            }),
+        ),
+        (
+            "Imaging/membrane_stain_01.json",
+            saved("quantify-histology.json"),
+        ),
+        (
+            "Imaging/egfr_case.json",
+            saved("quantify-histology.json"),
+        ),
+        (
+            "Imaging/he_widget_bypass.json",
+            json!({
+                "preset": {"preset": "he"},
+                "data": {"widget": {"compartment": "nuclear", "width": 10, "height": 10, "cells": [[1, 1, 0.5]]}}
+            }),
+        ),
+    ] {
+        f.write(rel, &doc);
+        let w = f.widget("pixelogy", rel);
+        assert_eq!(w["status"], "unsupported", "{rel}: {w}");
+        assert_eq!((&w["data"], &w["metrics"]), (&Value::Null, &Value::Null), "{rel}");
+    }
+
+    // 4. Uncalibrated camelCase spatial metrics are filtered BEFORE metric_NN aliasing
+    let mut uncal = run_doc(json!({
+        "width": 50, "height": 50, "viabilityAvailable": false, "markers": [[10, 10, 99]]
+    }));
+    uncal["calibration"] = json!({"status": "refused", "umPerPx": null});
+    uncal["data"]["metrics"] = json!({
+        "total_cells": 1,
+        "cellsPerMl": 500000,
+        "areaUm2": 2500.0,
+        "meanDiameterUm": 12.4,
+        "area_mm2": 0.0025,
+        "quality_index": 0.98
+    });
+    f.write("CellCounts/uncal_leak.json", &uncal);
+    let uncal_w = f.widget("cytocount", "CellCounts/uncal_leak.json");
+    assert_eq!(uncal_w["status"], "ready");
+    // Unstained 3rd column (99) is stripped to [x, y]
+    assert_eq!(uncal_w["data"]["markers"], json!([[10, 10]]));
+    // Only total_cells and dimensionless quality_index -> metric_01 survive; spatial camelCase metrics are dropped!
+    assert_eq!(uncal_w["metrics"], json!({"total_cells": 1, "metric_01": 0.98}));
+
+    // 5. P1-2..5 & P2-3: non-binary viability, bad 5PL s<=0 / zero hillSlope, negative OD, and bad contact sheet items rejected
+    f.write(
+        "CellCounts/non_binary.json",
+        &run_doc(json!({"width": 10, "height": 10, "viabilityAvailable": true, "markers": [[1, 2, 99]]})),
+    );
+    assert_eq!(f.widget("cytocount", "CellCounts/non_binary.json")["status"], "invalid");
+
+    f.write(
+        "Stats/bad_5pl.json",
+        &run_doc(json!({
+            "model": "5pl",
+            "params": {"bottom": 0, "top": 100, "logEC50": -7, "hillSlope": 1, "s": 0},
+            "points": [[-8, 10], [-7, 50]]
+        })),
+    );
+    assert_eq!(f.widget("sigcurve", "Stats/bad_5pl.json")["status"], "invalid");
+
+    f.write(
+        "Imaging/neg_od.json",
+        &run_doc(json!({"compartment": "nuclear", "width": 10, "height": 10, "cells": [[1, 1, -0.2]]})),
+    );
+    assert_eq!(f.widget("pixelogy", "Imaging/neg_od.json")["status"], "invalid");
+
+    f.write(
+        "CellCounts/null_events_hist.json",
+        &run_doc(json!({
+            "events": null,
+            "histograms": [{"min": 0, "max": 32, "counts": vec![1u64; 32]}],
+            "channels": ["GFP"]
+        })),
+    );
+    assert_eq!(f.widget("cytocount", "CellCounts/null_events_hist.json")["status"], "ready");
+
+    f.write(
+        "Imaging/bad_cs.json",
+        &json!({"schema": "osi.contact-sheet/1", "items": ["not-an-object"]}),
+    );
+    assert_eq!(f.widget("pixelogy", "Imaging/bad_cs.json")["status"], "invalid");
 }

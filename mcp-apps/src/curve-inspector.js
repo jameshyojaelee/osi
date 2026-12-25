@@ -41,6 +41,13 @@ function curveView(widget, tools) {
   const names = ['bottom', 'top', 'logEC50', 'hillSlope', ...(model === '5pl' ? ['s'] : [])];
   const rows = numericRows(data.points, 2, 3);
   if (!model || !rows || rows.length === 0 || names.some((n) => num(params[n]) === null) || !Number.isFinite(evaluateCurve(model, params, params.logEC50))) return null;
+  if (rows.some((r) => r.length === 3 && r[2] !== 0 && r[2] !== 1)) return null;
+
+  const pointRefs = Array.isArray(data.pointRefs) && data.pointRefs.length === rows.length
+    && data.pointRefs.every((ref) => Array.isArray(ref) && ref.length === 2 && Number.isInteger(ref[0]) && ref[0] >= 0 && Number.isInteger(ref[1]) && ref[1] >= 0)
+    ? data.pointRefs
+    : null;
+
   const linear = data.xScale === 'linear';
   const kept = rows.filter((r) => !linear || r[0] > 0);
   const dropped = rows.length - kept.length;
@@ -49,6 +56,7 @@ function curveView(widget, tools) {
   const points = kept.map((r) => [linear ? Math.log10(r[0]) : r[0], r[1]]);
   const original = new Set(kept.map((r, i) => (r[2] === 1 ? i : -1)).filter((i) => i >= 0));
   let excluded = new Set(original);
+  let focusedPoint = -1;
   // A constrained fit has fewer free parameters than its model.
   const free = Number.isInteger(data.freeParameters) && data.freeParameters >= 1 && data.freeParameters <= names.length ? data.freeParameters : names.length;
   const fitted = residualStats(model, params, points, original, free);
@@ -59,7 +67,7 @@ function curveView(widget, tools) {
   const yLabel = `Response${typeof data.yUnit === 'string' ? ` (${data.yUnit})` : ''}`;
 
   const tiles = el('div', { class: 'tiles', 'aria-live': 'polite' });
-  const curve = el('canvas', { role: 'img', 'aria-label': 'Fitted curve and data points' });
+  const curve = el('canvas', { role: 'img', tabindex: 0, 'aria-label': 'Fitted curve and data points' });
   const residual = el('canvas', { role: 'img', 'aria-label': 'Residuals' });
   const tbody = el('tbody', null);
   const reason = el('select', { 'aria-label': 'Reason for the change', on: { change: () => update() } }, REASONS.map(([value, text]) => el('option', { value }, text)));
@@ -70,9 +78,35 @@ function curveView(widget, tools) {
   tbody.append(...points.map((p, i) => el('tr', null, el('td', null, fmt(p[0], 4)), el('td', null, fmt(p[1], 4)), cells[i], el('td', null, buttons[i]))));
   const send = el('button', { type: 'button', on: { click: () => {
     const list = changed();
-    tools.send({ schema: 'osi.exclusion-proposal/1', runId, reason: reason.value, curveRefitted: false,
-      changes: list.map((i) => ({ point: sourceIndex[i], exclude: excluded.has(i) })) }, `Proposed ${list.length} point exclusion change(s) for the next SigCurve fit.`);
+    const changes = list.map((i) => {
+      const from = sourceIndex[i];
+      const ref = pointRefs ? pointRefs[from] : null;
+      return ref
+        ? { point: from, rowIndex: ref[0], subcolumnIndex: ref[1], exclude: excluded.has(i) }
+        : { point: from, exclude: excluded.has(i) };
+    });
+    tools.send({ schema: 'osi.exclusion-proposal/1', runId, reason: reason.value, curveRefitted: false, changes },
+      `Proposed ${list.length} point exclusion change(s) for the next SigCurve fit.`);
   } } }, 'Propose changes');
+
+  tools.setSummary(() => {
+    const s = residualStats(model, params, points, excluded, free);
+    return {
+      model,
+      params: Object.fromEntries(names.map((n) => [n, params[n]])),
+      pointsUsed: s.n,
+      droppedZeroOrNegativeDose: dropped,
+      sse: dropped ? null : s.sse,
+      syx: dropped ? null : s.syx,
+      rSquared: dropped ? null : s.rSquared,
+    };
+  });
+  tools.onEscape(() => {
+    if (focusedPoint < 0) return false;
+    focusedPoint = -1;
+    draw();
+    return true;
+  });
 
   const xDomain = paddedDomain([...points.map((p) => p[0]), params.logEC50]);
   const steps = Array.from({ length: 161 }, (_, i) => xDomain[0] + (i / 160) * (xDomain[1] - xDomain[0]));
@@ -80,15 +114,27 @@ function curveView(widget, tools) {
   const frame = (w, h) => ({ x: 62, y: 24, w: w - 78, h: h - 66 });
   let hits = [];
 
-  function mark(ctx, x, y, out, ink) {
+  function mark(ctx, x, y, out, focused, ink) {
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, 5, 0, 2 * Math.PI);
     if (out) {
+      drawShape(ctx, 1, x, y, 5);
       ctx.strokeStyle = OKABE_ITO.vermillion;
+      ctx.stroke();
+      ctx.beginPath();
       ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4);
-    } else { ctx.fillStyle = OKABE_ITO.blue; ctx.fill(); ctx.strokeStyle = ink.surface; }
-    ctx.stroke();
+      ctx.stroke();
+    } else {
+      drawShape(ctx, 0, x, y, 5);
+      ctx.fillStyle = OKABE_ITO.blue;
+      ctx.fill();
+      ctx.strokeStyle = ink.surface;
+      ctx.stroke();
+    }
+    if (focused) {
+      ctx.strokeStyle = ink.ink;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x - 9, y - 9, 18, 18);
+    }
   }
   function draw() {
     paint(curve, 300, (ctx, w, h, ink) => {
@@ -99,26 +145,47 @@ function curveView(widget, tools) {
       steps.forEach((x, i) => ctx[i ? 'lineTo' : 'moveTo'](sx(x), sy(evaluateCurve(model, params, x))));
       ctx.stroke();
       hits = points.map((p) => [sx(p[0]), sy(p[1])]);
-      points.forEach((p, i) => mark(ctx, hits[i][0], hits[i][1], excluded.has(i), ink));
+      points.forEach((p, i) => mark(ctx, hits[i][0], hits[i][1], excluded.has(i), i === focusedPoint, ink));
     });
     paint(residual, 180, (ctx, w, h, ink) => {
       const limit = Math.max(...fitted.residuals.map(Math.abs)) || 1;
       const { sx, sy } = drawAxes(ctx, frame(w, h), xDomain, [-1.1 * limit, 1.1 * limit], { xLabel, yLabel: 'Residual' }, ink);
       ctx.strokeStyle = ink.muted;
       ctx.beginPath(); ctx.moveTo(sx(xDomain[0]), sy(0)); ctx.lineTo(sx(xDomain[1]), sy(0)); ctx.stroke();
-      points.forEach((p, i) => mark(ctx, sx(p[0]), sy(fitted.residuals[i]), excluded.has(i), ink));
+      points.forEach((p, i) => mark(ctx, sx(p[0]), sy(fitted.residuals[i]), excluded.has(i), i === focusedPoint, ink));
     });
   }
   curve.addEventListener('click', (event) => {
     const box = curve.getBoundingClientRect();
     const near = hits.map(([x, y], i) => [Math.hypot(event.clientX - box.left - x, event.clientY - box.top - y), i]).sort((a, b) => a[0] - b[0])[0];
-    if (near && near[0] <= 14) toggle(near[1]);
+    if (near && near[0] <= 14) { focusedPoint = near[1]; toggle(near[1]); }
+  });
+  curve.addEventListener('keydown', (event) => {
+    const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (move && points.length) {
+      focusedPoint = focusedPoint < 0 ? 0 : (focusedPoint + move + points.length) % points.length;
+      draw();
+      tools.say(`Point ${focusedPoint + 1} (${excluded.has(focusedPoint) ? 'excluded' : 'included'}): log10 X ${fmt(points[focusedPoint][0], 4)}, Y ${fmt(points[focusedPoint][1], 4)}.`);
+      event.preventDefault();
+    } else if ((event.key === 'Enter' || event.key === ' ') && focusedPoint >= 0) {
+      toggle(focusedPoint);
+      tools.say(`Point ${focusedPoint + 1} ${excluded.has(focusedPoint) ? 'excluded' : 'included'}.`);
+      event.preventDefault();
+    } else if (event.key === 'Escape') {
+      tools.dismissOverlays();
+      event.preventDefault();
+    }
   });
   function update() {
     const s = residualStats(model, params, points, excluded, free);
-    const pair = (label, now, was) => tile(label, now, changed().length ? `was ${was}` : null);
-    tiles.replaceChildren(pair('Points used', s.n, fitted.n), pair('Sum of squares', fmt(s.sse, 4), fmt(fitted.sse, 4)),
-      pair('Sy.x', fmt(s.syx, 4), fmt(fitted.syx, 4)), pair('R²', fmt(s.rSquared, 4), fmt(fitted.rSquared, 4)), tile('Log EC50 or IC50', fmt(params.logEC50, 4), 'not refitted'));
+    const statNote = (was) => (dropped ? `${dropped} x≤0 omitted` : changed().length ? `was ${was}` : null);
+    tiles.replaceChildren(
+      tile('Points used', s.n, changed().length ? `was ${fitted.n}` : dropped ? `${dropped} x≤0 omitted` : null),
+      tile('Sum of squares', dropped ? 'n/a' : fmt(s.sse, 4), statNote(fmt(fitted.sse, 4))),
+      tile('Sy.x', dropped ? 'n/a' : fmt(s.syx, 4), statNote(fmt(fitted.syx, 4))),
+      tile('R²', dropped ? 'n/a' : fmt(s.rSquared, 4), statNote(fmt(fitted.rSquared, 4))),
+      tile('Log EC50 or IC50', fmt(params.logEC50, 4), 'not refitted'),
+    );
     points.forEach((_, i) => {
       cells[i].textContent = fmt(s.residuals[i]);
       buttons[i].textContent = excluded.has(i) ? 'Include' : 'Exclude';
@@ -140,7 +207,7 @@ function curveView(widget, tools) {
     differs ? el('p', { class: 'notice' }, 'The residuals saved with this fit differ from the residuals of this curve. Check the fit in SigCurve.') : null,
     data.excludedNotListed > 0 ? el('p', { class: 'notice' }, `${fmt(data.excludedNotListed)} excluded point(s) are not in this file, so they are not shown.`) : null,
     data.xScale === 'log10' || linear ? null : el('p', { class: 'notice' }, 'The X scale was not stated. This view reads X as log10 concentration.'),
-    dropped ? el('p', { class: 'notice' }, `${dropped} point(s) with zero or negative concentration cannot be shown on a log axis.`) : null,
+    dropped ? el('p', { class: 'notice' }, `${dropped} point(s) with zero or negative concentration cannot be shown on a log axis, so global SSE, Sy.x and R² are withheld here.`) : null,
     tiles, curve, residual,
     el('h2', null, 'Points'),
     el('div', { class: 'scroll' }, el('table', null, el('thead', null, el('tr', null, [xLabel, yLabel, 'Residual', ''].map((h) => el('th', { scope: 'col' }, h)))), tbody)),

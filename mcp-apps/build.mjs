@@ -1,10 +1,17 @@
 // Inline src/ into the self-contained pages in widgets/, which osi-cli embeds.
 //   node mcp-apps/build.mjs           write the pages
 //   node mcp-apps/build.mjs --check   fail if a page is out of date
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'";
+export const scriptCspHash = (script) =>
+  `sha256-${crypto.createHash('sha256').update(`\n${script}\n`, 'utf8').digest('base64')}`;
+
+export const cspForScript = (script) =>
+  `default-src 'none'; script-src '${scriptCspHash(script)}'; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; media-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`;
+
+export const CSP = "default-src 'none'; script-src 'sha256-";
 export const WIDGETS = Object.freeze({
   'histology-inspector': 'Histology inspector',
   'batch-contact-sheet': 'Blinded contact sheet',
@@ -25,12 +32,15 @@ const allViews = () => `const VIEWS = {};\nconst VIEW_LOGIC = {};\n${Object.keys
 export function buildWidget(name) {
   const script = `(() => {\n'use strict';\n${read('src/shared.js')}\n\n${name === ROUTER ? allViews() : ''}${read(`src/${name}.js`)}\n\nglobalThis.osiWidgetLogic = Object.freeze(LOGIC);\n})();`;
   const style = read('src/style.css');
-  if (/<\/(script|style)/i.test(script + style)) throw new Error(`${name}: a closing tag would end the inline block early`);
+  if (/<\/(script|style)|<!--/i.test(script + style)) {
+    throw new Error(`${name}: forbidden tag or comment opener inside inline block`);
+  }
+  const pageCsp = cspForScript(script);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<meta http-equiv="Content-Security-Policy" content="${pageCsp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${WIDGETS[name]}</title>
 <style>

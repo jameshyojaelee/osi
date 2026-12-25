@@ -2,14 +2,16 @@
 // tiers (HER2, PD-L1) also need staining completeness, which optical density alone cannot give.
 
 const DEFAULT_OD = Object.freeze([0.10, 0.30, 0.60]);
+const MAX_HISTOLOGY_OD = 10;
 const TIER_COLORS = [OKABE_ITO.sky, OKABE_ITO.green, OKABE_ITO.orange, OKABE_ITO.vermillion];
+const TIER_SHAPES = ['circle', 'square', 'diamond', 'triangle'];
 const TIER_NAMES = ['0', '1+', '2+', '3+'];
 
 const tierOf = (od, t) => (od >= t[2] ? 3 : od >= t[1] ? 2 : od >= t[0] ? 1 : 0);
 
 /** Move one threshold, never past its neighbors. */
 const moveThreshold = (t, index, value) => t.map((v, i) => (i === index
-  ? clamp(value, index === 0 ? 0 : t[index - 1], index === 2 ? Infinity : t[index + 1]) : v));
+  ? clamp(value, index === 0 ? 0 : t[index - 1], index === 2 ? MAX_HISTOLOGY_OD : t[index + 1]) : v));
 
 /** cells: [x, y, od] rows. */
 function scoreCells(cells, t, size) {
@@ -41,7 +43,7 @@ const tierTiles = (s) => [
 
 const tierRows = (s) => [el('thead', null, el('tr', null, ['Tier', 'Cells', 'Share'].map((h) => el('th', { scope: 'col' }, h)))),
   el('tbody', null, TIER_NAMES.map((name, i) => el('tr', null,
-    el('th', { scope: 'row' }, el('span', { class: 'swatch', color: TIER_COLORS[i] }), name),
+    el('th', { scope: 'row' }, el('span', { class: 'swatch', 'data-shape': TIER_SHAPES[i], color: TIER_COLORS[i] }), name),
     el('td', null, s.counts[i]), el('td', null, s.percent[i] === null ? 'n/a' : `${fmt(s.percent[i])}%`))))];
 
 const histologyNotes = (data, umPerPx, thresholds) => [
@@ -52,8 +54,16 @@ const histologyNotes = (data, umPerPx, thresholds) => [
 ];
 
 /** The saved tiers of a run without per-cell values. Thresholds cannot be moved. */
-function tierSummaryView(data, counts, size) {
+function tierSummaryView(data, counts, size, tools) {
   const s = scoreCounts(counts, size);
+  tools.setSummary(() => ({
+    compartment: 'nuclear',
+    marker: Object.hasOwn(MARKERS, data.marker) ? data.marker : null,
+    tierCounts: [...s.counts],
+    hScore: s.hScore,
+    positivePercent: s.positivePercent,
+    cellsPerMm2: s.cellsPerMm2,
+  }));
   return [
     ...histologyNotes(data, size.umPerPx, 'Tiers as saved'),
     el('p', { class: 'small muted' }, data.rowsOmitted === 'too_many' ? 'This run has too many cells to show one by one, so these are its saved tier counts.'
@@ -69,19 +79,70 @@ function histologyView(widget, tools) {
   const height = num(data.height);
   const saved = countList(data.tierCounts, 4);
   if (data.compartment !== 'nuclear') return null;
-  if (data.cells === null && saved) return tierSummaryView(data, saved, { width, height, umPerPx });
+  if (data.cells === null && saved) return tierSummaryView(data, saved, { width, height, umPerPx }, tools);
   if (!cells || !(width > 0) || !(height > 0)) return null;
-  const given = Array.isArray(data.thresholds) && data.thresholds.length === 3 && data.thresholds.every((v, i, all) => num(v) !== null && v >= (i ? all[i - 1] : 0));
+  if (cells.some((c) => c[2] < 0 || c[2] > MAX_HISTOLOGY_OD)) return null;
+  if (data.thresholds !== undefined && data.thresholds !== null) {
+    if (!Array.isArray(data.thresholds) || data.thresholds.length !== 3
+      || !data.thresholds.every((v, i, all) => num(v) !== null && v >= (i ? all[i - 1] : 0) && v <= MAX_HISTOLOGY_OD)) {
+      return null;
+    }
+  }
+  const given = Array.isArray(data.thresholds);
   const start = given ? [...data.thresholds] : [...DEFAULT_OD];
-  let thresholds = start;
-  const top = Math.max(1, start[2] * 1.5, cells.reduce((m, c) => Math.max(m, c[2]), 0));
+  let thresholds = [...start];
+  let activeTier = 0;
+  const top = Math.min(MAX_HISTOLOGY_OD, Math.max(1, start[2] * 1.5, cells.reduce((m, c) => Math.max(m, c[2]), 0)));
 
   const tiles = el('div', { class: 'tiles', 'aria-live': 'polite' });
   const table = el('table', null);
-  const canvas = el('canvas', { role: 'img', 'aria-label': 'Cells by staining tier' });
+  const canvas = el('canvas', { role: 'img', tabindex: 0, 'aria-label': 'Cells by staining tier' });
   const outputs = TIER_NAMES.slice(1).map(() => el('b', null));
   const sliders = TIER_NAMES.slice(1).map((name, i) => el('input', { type: 'range', min: 0, max: top, step: 0.005, value: start[i], 'aria-label': `${name} threshold`,
     on: { input: (e) => { thresholds = moveThreshold(thresholds, i, Number(e.target.value)); e.target.value = String(thresholds[i]); update(); } } }));
+
+  tools.setSummary(() => {
+    const s = scoreCells(cells, thresholds, { width, height, umPerPx });
+    return {
+      compartment: 'nuclear',
+      marker: Object.hasOwn(MARKERS, data.marker) ? data.marker : null,
+      thresholdsOd: [...thresholds],
+      tierCounts: [...s.counts],
+      hScore: s.hScore,
+      positivePercent: s.positivePercent,
+      cellsPerMm2: s.cellsPerMm2,
+    };
+  });
+  tools.onEscape(() => {
+    if (thresholds.every((v, i) => v === start[i])) return false;
+    thresholds = [...start];
+    sliders.forEach((n, i) => { n.value = String(start[i]); });
+    update();
+    return true;
+  });
+
+  canvas.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      activeTier = (activeTier + (event.key === 'ArrowRight' ? 1 : 2)) % 3;
+      tools.say(`Selected ${TIER_NAMES[activeTier + 1]} threshold (OD ≥ ${thresholds[activeTier].toFixed(3)}).`);
+      event.preventDefault();
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const delta = event.key === 'ArrowUp' ? 0.01 : -0.01;
+      thresholds = moveThreshold(thresholds, activeTier, Number((thresholds[activeTier] + delta).toFixed(3)));
+      sliders[activeTier].value = String(thresholds[activeTier]);
+      update();
+      tools.say(`${TIER_NAMES[activeTier + 1]} threshold set to ${thresholds[activeTier].toFixed(3)}.`);
+      event.preventDefault();
+    } else if (event.key === 'Enter') {
+      const s = scoreCells(cells, thresholds, { width, height, umPerPx });
+      sliders[activeTier].focus();
+      tools.say(`H-score ${fmt(s.hScore)} across ${s.total} cells.`);
+      event.preventDefault();
+    } else if (event.key === 'Escape') {
+      tools.dismissOverlays();
+      event.preventDefault();
+    }
+  });
 
   function update() {
     const s = scoreCells(cells, thresholds, { width, height, umPerPx });
@@ -91,12 +152,11 @@ function histologyView(widget, tools) {
     draw();
   }
   function draw() {
-    const s = (canvas.clientWidth || 600) / width;
-    paint(canvas, Math.round(height * s), (ctx, w, h, ink) => {
+    const vp = fitViewport(canvas, width, height);
+    paint(canvas, vp.height, (ctx, w, h, ink) => {
       for (const c of cells) {
         const tier = tierOf(c[2], thresholds);
-        ctx.beginPath();
-        ctx.arc(c[0] * s, c[1] * s, 3 + tier, 0, 2 * Math.PI);
+        drawShape(ctx, tier, vp.offsetX + c[0] * vp.scale, vp.offsetY + c[1] * vp.scale, 3 + tier * 0.8);
         ctx.fillStyle = TIER_COLORS[tier];
         ctx.fill();
         ctx.lineWidth = 1;
@@ -106,7 +166,7 @@ function histologyView(widget, tools) {
     });
   }
 
-  const reset = el('button', { type: 'button', on: { click: () => { thresholds = start; sliders.forEach((n, i) => { n.value = String(start[i]); }); update(); } } }, 'Reset');
+  const reset = el('button', { type: 'button', on: { click: () => { thresholds = [...start]; sliders.forEach((n, i) => { n.value = String(start[i]); }); update(); } } }, 'Reset');
   const send = el('button', { type: 'button', on: { click: () => {
     const s = scoreCells(cells, thresholds, { width, height, umPerPx });
     tools.send({ schema: 'osi.threshold-review/1', runId, compartment: 'nuclear', thresholdsOd: [...thresholds], tierCounts: s.counts, positivePercent: s.positivePercent, hScore: s.hScore },

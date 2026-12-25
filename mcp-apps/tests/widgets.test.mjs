@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { cytocount_analyze_slide } from '../../packs/cytocount/adapter.mjs';
-import { CSP, WIDGETS, buildWidget } from '../build.mjs';
-import { inlineScript, openWidget, readPage } from './host.mjs';
+import { CSP, WIDGETS, buildWidget, cspForScript, scriptCspHash } from '../build.mjs';
+import { HOST_ORIGIN, inlineScript, openWidget, readPage } from './host.mjs';
 
 const NAMES = Object.keys(WIDGETS);
 const ROUTER = 'studio-viewer';
@@ -38,9 +38,13 @@ for (const name of NAMES) {
   test(`${name}: strict CSP comes before any style or script`, () => {
     const metas = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g);
     assert.equal(metas.length, 1);
-    assert.ok(metas[0].includes(CSP));
-    assert.ok(CSP.startsWith("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;"));
-    assert.ok(!/unsafe-eval|\*|https?:/.test(CSP));
+    const expectedCsp = cspForScript(script);
+    assert.ok(metas[0].includes(expectedCsp));
+    assert.ok(expectedCsp.startsWith(CSP));
+    assert.ok(expectedCsp.includes(`script-src '${scriptCspHash(script)}';`));
+    assert.ok(!/script-src[^;]*unsafe-inline/i.test(expectedCsp));
+    assert.ok(/connect-src 'none'/.test(expectedCsp) && /object-src 'none'/.test(expectedCsp) && /frame-src 'none'/.test(expectedCsp) && /worker-src 'none'/.test(expectedCsp));
+    assert.ok(!/unsafe-eval|\*|https?:/.test(expectedCsp));
     assert.ok(html.indexOf(metas[0]) < html.indexOf('<style>') && html.indexOf(metas[0]) < html.indexOf('<script>'));
   });
 
@@ -619,4 +623,226 @@ test('contact sheet: technical QC and value outliers are separate', async () => 
   assert.ok(cards[2].textContent.includes('QC: Saturated') && !cards[2].textContent.includes('Value outlier'));
   assert.ok(cards[4].textContent.includes('Value outlier') && !cards[4].textContent.includes('QC:'));
   assert.equal(page.logic.readItems([SHEET[0], SHEET[0]]), null);
+});
+
+// ---- Loop 6 Adversarial Security & Accessibility Regression Suite ----
+
+test('security P0-1: pins event.origin on ui/initialize, rejects pre-init & cross-origin messages, and clears stale/extra Refresh args', async () => {
+  // Pre-init notifications must be ignored until ui/initialize resolves
+  const pre = await openWidget(ROUTER, { autoInitialize: false });
+  const initMsg = pre.sent[0];
+  assert.equal(initMsg.method, 'ui/initialize');
+  assert.equal(pre.sentOrigins[0], '*');
+
+  const [uri, app, data] = SAMPLES['slide-reviewer'];
+  pre.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: { app, target: 'Runs/early' } } });
+  pre.show(uri, app, data);
+  assert.match(pre.text(), /Waiting for a result/);
+
+  // Complete handshake from HOST_ORIGIN -> pins origin for all future traffic
+  pre.deliver({
+    jsonrpc: '2.0',
+    id: initMsg.id,
+    result: { protocolVersion: '2026-01-26', hostCapabilities: { openLinks: {}, serverTools: {} }, hostContext: { theme: 'dark' } },
+  });
+  await pre.settle();
+  await pre.settle();
+  assert.equal(pre.sent[1].method, 'ui/notifications/initialized');
+  assert.equal(pre.sentOrigins[1], HOST_ORIGIN);
+
+  // Cross-origin message from parent frame after navigation is rejected
+  pre.deliver(
+    { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { app, widget: { uri, schema: 'osi.widget/1', status: 'ready', simulated: false, data } } } },
+    pre.sent[0] && undefined,
+    'https://evil.example',
+  );
+  assert.match(pre.text(), /Waiting for a result/);
+
+  // Valid origin tool-input strips extraBadKey; subsequent unsolicited tool-result for another view clears stale args
+  pre.deliver({
+    jsonrpc: '2.0',
+    method: 'ui/notifications/tool-input',
+    params: { arguments: { app: 'cytocount', target: 'Runs/old_slide.json', extraBadKey: 1 } },
+  });
+  pre.show(uri, app, data);
+  await pre.press('Refresh');
+  assert.deepEqual(pre.last('tools/call').params, {
+    name: 'osi_open_gui',
+    arguments: { app: 'cytocount', target: 'Runs/old_slide.json' },
+  });
+  assert.equal(pre.sentOrigins.at(-1), HOST_ORIGIN);
+
+  // New sigcurve result WITHOUT tool-input must disable Refresh and clear stale cytocount args
+  pre.show(...SAMPLES['curve-inspector']);
+  assert.equal(pre.find('button', 'Refresh')[0].disabled, true);
+});
+
+test('security P0-2 & P2-1: CSS variable filter blocks image-set(), url(), and recursive var() while allowing safe colors/fonts', async () => {
+  const page = await openWidget(ROUTER);
+  page.deliver({
+    jsonrpc: '2.0',
+    method: 'ui/notifications/host-context-changed',
+    params: {
+      theme: 'light',
+      styles: {
+        variables: {
+          '--color-background-primary': '#f8fafc',
+          '--color-text-primary': 'rgb(15, 23, 42)',
+          '--font-sans': '"Inter", system-ui, sans-serif',
+          '--color-evil-imgset': 'image-set("https://evil.example/exfil.png" 1x)',
+          '--color-evil-webkit': '-webkit-image-set("https://evil.example/exfil.png" 1x)',
+          '--color-evil-var': 'var(--color-evil-var)',
+          '--color-evil-url': 'url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)',
+        },
+      },
+    },
+  });
+  const htmlStyle = page.document.documentElement.style;
+  assert.equal(htmlStyle['--color-background-primary'], '#f8fafc');
+  assert.equal(htmlStyle['--color-text-primary'], 'rgb(15, 23, 42)');
+  assert.equal(htmlStyle['--font-sans'], '"Inter", system-ui, sans-serif');
+  assert.equal(htmlStyle['--color-evil-imgset'], undefined);
+  assert.equal(htmlStyle['--color-evil-webkit'], undefined);
+  assert.equal(htmlStyle['--color-evil-var'], undefined);
+  assert.equal(htmlStyle['--color-evil-url'], undefined);
+});
+
+test('security P0-4: omitted/non-boolean simulated and too_large simulated payloads always show SIMULATED warning', async () => {
+  const page = await openWidget(ROUTER);
+  const [uri, app, data] = SAMPLES['slide-reviewer'];
+  for (const sim of [undefined, 'true', 1, true]) {
+    page.deliver({
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          app,
+          runId: 'run-1',
+          widget: { uri, schema: 'osi.widget/1', status: 'ready', simulated: sim, calibration: { status: 'measured', umPerPx: 0.5 }, data },
+        },
+      },
+    });
+    assert.ok(page.text().includes('SIMULATED:'), `simulated=${String(sim)} missed notice`);
+  }
+  page.show(uri, app, null, { status: 'too_large', simulated: true, widget: { metrics: null } });
+  assert.ok(page.text().includes('SIMULATED:'), 'too_large + simulated=true + metrics=null missed notice');
+});
+
+test('security P0-6 & P1-4: contact-sheet blocks Object.prototype id collision and fl-gating-studio blocks singular/ill-conditioned spillover', async () => {
+  const sheetPage = await openWidget('batch-contact-sheet');
+  sheetPage.show(URI.sheet, 'pixelogy', {
+    items: [
+      { id: 'toString', qc: [], calibration: 'refused', metrics: { cell_count: 10 } },
+      { id: 'valueOf', qc: [], calibration: 'refused', metrics: { cell_count: 12 } },
+    ],
+  });
+  assert.match(sheetPage.text(), /0 of 2 reviewed/);
+  assert.equal(sheetPage.find('button', 'Send review')[0].disabled, true);
+  sheetPage.key('Enter');
+  assert.match(sheetPage.text(), /1 of 2 reviewed/);
+  await sheetPage.press('Send review');
+  const sentReview = sheetPage.last('ui/update-model-context').params.structuredContent;
+  assert.equal(sentReview.actions.length, 1);
+  assert.equal(sentReview.actions[0].itemId, 'toString');
+  for (const badId of ['__proto__', 'constructor', 'prototype', 'bad id/1']) {
+    assert.equal(sheetPage.logic.readItems([{ id: badId, qc: [], metrics: {} }]), null);
+  }
+
+  // Singular 3x3 (det=0) and ill-conditioned 2x2 (cond ~ 1999) spillover disable Send gates
+  const gatePage = await openWidget('fl-gating-studio');
+  assert.equal(gatePage.logic.invertMatrix([[1, 0.8, 0], [0.5, 1, 0.75], [0, 0.8, 1]]), null);
+  assert.equal(gatePage.logic.invertMatrix([[1, 0.999], [0.999, 1]]), null);
+  gatePage.show(URI.gating, 'cytocount', {
+    events: [[10, 10, 10], [20, 5, 15], [5, 25, 8]],
+    channels: ['GFP', 'RFP', 'APC'],
+    thresholds: [8, 8, 8],
+    spillover: [[1, 0.8, 0], [0.5, 1, 0.75], [0, 0.8, 1]],
+  });
+  assert.match(gatePage.text(), /cannot be inverted reliably/);
+  assert.equal(gatePage.find('button', 'Send gates')[0].disabled, true);
+
+  // Out-of-range supplied spillover is rejected as malformed instead of silently clamped
+  gatePage.show(URI.gating, 'cytocount', {
+    events: [[1, 5], [9, 5]],
+    channels: ['GFP', 'RFP'],
+    thresholds: [5, 5],
+    spillover: [[1, 1.5], [-0.3, 1]],
+  });
+  assert.match(gatePage.text(), /malformed/);
+
+  // events: null alongside valid histograms renders histograms cleanly
+  const h = { min: 0, max: 32, counts: new Array(32).fill(1) };
+  gatePage.show(URI.gating, 'cytocount', { events: null, histograms: [h], channels: ['GFP'], thresholds: [16] });
+  assert.match(gatePage.text(), /From 32 bins/);
+});
+
+test('security P1-1..P1-5: cross-app deep link blocked, binary viability & explicit dilution required, extreme canvas capped, bad OD rejected', async () => {
+  // P1-1: cross-app deep link on batch-contact-sheet & studio-viewer is blocked
+  const viewer = await openWidget(ROUTER);
+  viewer.show(URI.sheet, 'pixelogy', SAMPLES['batch-contact-sheet'][2], {
+    uri: 'openscienceinfra://open/bondsmith?studio=other&evil=1',
+  });
+  assert.equal(viewer.find('button', 'Open in')[0].disabled, true);
+
+  // P1-2: non-binary viability markers rejected; missing dilutionFactor withholds cells/mL
+  const slide = await openWidget('slide-reviewer');
+  slide.show(URI.slide, 'cytocount', { width: 100, height: 100, viabilityAvailable: true, chamberDepthMm: 0.1, markers: [[10, 10, 99], [20, 20, -5]] });
+  assert.match(slide.text(), /malformed/);
+
+  slide.show(URI.slide, 'cytocount', { width: 1000, height: 1000, viabilityAvailable: true, chamberDepthMm: 0.1, markers: [[10, 10, 1]] });
+  assert.match(slide.text(), /Cells per mL, whole image arean\/aneeds dilution factor/);
+  slide.show(URI.slide, 'cytocount', { width: 1000, height: 1000, viabilityAvailable: true, chamberDepthMm: 0.1, dilutionFactor: 2, markers: [[10, 10, 1]] });
+  assert.ok(!slide.text().includes('needs dilution factor'));
+
+  // P1-3: non-binary curve exclusion flag rejected; pointRefs forwarded in exclusion proposal
+  const curve = await openWidget('curve-inspector');
+  const [, , curveData] = SAMPLES['curve-inspector'];
+  curve.show(URI.curve, 'sigcurve', { ...curveData, points: [[-9, 1, 2], [-8, 9, 0]] });
+  assert.match(curve.text(), /malformed/);
+
+  curve.show(URI.curve, 'sigcurve', {
+    ...curveData,
+    pointRefs: curveData.points.map((_, i) => [i, 0]),
+  });
+  await curve.press('Exclude point 3');
+  const reason = curve.find('select')[0];
+  reason.value = 'pipetting_error';
+  reason.dispatch('change');
+  await curve.press('Propose changes');
+  assert.deepEqual(curve.last('ui/update-model-context').params.structuredContent.changes, [
+    { point: 2, rowIndex: 2, subcolumnIndex: 0, exclude: true },
+  ]);
+
+  // P1-5: extreme aspect-ratio canvas capped and negative/huge OD rejected
+  const hist = await openWidget('histology-inspector');
+  hist.show(URI.histology, 'pixelogy', { compartment: 'nuclear', width: 1, height: 1e7, cells: [[0.5, 500, 0.2]] });
+  const c = hist.find('canvas')[0];
+  assert.ok(c.width * c.height <= 4_000_000, `canvas pixels=${c.width * c.height}`);
+  hist.show(URI.histology, 'pixelogy', { compartment: 'nuclear', width: 100, height: 100, cells: [[10, 10, -0.1]] });
+  assert.match(hist.text(), /malformed/);
+  hist.show(URI.histology, 'pixelogy', { compartment: 'nuclear', width: 100, height: 100, cells: [[10, 10, 15]] });
+  assert.match(hist.text(), /malformed/);
+});
+
+test('Loop 6 UX: keyboard Arrow/Enter/Escape navigation, CVD shapes, and sanitized Copy JSON summary export', async () => {
+  const page = await openWidget(ROUTER);
+  // Blinded contact sheet export must never leak blinded conditions or hostile runId
+  page.show(URI.sheet, 'pixelogy', { items: SHEET }, { runId: EVIL });
+  assert.ok(page.root.all().some((n) => n.getAttribute('data-shape') === 'diamond'));
+  await page.press('Copy JSON');
+  const exported = JSON.parse(page.clipboard());
+  assert.equal(exported.schema, 'osi.widget-summary/1');
+  assert.equal(exported.runId, null);
+  assert.equal(exported.summary.itemCount, 6);
+  assert.ok(!/vehicle|drugX|<img/.test(page.clipboard()));
+  page.key('Escape');
+  assert.ok(!page.text().includes('osi.widget-summary/1'));
+
+  // Curve inspector canvas keyboard navigation: ArrowRight selects point 1, Enter toggles exclusion
+  page.show(...SAMPLES['curve-inspector']);
+  const curveCanvas = page.find('canvas')[0];
+  curveCanvas.dispatch('keydown', { key: 'ArrowRight' });
+  assert.match(page.text(), /Point 1 \(included\)/);
+  curveCanvas.dispatch('keydown', { key: 'Enter' });
+  assert.match(page.text(), /Points used5was 6/);
 });
