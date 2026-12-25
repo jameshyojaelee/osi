@@ -52,6 +52,7 @@ class SyntheticGroundTruthTests(unittest.TestCase):
             {
                 "inputPath": "fixtures/synthetic_input.json",
                 "inline_sequence": self.fixture["inline_sequence"],
+                "plate_map": {"A1": "Control", "B12": "Sample"},
                 "um_per_px": 0.5,
                 "dryRun": True,
             },
@@ -78,13 +79,112 @@ class SyntheticGroundTruthTests(unittest.TestCase):
         self.assertEqual(result["calibration"]["status"], "refused")
         self.assertIsNone(result["calibration"]["um_per_px"])
 
+    def test_adversarial_traversal_boolean_calibration_csv_json_and_design_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as parent_tmp:
+            parent = Path(parent_tmp)
+            ws = parent / "ws"
+            ws.mkdir()
+            outside = parent / "outside.json"
+            outside.write_text(json.dumps({"series": [{"x": 1, "y": 42}, {"x": 2, "y": 42}]}), encoding="utf-8")
+            (ws / "single.json").write_text(json.dumps({"series": [{"x": 1, "y": 10.0}]}), encoding="utf-8")
+            (ws / "bool_series.json").write_text(
+                json.dumps({"series": [{"x": 1, "y": True}, {"x": 2, "y": False}]}),
+                encoding="utf-8",
+            )
+            (ws / "extra_col.csv").write_text("x,y\n1.0,10.0,999\n", encoding="utf-8")
+            (ws / "single_col.csv").write_text("x,y\ncorrupt_only_one\n2.0,20.0\n", encoding="utf-8")
+            (ws / "corrupt_row0.csv").write_text("bad_x,10.0\n2.0,20.0\n", encoding="utf-8")
+            (ws / "unconfirmed_design.json").write_text(
+                json.dumps({"schemaVersion": "design.v1", "source": "inferred"}),
+                encoding="utf-8",
+            )
+            (ws / "confirmed_design.json").write_text(
+                json.dumps({"schemaVersion": "design.v1", "source": "user_confirmed"}),
+                encoding="utf-8",
+            )
+            os.symlink(outside, ws / "escape_link.json")
+
+            # 1. Path traversal & symlink rejected
+            with self.assertRaises(PermissionError):
+                self.adapter.run_tool("analyze", {"inputPath": "../outside.json"}, {"workspace_root": str(ws)})
+            with self.assertRaises(PermissionError):
+                self.adapter.run_tool("analyze", {"inputPath": "escape_link.json"}, {"workspace_root": str(ws)})
+
+            # 2. Boolean um_per_px=True rejected (never coerced to 1.0!)
+            with self.assertRaisesRegex(ValueError, "CALIBRATION_REFUSED"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "um_per_px": True},
+                    {"workspace_root": str(ws)},
+                )
+
+            # 3. Bool JSON series & malformed/extra-col CSV rejected
+            for bad_file in ("bool_series.json", "extra_col.csv", "single_col.csv", "corrupt_row0.csv"):
+                with self.assertRaisesRegex(ValueError, "INVALID_ARGUMENT"):
+                    self.adapter.run_tool("analyze", {"inputPath": bad_file}, {"workspace_root": str(ws)})
+
+            # 4. n = 1 sample SD/CV is None (0 df), and DNA gc_fraction excludes ambiguous N bases while rejecting RNA U
+            single_res = self.adapter.run_tool(
+                "analyze",
+                {
+                    "inputPath": "single.json",
+                    "inline_sequence": "GCATNNNN",
+                    "designRef": "confirmed_design.json",
+                    "dryRun": True,
+                },
+                {"workspace_root": str(ws)},
+            )
+            self.assertEqual(
+                single_res["metrics"],
+                {"n_points": 1, "mean_y": 10.0, "sd_y": None, "cv_percent": None, "gc_fraction": 0.5},
+            )
+            with self.assertRaisesRegex(ValueError, "INVALID_ARGUMENT"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "inline_sequence": "ATGU"},
+                    {"workspace_root": str(ws)},
+                )
+            with self.assertRaisesRegex(ValueError, "INVALID_ARGUMENT"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "inline_sequence": "NNNN"},
+                    {"workspace_root": str(ws)},
+                )
+
+            # 5. Direct run_tool rejects unknown args, invalid plate_map, and unconfirmed designRef
+            with self.assertRaisesRegex(ValueError, "UNKNOWN_ARGUMENT"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "__unknown": 1},
+                    {"workspace_root": str(ws)},
+                )
+            with self.assertRaisesRegex(ValueError, "UNKNOWN_ARGUMENT"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "plate_map": {"Z99": "Control"}},
+                    {"workspace_root": str(ws)},
+                )
+            with self.assertRaisesRegex(ValueError, "INVALID_ARGUMENT"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "plate_map": {"A1": "EVIL_ROLE"}},
+                    {"workspace_root": str(ws)},
+                )
+            with self.assertRaisesRegex(ValueError, "UNCONFIRMED_DESIGN"):
+                self.adapter.run_tool(
+                    "analyze",
+                    {"inputPath": "single.json", "designRef": "unconfirmed_design.json"},
+                    {"workspace_root": str(ws)},
+                )
+
     def test_osi_standards_envelope_integration_when_available(self) -> None:
+        self.assertEqual(os.environ.get("LABSTYLE_STRICT"), "1")
         try:
             from osi_standards.envelope import OsiRunEnvelope, validate_envelope
-        except ImportError:
-            # Pure stdlib offline execution remains self-contained when osi_standards is not installed.
-            self.assertEqual(os.environ.get("LABSTYLE_STRICT"), "1")
-            return
+        except ImportError as exc:
+            if os.environ.get("OSI_REQUIRE_STANDARDS") == "1":
+                self.fail(f"OSI_REQUIRE_STANDARDS=1 requires osi_standards to be installed: {exc}")
+            self.skipTest("osi_standards optional dependency is not installed in this environment")
 
         with tempfile.TemporaryDirectory() as tmpdir:
             outdir = Path(tmpdir) / "Stats" / "run1"

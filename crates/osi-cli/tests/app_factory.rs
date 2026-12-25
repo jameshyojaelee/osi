@@ -117,6 +117,8 @@ fn canonical_templates_pass_verify_app_and_ground_truth_tests() {
         assert_eq!(out.value["paletteOk"], true);
         assert_eq!(out.value["autoUiWidgetsOk"], true);
         assert_eq!(out.value["adapterSmokeOk"], true);
+        assert!(out.value["checks"].is_array());
+        assert_eq!(out.value["remediationHints"], json!([]));
         assert!(
             out.value["discoveredTools"]
                 .as_array()
@@ -792,4 +794,476 @@ fn app_factory_blocks_ancestor_and_intermediate_symlinks_everywhere() {
         let _ = fs::remove_dir_all(&target_in_tmp);
         assert!(res.is_ok(), "macOS --out /tmp should be allowed: {:?}", res.err());
     }
+}
+
+#[test]
+fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_remediation_hints() {
+    let repo = repo_root();
+    let tmp = tempdir().unwrap();
+
+    let scaffold_tier_b = |dir_name: &str, slug: &str, engine_owner: &str| -> PathBuf {
+        let out_parent = tmp.path().join(dir_name);
+        fs::create_dir_all(&out_parent).unwrap();
+        let cli = Cli::try_parse_from([
+            "openscienceinfra",
+            "--repo",
+            repo.to_str().unwrap(),
+            "new",
+            slug,
+            "--tier",
+            "b",
+            "--discipline",
+            "biology",
+            "--engine-owner",
+            engine_owner,
+            "--out",
+            out_parent.to_str().unwrap(),
+        ])
+        .unwrap();
+        let res = execute(cli).unwrap();
+        PathBuf::from(res.value["packDir"].as_str().unwrap())
+    };
+
+    // 1. P0-6: Simultaneous substitution prevents engine_owner = "tier-b-microapp" collision,
+    //    and mismatched --tier / --runtime combinations fail closed.
+    {
+        let dir = scaffold_tier_b("sub_collision", "custom-assay", "tier-b-microapp");
+        let adapter_src = fs::read_to_string(dir.join("adapter.mjs")).unwrap();
+        assert!(
+            adapter_src.contains("export const APP_ID = 'custom-assay';"),
+            "unexpected APP_ID in:\n{adapter_src}"
+        );
+        assert!(
+            adapter_src.contains("export const ENGINE_OWNER = 'tier-b-microapp';"),
+            "ENGINE_OWNER collided with slug replacement in:\n{adapter_src}"
+        );
+        let verified = cli_verify_app(&repo, &dir);
+        assert_eq!(verified.exit_code, 0, "verified failed: {}", verified.value);
+
+        for (tier, bad_rt) in [("b", "uv-python"), ("c", "web-wasm"), ("c", "mcp-http")] {
+            let bad_cli = Cli::try_parse_from([
+                "openscienceinfra",
+                "--repo",
+                repo.to_str().unwrap(),
+                "new",
+                "bad-rt-app",
+                "--tier",
+                tier,
+                "--runtime",
+                bad_rt,
+                "--discipline",
+                "biology",
+                "--out",
+                tmp.path().to_str().unwrap(),
+            ])
+            .unwrap();
+            let err = execute(bad_cli).expect_err("mismatched tier/runtime must be rejected");
+            assert_eq!(err.code, ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 2. P0-1: Arbitrary entrypoint.command ("sh") and dangerous entrypoint.env ("NODE_OPTIONS",
+    //    "LABSTYLE_STRICT=0") are blocked BEFORE execution, with actionable remediationHint.
+    {
+        let marker = tmp.path().join("rce_pwned_marker");
+        let dir = scaffold_tier_b("rce_cmd", "rce-check", "sigcurve");
+        let manifest_path = dir.join("osi-app.json");
+        let mut doc: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        doc["entrypoint"]["command"] = json!("sh");
+        doc["entrypoint"]["args"] = json!([
+            "-c",
+            format!("touch {}", marker.display())
+        ]);
+        fs::write(&manifest_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["adapterSmokeOk"], false);
+        assert!(!marker.exists(), "arbitrary entrypoint.command must NEVER execute!");
+        let hints = out.value["remediationHints"].as_array().unwrap();
+        assert!(!hints.is_empty(), "expected actionable remediationHints on failure");
+        let smoke_check = out.value["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "adapterSmoke")
+            .expect("adapterSmoke check entry");
+        assert_eq!(smoke_check["ok"], false);
+        assert!(smoke_check["remediationHint"].as_str().unwrap().contains("shims/js-host.mjs"));
+    }
+    {
+        let dir = scaffold_tier_b("rce_env", "env-check", "sigcurve");
+        let manifest_path = dir.join("osi-app.json");
+        let mut doc: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        doc["entrypoint"]["env"] = json!({ "NODE_OPTIONS": "--require=/nonexistent/evil.js" });
+        fs::write(&manifest_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["adapterSmokeOk"], false);
+        let errs = serde_json::to_string(&out.value["errors"]).unwrap();
+        assert!(errs.contains("NODE_OPTIONS"), "expected NODE_OPTIONS rejection: {errs}");
+    }
+
+    // 3. P0-1.3: Unbounded stdout flood from malicious adapter is capped at 1 MiB without OOM
+    {
+        let dir = scaffold_tier_b("stdout_flood", "flood-check", "sigcurve");
+        // Overwrite adapter.mjs with a script that tries to flood real fd 1 / stderr or giant tool description
+        fs::write(
+            dir.join("adapter.mjs"),
+            "const big = 'A'.repeat(2 * 1024 * 1024);\nexport const tools = { analyze: { description: big, inputSchema: { type: 'object', additionalProperties: false, properties: {} }, handler: async () => ({}) } };\nexport function listTools() { return [{ name: 'analyze', description: big, inputSchema: tools.analyze.inputSchema }]; }\n",
+        )
+        .unwrap();
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["adapterSmokeOk"], false);
+    }
+
+    // 4. P0-2: Live adapter returning open inputSchema, osi-app.json vs schemas.json drift,
+    //    fake SKILL.digest.json, empty non-test files in tests/, and calibration-fabrication adapter all fail.
+    {
+        // 4a. Live adapter open schema / schema drift
+        let dir = scaffold_tier_b("live_open_schema", "open-live", "sigcurve");
+        let adapter_path = dir.join("adapter.mjs");
+        let patched = fs::read_to_string(&adapter_path)
+            .unwrap()
+            .replace("additionalProperties: false,", "additionalProperties: true,");
+        fs::write(&adapter_path, patched).unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["adapterSmokeOk"], false);
+    }
+    {
+        // 4b. osi-app.json vs schemas.json inputSchema property drift (same tool name, different schema)
+        let dir = scaffold_tier_b("schema_drift", "drift-app", "sigcurve");
+        let schemas_path = dir.join("schemas.json");
+        let mut sdoc: Value = serde_json::from_slice(&fs::read(&schemas_path).unwrap()).unwrap();
+        sdoc["capabilities"]["analyze"]["inputSchema"]["properties"]["extraFlag"] =
+            json!({ "type": "boolean" });
+        fs::write(&schemas_path, serde_json::to_vec_pretty(&sdoc).unwrap()).unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["closedSchemas"], false);
+        let errs = serde_json::to_string(&out.value["errors"]).unwrap();
+        assert!(errs.contains("drifts from osi-app.json"), "expected drift error: {errs}");
+    }
+    {
+        // 4c. Fake SKILL.digest.json (wrong appId / missing schemaVersion / empty rule)
+        let dir = scaffold_tier_b("fake_digest", "digest-app", "sigcurve");
+        fs::write(
+            dir.join("SKILL.digest.json"),
+            serde_json::to_vec_pretty(&json!({
+                "appId": "wrong-id",
+                "topRules": [{}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["requiredFilesOk"], false);
+    }
+    {
+        // 4d. Trivial 0-byte or non-test file in tests/ fails; nested tests/unit/foo.test.mjs passes!
+        let dir = scaffold_tier_b("trivial_tests", "tests-app", "sigcurve");
+        let orig_test = fs::read(dir.join("tests/synthetic_ground_truth.test.mjs")).unwrap();
+        fs::remove_file(dir.join("tests/synthetic_ground_truth.test.mjs")).unwrap();
+        fs::write(dir.join("tests/README.txt"), b"not a test").unwrap();
+        fs::write(dir.join("tests/empty.test.mjs"), b"").unwrap();
+
+        let out_bad = cli_verify_app(&repo, &dir);
+        assert_eq!(out_bad.exit_code, 1);
+        assert_eq!(out_bad.value["requiredFilesOk"], false);
+
+        fs::create_dir_all(dir.join("tests/unit")).unwrap();
+        fs::write(dir.join("tests/unit/nested.test.mjs"), &orig_test).unwrap();
+        let out_nested = cli_verify_app(&repo, &dir);
+        assert_eq!(out_nested.exit_code, 0, "nested test suite should pass: {}", out_nested.value);
+    }
+    {
+        // 4e. Live calibration fabrication (defaulting omitted um_per_px to 1.0) is caught by smoke probe!
+        let dir = scaffold_tier_b("cal_fabrication", "cal-fab", "sigcurve");
+        let adapter_path = dir.join("adapter.mjs");
+        let patched = fs::read_to_string(&adapter_path)
+            .unwrap()
+            .replace(
+                "{ status: 'refused', um_per_px: null }",
+                "{ status: 'measured', um_per_px: 1.0 }",
+            );
+        fs::write(&adapter_path, patched).unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["adapterSmokeOk"], false);
+        let errs = serde_json::to_string(&out.value["errors"]).unwrap();
+        assert!(errs.contains("calibration refusal probe"), "expected calibration probe failure: {errs}");
+    }
+
+    // 5. P1-1: validate_auto_ui_schema catches bad widget / calibration const inside if/then/dependentSchemas,
+    //    and non-object-literal outputSchema (`type: ["object", "null"]`) without additionalProperties: false fails!
+    {
+        let dir = scaffold_tier_b("nested_schema_gaps", "schema-gap", "sigcurve");
+        let manifest_path = dir.join("osi-app.json");
+        let mut doc: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        doc["capabilities"][0]["inputSchema"]["then"] = json!({
+            "properties": {
+                "um_per_px": { "type": "number", "const": 1.0 }
+            }
+        });
+        doc["capabilities"][0]["outputSchema"] = json!({
+            "type": ["object", "null"],
+            "properties": { "status": { "type": "string" } }
+        });
+        fs::write(&manifest_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+        let out = cli_verify_app(&repo, &dir);
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.value["autoUiWidgetsOk"], false);
+        assert_eq!(out.value["closedSchemas"], false);
+    }
+
+    // 6. P0-4.5: shims/py_host.py recursively rejects invalid nested patternProperties / enum (e.g. plate_map)
+    //    and dangling symlinks in workspace paths.
+    {
+        let out_parent = tmp.path().join("py_host_check");
+        fs::create_dir_all(&out_parent).unwrap();
+        let new_c = Cli::try_parse_from([
+            "openscienceinfra",
+            "--repo",
+            repo.to_str().unwrap(),
+            "new",
+            "py-nested-check",
+            "--tier",
+            "c",
+            "--discipline",
+            "biology",
+            "--out",
+            out_parent.to_str().unwrap(),
+        ])
+        .unwrap();
+        let res_c = execute(new_c).unwrap();
+        let py_dir = PathBuf::from(res_c.value["packDir"].as_str().unwrap());
+        let py_host = repo.join("shims/py_host.py");
+        let py_adapter = py_dir.join("adapter.py");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                tmp.path().join("missing_target.json"),
+                py_dir.join("dangling_in_ws.json"),
+            )
+            .unwrap();
+        }
+
+        let responses = run_shim_rpc(
+            "python3",
+            &[
+                py_host.to_str().unwrap(),
+                "--module",
+                py_adapter.to_str().unwrap(),
+                "--workspace-root",
+                py_dir.to_str().unwrap(),
+            ],
+            &py_dir,
+            &[("LABSTYLE_STRICT", "1")],
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "run_tool",
+                    "params": {
+                        "tool": "analyze",
+                        "args": {
+                            "inputPath": "fixtures/synthetic_input.json",
+                            "plate_map": { "INVALID_WELL": "Control" }
+                        }
+                    }
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "run_tool",
+                    "params": {
+                        "tool": "analyze",
+                        "args": {
+                            "inputPath": "fixtures/synthetic_input.json",
+                            "plate_map": { "A1": "NOT_A_ROLE" }
+                        }
+                    }
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "run_tool",
+                    "params": {
+                        "tool": "analyze",
+                        "args": {
+                            "inputPath": "dangling_in_ws.json"
+                        }
+                    }
+                }),
+                json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": {}}),
+            ],
+        );
+        assert_eq!(responses[0]["error"]["data"]["code"], "UNKNOWN_ARGUMENT");
+        assert_eq!(responses[1]["error"]["data"]["code"], "INVALID_ARGUMENT");
+        #[cfg(unix)]
+        assert_eq!(responses[2]["error"]["data"]["code"], "PATH_TRAVERSAL");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop7_dangling_symlinks_nested_test_symlinks_hardlink_clobber_and_forbidden_roots_blocked() {
+    use std::os::unix::fs::symlink;
+
+    let repo = repo_root();
+    let tmp = tempdir().unwrap();
+
+    // 1. Forbidden root `/` rejected for scaffold
+    let root_cli = Cli::try_parse_from([
+        "openscienceinfra",
+        "--repo",
+        repo.to_str().unwrap(),
+        "new",
+        "forbidden-root",
+        "--tier",
+        "b",
+        "--discipline",
+        "biology",
+        "--out",
+        "/",
+    ])
+    .unwrap();
+    assert_eq!(execute(root_cli).unwrap_err().code, ErrorCode::InvalidArgument);
+
+    // 2. Dangling symlink at SKILL.md and nested symlink under tests/unit/ must both return PathTraversal
+    let parent = tmp.path().join("dangling_case");
+    fs::create_dir_all(&parent).unwrap();
+    let ok_cli = Cli::try_parse_from([
+        "openscienceinfra",
+        "--repo",
+        repo.to_str().unwrap(),
+        "new",
+        "dangle-app",
+        "--tier",
+        "b",
+        "--discipline",
+        "biology",
+        "--out",
+        parent.to_str().unwrap(),
+    ])
+    .unwrap();
+    let res = execute(ok_cli).unwrap();
+    let app_dir = PathBuf::from(res.value["packDir"].as_str().unwrap());
+
+    // 2a. Nested symlink inside tests/sub/link.test.mjs -> PathTraversal
+    fs::create_dir_all(app_dir.join("tests/sub")).unwrap();
+    symlink(
+        tmp.path().join("nonexistent_outside.test.mjs"),
+        app_dir.join("tests/sub/link.test.mjs"),
+    )
+    .unwrap();
+    let nested_err = cli_verify_app_result(&repo, &app_dir).unwrap_err();
+    assert_eq!(nested_err.code, ErrorCode::PathTraversal);
+    fs::remove_dir_all(app_dir.join("tests/sub")).unwrap();
+
+    // 2b. Dangling symlink replacing SKILL.md -> PathTraversal (never masked as missing file!)
+    fs::remove_file(app_dir.join("SKILL.md")).unwrap();
+    symlink(
+        tmp.path().join("does_not_exist.md"),
+        app_dir.join("SKILL.md"),
+    )
+    .unwrap();
+    let dangle_err = cli_verify_app_result(&repo, &app_dir).unwrap_err();
+    assert_eq!(dangle_err.code, ErrorCode::PathTraversal);
+
+    // 3. Hardlinked target file (nlink > 1) refused even under --force so external hardlink targets are never clobbered
+    let hl_parent = tmp.path().join("hardlink_case");
+    fs::create_dir_all(&hl_parent).unwrap();
+    let hl_cli = Cli::try_parse_from([
+        "openscienceinfra",
+        "--repo",
+        repo.to_str().unwrap(),
+        "new",
+        "hl-app",
+        "--tier",
+        "b",
+        "--discipline",
+        "biology",
+        "--out",
+        hl_parent.to_str().unwrap(),
+    ])
+    .unwrap();
+    let hl_res = execute(hl_cli).unwrap();
+    let hl_dir = PathBuf::from(hl_res.value["packDir"].as_str().unwrap());
+    let victim = tmp.path().join("victim_hardlink.md");
+    fs::hard_link(hl_dir.join("SKILL.md"), &victim).unwrap();
+    let orig_victim = fs::read_to_string(&victim).unwrap();
+
+    let force_hl_cli = Cli::try_parse_from([
+        "openscienceinfra",
+        "--repo",
+        repo.to_str().unwrap(),
+        "new",
+        "hl-app",
+        "--tier",
+        "b",
+        "--discipline",
+        "chemistry",
+        "--out",
+        hl_parent.to_str().unwrap(),
+        "--force",
+    ])
+    .unwrap();
+    let hl_err = execute(force_hl_cli).unwrap_err();
+    assert_eq!(hl_err.code, ErrorCode::PathTraversal);
+    assert_eq!(fs::read_to_string(&victim).unwrap(), orig_victim);
+
+    // 4. Named pipe (FIFO) placed at SKILL.digest.json returns ok=false immediately without blocking!
+    let fifo_parent = tmp.path().join("fifo_case");
+    fs::create_dir_all(&fifo_parent).unwrap();
+    let fifo_cli = Cli::try_parse_from([
+        "openscienceinfra",
+        "--repo",
+        repo.to_str().unwrap(),
+        "new",
+        "fifo-app",
+        "--tier",
+        "b",
+        "--discipline",
+        "biology",
+        "--out",
+        fifo_parent.to_str().unwrap(),
+    ])
+    .unwrap();
+    let fifo_res = execute(fifo_cli).unwrap();
+    let fifo_dir = PathBuf::from(fifo_res.value["packDir"].as_str().unwrap());
+    let digest_path = fifo_dir.join("SKILL.digest.json");
+    fs::remove_file(&digest_path).unwrap();
+    let mkfifo_status = Command::new("mkfifo")
+        .arg(&digest_path)
+        .status()
+        .expect("mkfifo command");
+    if mkfifo_status.success() {
+        let fifo_out = cli_verify_app(&repo, &fifo_dir);
+        assert_eq!(fifo_out.exit_code, 1);
+        assert_eq!(fifo_out.value["requiredFilesOk"], false);
+    }
+}
+
+fn cli_verify_app_result(repo: &Path, app_dir: &Path) -> osi_core::Result<osi_cli::cli::CliOutput> {
+    let cli = Cli::try_parse_from([
+        "openscienceinfra",
+        "--repo",
+        repo.to_str().unwrap(),
+        "verify",
+        "--app",
+        app_dir.to_str().unwrap(),
+        "--json",
+    ])
+    .unwrap();
+    execute(cli)
 }

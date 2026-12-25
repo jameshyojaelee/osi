@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -161,6 +162,13 @@ def resolve_workspace_path(target_path: str, workspace_root: Optional[str]) -> s
     for idx, part in enumerate(parts):
         next_path = os.path.join(current, part)
         if os.path.lexists(next_path):
+            st = os.lstat(next_path)
+            if stat.S_ISLNK(st.st_mode) and not os.path.exists(next_path):
+                raise HostError(
+                    -32003,
+                    "PATH_TRAVERSAL",
+                    "Dangling symlink in workspace path is not permitted",
+                )
             real_next = os.path.realpath(next_path)
             if not _is_path_inside(canonical_root, real_next):
                 raise HostError(
@@ -303,87 +311,270 @@ def _check_json_type(val: Any, expected: str) -> bool:
     return True
 
 
+def _json_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a.keys()) == set(b.keys()) and all(_json_equal(a[k], b[k]) for k in a.keys())
+    return a == b
+
+
+def _schema_allows_null(prop_schema: Any) -> bool:
+    if not isinstance(prop_schema, dict):
+        return False
+    expected = prop_schema.get("type")
+    if expected == "null" or (isinstance(expected, list) and "null" in expected):
+        return True
+    for key in ("anyOf", "oneOf"):
+        branches = prop_schema.get(key)
+        if isinstance(branches, list) and any(_schema_allows_null(b) for b in branches):
+            return True
+    return False
+
+
+def _validate_value_against_schema(
+    val: Any,
+    prop_schema: Optional[Dict[str, Any]],
+    label: str,
+    is_top_level: bool = False,
+) -> None:
+    if not isinstance(prop_schema, dict):
+        return
+
+    all_of = prop_schema.get("allOf")
+    if isinstance(all_of, list) and len(all_of) > 0:
+        for branch in all_of:
+            if isinstance(branch, dict):
+                _validate_value_against_schema(val, branch, label, is_top_level)
+
+    any_of = prop_schema.get("anyOf")
+    if isinstance(any_of, list) and len(any_of) > 0:
+        last_err: Optional[HostError] = None
+        unknown_err: Optional[HostError] = None
+        matched = False
+        for branch in any_of:
+            if not isinstance(branch, dict):
+                continue
+            try:
+                _validate_value_against_schema(val, branch, label, False)
+                matched = True
+                break
+            except HostError as exc:
+                if exc.error_code == "UNKNOWN_ARGUMENT":
+                    unknown_err = exc
+                last_err = exc
+        if not matched:
+            raise (
+                unknown_err
+                or last_err
+                or HostError(
+                    -32602,
+                    "INVALID_ARGUMENT",
+                    f'Argument "{label}" did not match any allowed schema',
+                )
+            )
+
+    one_of = prop_schema.get("oneOf")
+    if isinstance(one_of, list) and len(one_of) > 0:
+        last_err = None
+        unknown_err = None
+        matches = 0
+        for branch in one_of:
+            if not isinstance(branch, dict):
+                continue
+            try:
+                _validate_value_against_schema(val, branch, label, False)
+                matches += 1
+            except HostError as exc:
+                if exc.error_code == "UNKNOWN_ARGUMENT":
+                    unknown_err = exc
+                last_err = exc
+        if matches == 0:
+            raise (
+                unknown_err
+                or last_err
+                or HostError(
+                    -32602,
+                    "INVALID_ARGUMENT",
+                    f'Argument "{label}" did not match any oneOf schema',
+                )
+            )
+        if matches > 1:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" matched multiple oneOf schemas',
+            )
+
+    if "const" in prop_schema and not _json_equal(val, prop_schema["const"]):
+        raise HostError(
+            -32602,
+            "INVALID_ARGUMENT",
+            f'Argument "{label}" must equal {json.dumps(prop_schema["const"])}',
+        )
+
+    expected_type = prop_schema.get("type")
+    if expected_type is not None:
+        types = expected_type if isinstance(expected_type, list) else [expected_type]
+        if not any(_check_json_type(val, t) for t in types):
+            msg = (
+                "Tool args must be a JSON object"
+                if is_top_level
+                else f'Argument "{label}" expected type {"|".join(str(t) for t in types)}'
+            )
+            raise HostError(-32602, "INVALID_ARGUMENT", msg)
+
+    enum_vals = prop_schema.get("enum")
+    if isinstance(enum_vals, list) and not any(_json_equal(val, item) for item in enum_vals):
+        raise HostError(
+            -32602,
+            "INVALID_ARGUMENT",
+            f'Argument "{label}" must be one of: {", ".join(str(v) for v in enum_vals)}',
+        )
+
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if not math.isfinite(val):
+            raise HostError(-32602, "INVALID_ARGUMENT", f'Argument "{label}" must be finite')
+        if "minimum" in prop_schema and val < prop_schema["minimum"]:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" must be >= {prop_schema["minimum"]}',
+            )
+        if "exclusiveMinimum" in prop_schema and val <= prop_schema["exclusiveMinimum"]:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" must be > {prop_schema["exclusiveMinimum"]}',
+            )
+        if "maximum" in prop_schema and val > prop_schema["maximum"]:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" must be <= {prop_schema["maximum"]}',
+            )
+        if "exclusiveMaximum" in prop_schema and val >= prop_schema["exclusiveMaximum"]:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" must be < {prop_schema["exclusiveMaximum"]}',
+            )
+
+    if isinstance(val, str):
+        if "minLength" in prop_schema and len(val) < int(prop_schema["minLength"]):
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" must have length >= {prop_schema["minLength"]}',
+            )
+        if "maxLength" in prop_schema and len(val) > int(prop_schema["maxLength"]):
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" must have length <= {prop_schema["maxLength"]}',
+            )
+        pattern = prop_schema.get("pattern")
+        if isinstance(pattern, str) and re.search(pattern, val) is None:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" failed pattern {pattern}',
+            )
+
+    if isinstance(val, list):
+        if "minItems" in prop_schema and len(val) < int(prop_schema["minItems"]):
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" requires at least {prop_schema["minItems"]} item(s)',
+            )
+        if "maxItems" in prop_schema and len(val) > int(prop_schema["maxItems"]):
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" allows at most {prop_schema["maxItems"]} item(s)',
+            )
+        prefix_items = prop_schema.get("prefixItems")
+        prefix_len = 0
+        if isinstance(prefix_items, list):
+            prefix_len = len(prefix_items)
+            for idx, item_schema in enumerate(prefix_items):
+                if idx < len(val) and isinstance(item_schema, dict):
+                    _validate_value_against_schema(val[idx], item_schema, f"{label}[{idx}]", False)
+        items_schema = prop_schema.get("items")
+        if items_schema is False and len(val) > prefix_len:
+            raise HostError(
+                -32602,
+                "INVALID_ARGUMENT",
+                f'Argument "{label}" does not allow items beyond index {prefix_len - 1}',
+            )
+        if isinstance(items_schema, dict):
+            start_idx = prefix_len if isinstance(prefix_items, list) else 0
+            for idx in range(start_idx, len(val)):
+                _validate_value_against_schema(val[idx], items_schema, f"{label}[{idx}]", False)
+
+    if isinstance(val, dict):
+        properties = prop_schema.get("properties")
+        if not isinstance(properties, dict):
+            properties = {}
+        raw_patterns = prop_schema.get("patternProperties")
+        pattern_entries: List[Tuple[re.Pattern[str], Dict[str, Any]]] = []
+        if isinstance(raw_patterns, dict):
+            for rx, sub in raw_patterns.items():
+                if isinstance(rx, str) and isinstance(sub, dict):
+                    pattern_entries.append((re.compile(rx), sub))
+        valid_keys = list(properties.keys())
+
+        required = prop_schema.get("required")
+        if isinstance(required, list):
+            for req_key in required:
+                allows_null = _schema_allows_null(properties.get(req_key))
+                if req_key not in val or (val[req_key] is None and not allows_null):
+                    req_label = req_key if is_top_level else f"{label}.{req_key}"
+                    raise HostError(
+                        -32602,
+                        "MISSING_REQUIRED_ARGUMENT",
+                        f"Missing required argument: {req_label}",
+                    )
+
+        additional_props = prop_schema.get("additionalProperties")
+        if additional_props is False:
+            for key in val.keys():
+                matches_named = key in properties
+                matches_pattern = any(rx.search(key) is not None for rx, _ in pattern_entries)
+                if not matches_named and not matches_pattern:
+                    key_label = key if is_top_level else f"{label}.{key}"
+                    raise HostError(
+                        -32602,
+                        "UNKNOWN_ARGUMENT",
+                        f"Unknown argument: {key_label}",
+                        did_you_mean=suggest_keys(key, valid_keys),
+                    )
+
+        for key, key_val in val.items():
+            child_label = key if is_top_level else f"{label}.{key}"
+            matched_any = False
+            if key in properties and isinstance(properties[key], dict):
+                matched_any = True
+                _validate_value_against_schema(key_val, properties[key], child_label, False)
+            for rx, pat_schema in pattern_entries:
+                if rx.search(key) is not None:
+                    matched_any = True
+                    _validate_value_against_schema(key_val, pat_schema, child_label, False)
+            if not matched_any and isinstance(additional_props, dict):
+                _validate_value_against_schema(key_val, additional_props, child_label, False)
+
+
 def validate_args_against_schema(args: Any, schema: Optional[Dict[str, Any]]) -> None:
     if schema is None:
         return
     if not isinstance(args, dict):
         raise HostError(-32602, "INVALID_ARGUMENT", "Tool args must be a JSON object")
-
-    properties = schema.get("properties")
-    if not isinstance(properties, dict):
-        properties = {}
-    valid_keys = list(properties.keys())
-
-    required = schema.get("required")
-    if isinstance(required, list):
-        for req_key in required:
-            if req_key not in args or args[req_key] is None:
-                raise HostError(
-                    -32602,
-                    "MISSING_REQUIRED_ARGUMENT",
-                    f"Missing required argument: {req_key}",
-                )
-
-    if schema.get("additionalProperties") is False:
-        for key in args.keys():
-            if key not in properties:
-                raise HostError(
-                    -32602,
-                    "UNKNOWN_ARGUMENT",
-                    f"Unknown argument: {key}",
-                    did_you_mean=suggest_keys(key, valid_keys),
-                )
-
-    for key, prop_schema in properties.items():
-        if key not in args or args[key] is None or not isinstance(prop_schema, dict):
-            continue
-        val = args[key]
-
-        expected_type = prop_schema.get("type")
-        if expected_type is not None:
-            types = expected_type if isinstance(expected_type, list) else [expected_type]
-            if not any(_check_json_type(val, t) for t in types):
-                raise HostError(
-                    -32602,
-                    "INVALID_ARGUMENT",
-                    f'Argument "{key}" expected type {"|".join(types)}',
-                )
-
-        enum_vals = prop_schema.get("enum")
-        if isinstance(enum_vals, list) and val not in enum_vals:
-            raise HostError(
-                -32602,
-                "INVALID_ARGUMENT",
-                f'Argument "{key}" must be one of: {", ".join(str(v) for v in enum_vals)}',
-            )
-
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            if "minimum" in prop_schema and val < prop_schema["minimum"]:
-                raise HostError(
-                    -32602,
-                    "INVALID_ARGUMENT",
-                    f'Argument "{key}" must be >= {prop_schema["minimum"]}',
-                )
-            if "exclusiveMinimum" in prop_schema and val <= prop_schema["exclusiveMinimum"]:
-                raise HostError(
-                    -32602,
-                    "INVALID_ARGUMENT",
-                    f'Argument "{key}" must be > {prop_schema["exclusiveMinimum"]}',
-                )
-            if "maximum" in prop_schema and val > prop_schema["maximum"]:
-                raise HostError(
-                    -32602,
-                    "INVALID_ARGUMENT",
-                    f'Argument "{key}" must be <= {prop_schema["maximum"]}',
-                )
-
-        if isinstance(val, str) and "minLength" in prop_schema:
-            if len(val) < int(prop_schema["minLength"]):
-                raise HostError(
-                    -32602,
-                    "INVALID_ARGUMENT",
-                    f'Argument "{key}" must have length >= {prop_schema["minLength"]}',
-                )
+    root_schema = dict(schema)
+    root_schema.setdefault("type", "object")
+    _validate_value_against_schema(args, root_schema, "<root>", True)
 
 
 def build_uv_run_command(

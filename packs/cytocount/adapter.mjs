@@ -2,11 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const MAX_IMAGE_BYTES = 128 * 1024 * 1024;
+
 export class CytoCountAdapterError extends Error {
   constructor(code, message, { executed = false, didYouMean, extraData } = {}) {
     super(message);
     this.name = 'CytoCountAdapterError';
-    this.rpcCode = -32602;
+    this.rpcCode = code === 'PATH_TRAVERSAL' ? -32003 : code === 'NOT_FOUND' ? -32601 : -32602;
     this.errorCode = code;
     this.executed = executed;
     this.didYouMean = didYouMean;
@@ -30,22 +32,264 @@ export class CytoCountAdapterError extends Error {
 }
 
 function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasFormulaPrefix(str) {
+  let i = 0;
+  while (i < str.length) {
+    const ch = str.charCodeAt(i);
+    if (ch === 32 || ch === 9 || ch === 13 || ch === 10 || ch === 39) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  if (i < str.length) {
+    const trigger = str.charCodeAt(i);
+    if (trigger === 61 || trigger === 43 || trigger === 45 || trigger === 64) {
+      return true;
+    }
+  }
+  const first = str.length > 0 ? str.charCodeAt(0) : -1;
+  return first === 9 || first === 13 || first === 10;
+}
+
+/**
+ * RFC 4180 + spreadsheet formula-injection neutralization (linear O(n), zero backtracking).
+ * Rejects NaN / Infinity numbers so corrupted numeric metrics never leak into exported CSV tables.
+ */
+export function escapeCsvCell(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Cannot serialize non-finite number to CSV');
+    }
+    return String(value);
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
+  const raw = String(value);
+  const neutralized = hasFormulaPrefix(raw) ? `'${raw}` : raw;
+  if (
+    neutralized !== raw ||
+    neutralized.includes(',') ||
+    neutralized.includes('"') ||
+    neutralized.includes('\n') ||
+    neutralized.includes('\r')
+  ) {
+    return `"${neutralized.replaceAll('"', '""')}"`;
+  }
+  return neutralized;
+}
+
+/**
+ * Serialize CytoCount batch / replicate slide summaries to a deterministic CSV table
+ * with formula-injection protection on slide labels and hashes.
+ */
+export function formatBatchCsv(items = []) {
+  if (!Array.isArray(items)) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', 'formatBatchCsv expects an array of slide items');
+  }
+  const header = ['slide_label', 'file_sha256', 'total_cells', 'viable_cells', 'viability_percent'];
+  const lines = [header.join(',')];
+  for (const item of items) {
+    if (!isPlainObject(item)) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Each CSV batch row must be a plain object');
+    }
+    lines.push(
+      [
+        escapeCsvCell(item.label ?? item.slide_id ?? ''),
+        escapeCsvCell(item.file_sha256 ?? ''),
+        escapeCsvCell(item.total_cells ?? null),
+        escapeCsvCell(item.viable_cells ?? null),
+        escapeCsvCell(item.viability_percent ?? null),
+      ].join(','),
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Exact Poisson MLE pooling across replicate counting chambers weighted by
+ * effective undiluted sample volume:
+ *   V_chamber_ml_i = inspected_volume_ml_i ?? (width_px * height_px * um_per_px^2 * chamber_depth_mm * 1e-9)
+ *   V_undiluted_ml_i = V_chamber_ml_i / dilution_factor_i
+ *   C_stock = (sum_i total_cells_i) / (sum_i V_undiluted_ml_i)
+ * Never fabricates spatial calibration or viability when any replicate lacks stain/scale.
+ */
+export function poolReplicateCounts(replicates) {
+  if (!Array.isArray(replicates) || replicates.length === 0) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', 'replicates must be a non-empty array');
+  }
+
+  let totalCells = 0;
+  let totalViableCells = 0;
+  let allViabilityAvailable = true;
+  let allCalibrated = true;
+  let totalInspectedVolumeMl = 0;
+  let totalUndilutedVolumeMl = 0;
+
+  for (let i = 0; i < replicates.length; i += 1) {
+    const rep = replicates[i];
+    if (!isPlainObject(rep)) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Replicate at index ${i} must be an object`);
+    }
+    const count = rep.total_cells;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+      throw new CytoCountAdapterError(
+        'INVALID_ARGUMENT',
+        `Replicate ${i} total_cells must be a non-negative integer`,
+      );
+    }
+    const dilution = rep.dilution_factor ?? 1;
+    if (typeof dilution !== 'number' || !Number.isFinite(dilution) || dilution < 1) {
+      throw new CytoCountAdapterError(
+        'INVALID_ARGUMENT',
+        `Replicate ${i} dilution_factor must be a finite number >= 1`,
+      );
+    }
+
+    totalCells += count;
+
+    const viabFlag = rep.viability_available === true && rep.viable_cells !== null && rep.viable_cells !== undefined;
+    if (viabFlag) {
+      if (
+        typeof rep.viable_cells !== 'number' ||
+        !Number.isInteger(rep.viable_cells) ||
+        rep.viable_cells < 0 ||
+        rep.viable_cells > count
+      ) {
+        throw new CytoCountAdapterError(
+          'INVALID_ARGUMENT',
+          `Replicate ${i} viable_cells must be an integer in [0, total_cells]`,
+        );
+      }
+      totalViableCells += rep.viable_cells;
+    } else {
+      allViabilityAvailable = false;
+    }
+
+    let chamberVolumeMl = null;
+    if (rep.inspected_volume_ml !== undefined && rep.inspected_volume_ml !== null) {
+      if (
+        typeof rep.inspected_volume_ml !== 'number' ||
+        !Number.isFinite(rep.inspected_volume_ml) ||
+        rep.inspected_volume_ml <= 0
+      ) {
+        throw new CytoCountAdapterError(
+          'INVALID_ARGUMENT',
+          `Replicate ${i} inspected_volume_ml must be a finite number > 0`,
+        );
+      }
+      chamberVolumeMl = rep.inspected_volume_ml;
+    } else {
+      const cal = normalizeCalibration({
+        um_per_px: rep.um_per_px,
+        px_per_um: rep.px_per_um,
+      });
+      const depthMm = rep.chamber_depth_mm ?? 0.1;
+      if (typeof depthMm !== 'number' || !Number.isFinite(depthMm) || depthMm <= 0) {
+        throw new CytoCountAdapterError(
+          'INVALID_ARGUMENT',
+          `Replicate ${i} chamber_depth_mm must be a finite number > 0`,
+        );
+      }
+      if (cal.status === 'measured') {
+        const widthPx = rep.width_px ?? 1024;
+        const heightPx = rep.height_px ?? 1024;
+        if (
+          typeof widthPx !== 'number' ||
+          !Number.isFinite(widthPx) ||
+          widthPx <= 0 ||
+          typeof heightPx !== 'number' ||
+          !Number.isFinite(heightPx) ||
+          heightPx <= 0
+        ) {
+          throw new CytoCountAdapterError(
+            'INVALID_ARGUMENT',
+            `Replicate ${i} width_px and height_px must be finite numbers > 0`,
+          );
+        }
+        chamberVolumeMl = widthPx * heightPx * cal.umPerPx * cal.umPerPx * depthMm * 1e-9;
+      } else {
+        allCalibrated = false;
+      }
+    }
+
+    if (chamberVolumeMl !== null) {
+      totalInspectedVolumeMl += chamberVolumeMl;
+      totalUndilutedVolumeMl += chamberVolumeMl / dilution;
+    }
+  }
+
+  const deadCells = allViabilityAvailable ? totalCells - totalViableCells : null;
+  const viabilityPercent =
+    allViabilityAvailable && totalCells > 0
+      ? Number(((totalViableCells / totalCells) * 100).toFixed(2))
+      : null;
+  const viabilityCi95 =
+    allViabilityAvailable && totalCells > 0 ? wilsonCi95(totalViableCells, totalCells) : null;
+
+  const canComputeConcentration = allCalibrated && totalUndilutedVolumeMl > 0;
+  const totalCellsPerMl = canComputeConcentration
+    ? Math.round(totalCells / totalUndilutedVolumeMl)
+    : null;
+  const viableCellsPerMl =
+    canComputeConcentration && allViabilityAvailable
+      ? Math.round(totalViableCells / totalUndilutedVolumeMl)
+      : null;
+
+  return {
+    replicate_count: replicates.length,
+    total_cells: totalCells,
+    viable_cells: allViabilityAvailable ? totalViableCells : null,
+    dead_cells: deadCells,
+    viability_available: allViabilityAvailable,
+    viability_percent: viabilityPercent,
+    viability_ci95: viabilityCi95,
+    inspected_chamber_volume_ml: canComputeConcentration
+      ? Number(totalInspectedVolumeMl.toPrecision(12))
+      : null,
+    effective_undiluted_volume_ml: canComputeConcentration
+      ? Number(totalUndilutedVolumeMl.toPrecision(12))
+      : null,
+    total_cells_per_ml: totalCellsPerMl,
+    viable_cells_per_ml: viableCellsPerMl,
+    poisson_cv_percent: totalCells > 0 ? Number(((100 / Math.sqrt(totalCells))).toFixed(3)) : null,
+  };
 }
 
 /**
  * Normalize spatial calibration into canonical `um_per_px`.
- * Converts `px_per_um` -> `1 / px_per_um` (e.g. `1.1481 px/um -> 0.8710025259... um_per_px`).
- * Rejects non-positive/non-finite values and conflicting dual units.
+ * Converts `px_per_um` -> `1 / px_per_um` (e.g. `1.1481 px/um -> 0.8710042679... um_per_px`).
+ * Rejects non-number/boolean/non-positive/non-finite values and conflicting dual units.
  * Missing calibration returns `{ status: "refused", umPerPx: null }` — never fabricates `1.0`.
  */
 export function normalizeCalibration(input = {}) {
-  const hasUm = input.um_per_px !== undefined && input.um_per_px !== null;
-  const hasPx = input.px_per_um !== undefined && input.px_per_um !== null;
+  if (!isPlainObject(input)) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Calibration input must be a plain object');
+  }
+  const hasUm = Object.hasOwn(input, 'um_per_px') && input.um_per_px !== undefined && input.um_per_px !== null;
+  const hasPx = Object.hasOwn(input, 'px_per_um') && input.px_per_um !== undefined && input.px_per_um !== null;
+
+  if (hasUm && typeof input.um_per_px !== 'number') {
+    throw new CytoCountAdapterError('CALIBRATION_REFUSED', 'um_per_px must be a finite number > 0');
+  }
+  if (hasPx && typeof input.px_per_um !== 'number') {
+    throw new CytoCountAdapterError('CALIBRATION_REFUSED', 'px_per_um must be a finite number > 0');
+  }
 
   if (hasUm && hasPx) {
-    const um = Number(input.um_per_px);
-    const px = Number(input.px_per_um);
+    const um = input.um_per_px;
+    const px = input.px_per_um;
     if (!Number.isFinite(um) || um <= 0 || !Number.isFinite(px) || px <= 0) {
       throw new CytoCountAdapterError(
         'CALIBRATION_REFUSED',
@@ -71,7 +315,7 @@ export function normalizeCalibration(input = {}) {
   }
 
   if (hasUm) {
-    const um = Number(input.um_per_px);
+    const um = input.um_per_px;
     if (!Number.isFinite(um) || um <= 0) {
       throw new CytoCountAdapterError('CALIBRATION_REFUSED', 'um_per_px must be a finite number > 0');
     }
@@ -86,7 +330,7 @@ export function normalizeCalibration(input = {}) {
   }
 
   if (hasPx) {
-    const px = Number(input.px_per_um);
+    const px = input.px_per_um;
     if (!Number.isFinite(px) || px <= 0) {
       throw new CytoCountAdapterError('CALIBRATION_REFUSED', 'px_per_um must be a finite number > 0');
     }
@@ -126,6 +370,48 @@ function wilsonCi95(successes, total) {
   };
 }
 
+function validateScalarAgainstProp(val, prop, label) {
+  if (prop.type === 'string' && typeof val !== 'string') {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be a string`);
+  }
+  if (prop.type === 'boolean' && typeof val !== 'boolean') {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be a boolean`);
+  }
+  if (prop.type === 'number' && (typeof val !== 'number' || !Number.isFinite(val))) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be a finite number`);
+  }
+  if (prop.type === 'array' && !Array.isArray(val)) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be an array`);
+  }
+  if (typeof val === 'number') {
+    if (typeof prop.exclusiveMinimum === 'number' && val <= prop.exclusiveMinimum) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be > ${prop.exclusiveMinimum}`);
+    }
+    if (typeof prop.minimum === 'number' && val < prop.minimum) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be >= ${prop.minimum}`);
+    }
+    if (typeof prop.maximum === 'number' && val > prop.maximum) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must be <= ${prop.maximum}`);
+    }
+  }
+  if (typeof val === 'string' && typeof prop.minLength === 'number' && val.length < prop.minLength) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${label}" must have length >= ${prop.minLength}`);
+  }
+  if (Array.isArray(val)) {
+    if (typeof prop.minItems === 'number' && val.length < prop.minItems) {
+      throw new CytoCountAdapterError(
+        'INVALID_ARGUMENT',
+        `Argument "${label}" requires at least ${prop.minItems} item(s)`,
+      );
+    }
+    if (isPlainObject(prop.items)) {
+      for (let i = 0; i < val.length; i += 1) {
+        validateScalarAgainstProp(val[i], prop.items, `${label}[${i}]`);
+      }
+    }
+  }
+}
+
 function validateClosedArgs(args, schema) {
   if (!isPlainObject(args)) {
     throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Tool arguments must be a JSON object');
@@ -133,60 +419,107 @@ function validateClosedArgs(args, schema) {
   const props = schema.properties || {};
   if (Array.isArray(schema.required)) {
     for (const req of schema.required) {
-      if (!(req in args) || args[req] === undefined || args[req] === null) {
+      if (!Object.hasOwn(args, req) || args[req] === undefined || args[req] === null) {
         throw new CytoCountAdapterError('MISSING_REQUIRED_ARGUMENT', `Missing required argument: ${req}`);
       }
     }
   }
   if (schema.additionalProperties === false) {
     for (const key of Object.keys(args)) {
-      if (!(key in props)) {
+      if (!Object.hasOwn(props, key)) {
         throw new CytoCountAdapterError('UNKNOWN_ARGUMENT', `Unknown argument: ${key}`);
       }
     }
   }
-  for (const [key, prop] of Object.entries(props)) {
-    if (!(key in args) || args[key] === undefined) continue;
-    const val = args[key];
-    if (prop.type === 'string' && typeof val !== 'string') {
-      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be a string`);
+  for (const key of Object.keys(props)) {
+    if (!Object.hasOwn(args, key) || args[key] === undefined) continue;
+    if ((key === 'um_per_px' || key === 'px_per_um') && typeof args[key] !== 'number') {
+      throw new CytoCountAdapterError('CALIBRATION_REFUSED', `${key} must be a finite number > 0`);
     }
-    if (prop.type === 'boolean' && typeof val !== 'boolean') {
-      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be a boolean`);
-    }
-    if (prop.type === 'number' && (typeof val !== 'number' || !Number.isFinite(val))) {
-      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be a finite number`);
-    }
-    if (prop.type === 'array' && !Array.isArray(val)) {
-      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be an array`);
-    }
-    if (typeof val === 'number') {
-      if (typeof prop.exclusiveMinimum === 'number' && val <= prop.exclusiveMinimum) {
-        throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be > ${prop.exclusiveMinimum}`);
-      }
-      if (typeof prop.minimum === 'number' && val < prop.minimum) {
-        throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be >= ${prop.minimum}`);
-      }
-      if (typeof prop.maximum === 'number' && val > prop.maximum) {
-        throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must be <= ${prop.maximum}`);
-      }
-    }
-    if (typeof val === 'string' && typeof prop.minLength === 'number' && val.length < prop.minLength) {
-      throw new CytoCountAdapterError('INVALID_ARGUMENT', `Argument "${key}" must have length >= ${prop.minLength}`);
-    }
+    validateScalarAgainstProp(args[key], props[key], key);
   }
+}
+
+function resolveWorkspaceTarget(targetPath, ctx, expectDir = false) {
+  if (typeof targetPath !== 'string' || targetPath.trim().length === 0) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Path must be a non-empty string');
+  }
+  if (/[\x00-\x1f]/.test(targetPath)) {
+    throw new CytoCountAdapterError('PATH_TRAVERSAL', 'Path contains invalid control characters');
+  }
+
+  let resolved;
+  if (typeof ctx?.host?.resolveWorkspacePath === 'function') {
+    resolved = ctx.host.resolveWorkspacePath(targetPath);
+  } else if (ctx?.workspaceRoot) {
+    const canonicalRoot = fs.realpathSync(path.resolve(ctx.workspaceRoot));
+    const candidate = path.isAbsolute(targetPath)
+      ? path.resolve(targetPath)
+      : path.resolve(canonicalRoot, targetPath);
+    const rel = path.relative(canonicalRoot, candidate);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new CytoCountAdapterError('PATH_TRAVERSAL', 'Path escapes configured workspace root');
+    }
+    if (rel === '' && !expectDir) {
+      throw new CytoCountAdapterError('NOT_FOUND', `Image file not found: ${path.basename(targetPath)}`);
+    }
+    const parts = rel === '' ? [] : rel.split(path.sep);
+    let cur = canonicalRoot;
+    for (const part of parts) {
+      cur = path.join(cur, part);
+      let st;
+      try {
+        st = fs.lstatSync(cur);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          throw new CytoCountAdapterError(
+            'NOT_FOUND',
+            `${expectDir ? 'Folder' : 'Image file'} not found: ${path.basename(targetPath)}`,
+          );
+        }
+        throw err;
+      }
+      if (st.isSymbolicLink()) {
+        throw new CytoCountAdapterError('PATH_TRAVERSAL', 'Symlinks are not permitted in workspace path');
+      }
+    }
+    resolved = cur;
+  } else {
+    resolved = path.resolve(targetPath);
+  }
+
+  let st;
+  try {
+    st = fs.lstatSync(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw new CytoCountAdapterError(
+        'NOT_FOUND',
+        `${expectDir ? 'Folder' : 'Image file'} not found: ${path.basename(targetPath)}`,
+      );
+    }
+    throw err;
+  }
+  if (st.isSymbolicLink()) {
+    throw new CytoCountAdapterError('PATH_TRAVERSAL', 'Symlinks are not permitted in workspace path');
+  }
+  if (expectDir && !st.isDirectory()) {
+    throw new CytoCountAdapterError('NOT_FOUND', `Folder not found: ${path.basename(targetPath)}`);
+  }
+  if (!expectDir && !st.isFile()) {
+    throw new CytoCountAdapterError('NOT_FOUND', `Image file not found: ${path.basename(targetPath)}`);
+  }
+  if (!expectDir && st.size > MAX_IMAGE_BYTES) {
+    throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Image file exceeds 128 MiB limit');
+  }
+  return resolved;
 }
 
 function deterministicImageDigest(imagePath, ctx) {
   if (ctx?.host?.inspectImageMetadata) {
     return ctx.host.inspectImageMetadata({ path: imagePath });
   }
-  const resolved = ctx?.workspaceRoot
-    ? path.resolve(ctx.workspaceRoot, imagePath)
-    : path.resolve(imagePath);
-  if (!fs.existsSync(resolved)) {
-    throw new CytoCountAdapterError('NOT_FOUND', `Image file not found: ${path.basename(imagePath)}`);
-  }
+  const resolved = resolveWorkspaceTarget(imagePath, ctx, false);
   const buf = fs.readFileSync(resolved);
   let hash = 2166136261;
   for (let i = 0; i < buf.length; i += 1) {
@@ -338,12 +671,15 @@ export async function cytocount_analyze_slide(args, ctx = {}) {
   const meanDiameterUm = calibratedMeasurementsAvailable
     ? Number((14.2 * (0.95 + (seed % 11) * 0.01)).toFixed(3))
     : null;
+  const pixelCount = Math.max(1, imageMeta.width * imageMeta.height);
   const concentrationScale = calibratedMeasurementsAvailable
     ? (1000 / chamberDepthMm) * dilution * (1 / (effectiveCal.umPerPx * effectiveCal.umPerPx * 1e-6))
     : null;
   const totalCellsPerMl =
-    concentrationScale !== null
-      ? Math.round((totalCells / Math.max(1, imageMeta.width * imageMeta.height)) * concentrationScale)
+    concentrationScale !== null ? Math.round((totalCells / pixelCount) * concentrationScale) : null;
+  const viableCellsPerMl =
+    concentrationScale !== null && viabilityAvailable && viableCells !== null
+      ? Math.round((viableCells / pixelCount) * concentrationScale)
       : null;
 
   return {
@@ -364,6 +700,7 @@ export async function cytocount_analyze_slide(args, ctx = {}) {
     viability_ci95: viabilityCi,
     mean_diameter_um: meanDiameterUm,
     total_cells_per_ml: totalCellsPerMl,
+    viable_cells_per_ml: viableCellsPerMl,
     qc: calibratedMeasurementsAvailable ? 'pass' : 'flagged',
   };
 }
@@ -374,15 +711,7 @@ export async function cytocount_batch_folder(args, ctx = {}) {
   if (delegated !== null) return delegated;
 
   const cal = normalizeCalibration(args);
-  const dir = ctx?.host?.resolveWorkspacePath
-    ? ctx.host.resolveWorkspacePath(args.folder_path)
-    : ctx?.workspaceRoot
-      ? path.resolve(ctx.workspaceRoot, args.folder_path)
-      : path.resolve(args.folder_path);
-
-  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-    throw new CytoCountAdapterError('NOT_FOUND', `Folder not found: ${path.basename(args.folder_path)}`);
-  }
+  const dir = resolveWorkspaceTarget(args.folder_path, ctx, true);
 
   const entries = fs
     .readdirSync(dir, { withFileTypes: true })
@@ -391,12 +720,23 @@ export async function cytocount_batch_folder(args, ctx = {}) {
     .sort((a, b) => a.localeCompare(b));
 
   const viabilityAvailable = args.viability_available === true;
+  const replicateInputs = [];
   const items = entries.map((name) => {
     const full = path.join(dir, name);
     const meta = deterministicImageDigest(full, ctx);
     const seed = Number.parseInt(meta.sha256.slice(0, 8), 16) || 1;
     const total = 100 + (seed % 100);
     const viable = viabilityAvailable ? Math.round(total * 0.9) : null;
+    replicateInputs.push({
+      total_cells: total,
+      viable_cells: viable,
+      viability_available: viabilityAvailable,
+      width_px: meta.width,
+      height_px: meta.height,
+      um_per_px: cal.status === 'measured' ? cal.umPerPx : undefined,
+      chamber_depth_mm: 0.1,
+      dilution_factor: 1,
+    });
     return {
       file_sha256: meta.sha256,
       total_cells: total,
@@ -405,12 +745,18 @@ export async function cytocount_batch_folder(args, ctx = {}) {
     };
   });
 
+  const pooled = replicateInputs.length > 0 ? poolReplicateCounts(replicateInputs) : null;
+
   return {
     mode: 'stub',
     count_requested: entries.length,
     count_processed: items.length,
     viability_available: viabilityAvailable,
     calibration: cal,
+    total_cells_per_ml: pooled ? pooled.total_cells_per_ml : null,
+    viable_cells_per_ml: pooled ? pooled.viable_cells_per_ml : null,
+    viability_percent: pooled ? pooled.viability_percent : null,
+    pooled,
     qc: cal.status === 'measured' ? 'pass' : 'flagged',
     items,
   };
@@ -453,7 +799,7 @@ export async function cytocount_plan_workflow(args, ctx = {}) {
   }
 
   const viabilityFraction =
-    args.viability_percent !== undefined ? Number(args.viability_percent) / 100 : 1.0;
+    args.viability_percent !== undefined ? args.viability_percent / 100 : 1.0;
   if (!(viabilityFraction > 0)) {
     return enforceRefusalQc({
       mode: 'exact',
@@ -499,12 +845,24 @@ export async function cytocount_growth_analytics(args, ctx = {}) {
       'timepoints_hr and counts must have matching length >= 2',
     );
   }
+  for (let i = 0; i < args.counts.length; i += 1) {
+    if (!Number.isFinite(args.counts[i]) || args.counts[i] <= 0) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', `counts[${i}] must be a finite number > 0`);
+    }
+    if (!Number.isFinite(args.timepoints_hr[i])) {
+      throw new CytoCountAdapterError('INVALID_ARGUMENT', `timepoints_hr[${i}] must be finite`);
+    }
+    if (i > 0 && !(args.timepoints_hr[i] > args.timepoints_hr[i - 1])) {
+      throw new CytoCountAdapterError(
+        'INVALID_ARGUMENT',
+        'timepoints_hr must be strictly increasing across all observations',
+      );
+    }
+  }
+
   const dt = args.timepoints_hr[args.timepoints_hr.length - 1] - args.timepoints_hr[0];
   const c0 = args.counts[0];
   const c1 = args.counts[args.counts.length - 1];
-  if (!(dt > 0) || !(c0 > 0) || !(c1 > 0)) {
-    throw new CytoCountAdapterError('INVALID_ARGUMENT', 'Time delta and counts must be strictly > 0');
-  }
 
   const growthRatePerHr = Math.log(c1 / c0) / dt;
   const doublingTimeHr = growthRatePerHr > 0 ? Math.log(2) / growthRatePerHr : null;
@@ -546,16 +904,18 @@ export const tools = {
 };
 
 export async function invokeTool(toolName, args, ctx = {}) {
-  const entry = tools[toolName];
-  if (!entry) {
+  if (!Object.hasOwn(tools, toolName)) {
     throw new CytoCountAdapterError('NOT_FOUND', `Unknown CytoCount tool: ${toolName}`);
   }
-  return await entry.handler(args, ctx);
+  return await tools[toolName].handler(args, ctx);
 }
 
 export default {
   tools,
   invokeTool,
   normalizeCalibration,
+  poolReplicateCounts,
+  escapeCsvCell,
+  formatBatchCsv,
   TOOL_SCHEMAS,
 };

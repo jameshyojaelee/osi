@@ -4,15 +4,54 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - name: Run synthetic ground-truth tests
         run: node --test tests/synthetic_ground_truth.test.mjs
       - name: Verify OSI app contract
-        run: openscienceinfra verify --app . --json
+        run: |
+          if command -v openscienceinfra >/dev/null 2>&1; then
+            openscienceinfra verify --app . --json
+          else
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import fs from "node:fs";
+              import { listTools } from "./adapter.mjs";
+              const manifest = JSON.parse(fs.readFileSync("osi-app.json", "utf8"));
+              const schemas = JSON.parse(fs.readFileSync("schemas.json", "utf8"));
+              const digest = JSON.parse(fs.readFileSync("SKILL.digest.json", "utf8"));
+              assert.equal(manifest.schemaVersion, "osi-app.v2");
+              assert.equal(manifest.privacyFloor, "summary_only");
+              assert.equal(schemas.allowlistOnly, true);
+              assert.equal(schemas.appId, manifest.id);
+              assert.equal(schemas.defaults?.palette, "okabe-ito");
+              assert.equal(digest.schemaVersion, "osi-skill-digest.v1");
+              assert.equal(digest.appId, manifest.id);
+              assert.ok(Array.isArray(digest.topRules) && digest.topRules.length > 0);
+              for (const req of ["SKILL.md", "references/method.md", "references/lessons.md", ...(manifest.conformanceFixtures || [])]) {
+                assert.ok(fs.statSync(req).isFile() && fs.statSync(req).size > 0, `missing ${req}`);
+              }
+              const live = listTools();
+              for (const cap of manifest.capabilities) {
+                assert.equal(cap.inputSchema?.additionalProperties, false);
+                const found = live.find((t) => t.name === cap.tool);
+                assert.ok(found, `missing live tool ${cap.tool}`);
+                assert.equal(found.inputSchema?.additionalProperties, false);
+              }
+              console.log(JSON.stringify({ ok: true, app: manifest.id, mode: "standalone-contract-check" }));
+            '
+          fi
