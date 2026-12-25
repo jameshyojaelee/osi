@@ -674,7 +674,7 @@ pub fn execute(cli: Cli) -> Result<CliOutput> {
                         let args_sha = canonical_sha256(&parsed_args)?;
                         broker
                             .jobs()
-                            .issue_approval(&args.tool, &args_sha, None, 300)?
+                            .issue_app_approval(&args.app, &args.tool, &args_sha, None, 300)?
                     }
                 };
                 (Some(pid), Some(tok))
@@ -884,11 +884,8 @@ fn run_job_worker(
             .map(str::to_owned)
     });
 
-    let attested_local_model = args.attested_local_model
-        || sidecar
-            .get("attestedLocalModel")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    // Never elevate local-model attestation from a disk sidecar: only the explicit host CLI flag may grant it.
+    let attested_local_model = args.attested_local_model;
 
     let (cap_inferential, cap_require_cal) = match broker.catalog().get(&job.app) {
         Ok(pack) => {

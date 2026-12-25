@@ -2,8 +2,8 @@ use crate::installer::default_osi_home;
 use crate::jobs::{InputHandle, JobRecord, JobStore, PlanRecord};
 use crate::sniff::{sniff_path, SniffOptions, SniffReport};
 use crate::transport::{
-    run_native_cli, spawn_js_worker, spawn_uv_python_worker, spawn_uv_python_worker_with_args,
-    ChildSpawnSpec, ExitOutcome, StdioRpcClient,
+    is_protected_env_key, run_native_cli, spawn_js_worker, spawn_uv_python_worker,
+    spawn_uv_python_worker_with_args, ChildSpawnSpec, ExitOutcome, StdioRpcClient,
 };
 use osi_core::canonical::{canonical_sha256, sha256_hex};
 use osi_core::design::validate_design;
@@ -966,6 +966,15 @@ impl ToolExecutor for LiveExecutor {
             .unwrap_or_default();
 
         let mut env = BTreeMap::new();
+        if let Some(map) = pack.manifest.entrypoint.get("env").and_then(Value::as_object) {
+            for (k, v) in map {
+                if !is_protected_env_key(k) {
+                    if let Some(vs) = v.as_str() {
+                        env.insert(k.clone(), vs.to_owned());
+                    }
+                }
+            }
+        }
         let vault_str = workspace_root
             .canonicalize()
             .unwrap_or_else(|_| workspace_root.to_path_buf())
@@ -973,13 +982,6 @@ impl ToolExecutor for LiveExecutor {
             .into_owned();
         env.insert("OSI_VAULT_ROOT".into(), vault_str.clone());
         env.insert("OSI_VAULT".into(), vault_str);
-        if let Some(map) = pack.manifest.entrypoint.get("env").and_then(Value::as_object) {
-            for (k, v) in map {
-                if let Some(vs) = v.as_str() {
-                    env.insert(k.clone(), vs.to_owned());
-                }
-            }
-        }
 
         match pack.manifest.runtime.as_str() {
             "web-wasm" => {
@@ -1069,13 +1071,15 @@ impl ToolExecutor for LiveExecutor {
                 if status == AttemptStatus::Flagged {
                     findings.push("Native CLI flagged QC condition (exit_map)".into());
                 }
-                let data = serde_json::from_str::<Value>(&out.stdout).unwrap_or_else(|_| json!({}));
-                Ok(WorkerExecutionResult {
-                    status,
-                    data,
-                    qc_findings: findings,
-                    ..Default::default()
-                })
+                let mut parsed = match serde_json::from_str::<Value>(&out.stdout) {
+                    Ok(val) if val.is_object() => parse_worker_json(val),
+                    _ => WorkerExecutionResult::default(),
+                };
+                if status != AttemptStatus::Ok {
+                    parsed.status = status;
+                }
+                parsed.qc_findings.extend(findings);
+                Ok(parsed)
             }
             _ => {
                 // mcp-stdio (and mcp-http fallback to stdio when entrypoint is stdio)
@@ -1387,13 +1391,42 @@ impl<E: ToolExecutor> Broker<E> {
 
         match self.run_validated(&pack, &cap, &req) {
             Ok(env) => {
-                self.strikes
-                    .record_success(&req.session_id, &req.app, &req.tool);
+                if !req.dry_run {
+                    self.strikes
+                        .record_success(&req.session_id, &req.app, &req.tool);
+                } else {
+                    let consumes_requires_cal = pack.manifest.consumes.iter().any(|c| {
+                        c.get("requires")
+                            .and_then(Value::as_array)
+                            .is_some_and(|reqs| reqs.iter().any(|r| r == "um_per_px"))
+                    });
+                    let schema_has_cal = cap
+                        .input_schema
+                        .get("properties")
+                        .and_then(Value::as_object)
+                        .is_some_and(|p| p.contains_key("um_per_px") || p.contains_key("px_per_um"));
+                    let missing_cal =
+                        consumes_requires_cal && schema_has_cal && env.calibration.status == Status::Refused;
+                    if self.strikes.can_clear_on_dry_run(
+                        &req.session_id,
+                        &req.app,
+                        &req.tool,
+                        &req.args,
+                        missing_cal,
+                    ) {
+                        self.strikes
+                            .record_success(&req.session_id, &req.app, &req.tool);
+                    }
+                }
                 Ok(env)
             }
-            Err(e) => Err(self
-                .strikes
-                .record_failure(&req.session_id, &req.app, &req.tool, e)),
+            Err(e) => Err(self.strikes.record_failure_with_args(
+                &req.session_id,
+                &req.app,
+                &req.tool,
+                Some(&req.args),
+                e,
+            )),
         }
     }
 
@@ -1409,8 +1442,9 @@ impl<E: ToolExecutor> Broker<E> {
             None => None,
         };
 
-        // Privacy shield check (including clinical WSI extensions inside args or input handle)
+        // Privacy shield check (including clinical WSI extensions & header magic inside args or input handle)
         let shield = effective_privacy_for_request(
+            &self.vault,
             self.host_privacy,
             pack.privacy_floor,
             req.target_path.as_deref(),
@@ -1606,6 +1640,7 @@ impl<E: ToolExecutor> Broker<E> {
         req: &ActRequest,
     ) -> Result<ActOutcome> {
         let shield = effective_privacy_for_request(
+            &self.vault,
             self.host_privacy,
             pack.privacy_floor,
             req.target_path.as_deref(),
@@ -1637,11 +1672,9 @@ impl<E: ToolExecutor> Broker<E> {
             return Ok(ActOutcome::PlanRequired { plan, args_sha256 });
         };
 
-        // Atomically consume plan and single-use approval token
+        // Atomically consume plan and app-bound single-use approval token in one SQLite transaction
         self.jobs
-            .consume_plan(plan_id, &req.app, &req.tool, &args_sha256)?;
-        self.jobs
-            .consume_approval(token, &req.tool, &args_sha256, None)?;
+            .consume_plan_and_approval(plan_id, token, &req.app, &req.tool, &args_sha256)?;
 
         let preflight = self.catalog.preflight_pack(pack);
         if preflight.status == PreflightStatus::NotBuilt {
@@ -1753,7 +1786,71 @@ fn is_clinical_wsi_path(path_str: &str) -> bool {
     )
 }
 
+fn vault_path_is_clinical_by_magic(vault: &Vault, candidate: &str) -> bool {
+    let trimmed = candidate.trim().trim_start_matches("vault://");
+    if trimmed.is_empty() {
+        return false;
+    }
+    let resolved = if Path::new(trimmed).is_absolute() {
+        let Ok(canon) = Path::new(trimmed).canonicalize() else {
+            return false;
+        };
+        let Ok(rel) = canon.strip_prefix(vault.root()) else {
+            return false;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            vault.root().to_path_buf()
+        } else {
+            match vault.resolve_existing(&rel_str) {
+                Ok(p) => p,
+                Err(_) => return false,
+            }
+        }
+    } else {
+        match vault.resolve_existing(trimmed) {
+            Ok(p) => p,
+            Err(_) => return false,
+        }
+    };
+    sniff_path(
+        &resolved,
+        &[vault.root().to_path_buf()],
+        SniffOptions {
+            max_depth: 2,
+            max_files: 64,
+        },
+    )
+    .is_ok_and(|rep| rep.privacy_floor == PrivacyTier::StrictOffline)
+}
+
+fn collect_all_string_candidates(val: &Value, out: &mut Vec<String>) {
+    if out.len() >= 128 {
+        return;
+    }
+    match val {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.contains('\n') {
+                out.push(trimmed.to_owned());
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr.iter().take(64) {
+                collect_all_string_candidates(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_all_string_candidates(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn effective_privacy_for_request(
+    vault: &Vault,
     host_privacy: PrivacyTier,
     pack_floor: PrivacyTier,
     target_path: Option<&Path>,
@@ -1764,20 +1861,35 @@ fn effective_privacy_for_request(
     if base.tier == PrivacyTier::StrictOffline {
         return base;
     }
-    if target_path
-        .and_then(|p| p.to_str())
-        .is_some_and(is_clinical_wsi_path)
+    if let Some(tp) = target_path.and_then(|p| p.to_str()) {
+        if is_clinical_wsi_path(tp) || vault_path_is_clinical_by_magic(vault, tp) {
+            base.tier = PrivacyTier::StrictOffline;
+            return base;
+        }
+    }
+    let mut paths = Vec::new();
+    collect_paths_from_value(args, None, &mut paths);
+    if paths
+        .iter()
+        .any(|p| is_clinical_wsi_path(p) || vault_path_is_clinical_by_magic(vault, p))
     {
         base.tier = PrivacyTier::StrictOffline;
         return base;
     }
-    let mut paths = Vec::new();
-    collect_paths_from_value(args, None, &mut paths);
-    if paths.iter().any(|p| is_clinical_wsi_path(p)) {
+    let mut all_strings = Vec::new();
+    collect_all_string_candidates(args, &mut all_strings);
+    if all_strings
+        .iter()
+        .any(|s| is_clinical_wsi_path(s) || vault_path_is_clinical_by_magic(vault, s))
+    {
         base.tier = PrivacyTier::StrictOffline;
         return base;
     }
     if let Some(handle) = input_handle {
+        if handle.payload.get("privacyFloor").and_then(Value::as_str) == Some("strict_offline") {
+            base.tier = PrivacyTier::StrictOffline;
+            return base;
+        }
         if let Some(files) = handle.payload.get("files").and_then(Value::as_array) {
             for f in files {
                 if f.get("clinicalWsi").and_then(Value::as_bool) == Some(true)
@@ -2185,32 +2297,121 @@ fn ext_from_media_type(media_type: &str) -> &'static str {
     }
 }
 
-fn sanitize_artifacts(artifacts: Vec<Value>, shield: PrivacyShield) -> Vec<Value> {
-    if shield.tier == PrivacyTier::OpenLocalDefault {
-        return artifacts;
+fn normalize_artifact_media_type(raw: &str, strict_allowlist: bool) -> String {
+    const ALLOWLIST: &[&str] = &[
+        "image/png",
+        "image/svg+xml",
+        "image/jpeg",
+        "image/tiff",
+        "image/heic",
+        "image/webp",
+        "text/csv",
+        "text/tab-separated-values",
+        "text/plain",
+        "text/markdown",
+        "application/json",
+        "application/pdf",
+        "application/dicom",
+        "application/octet-stream",
+        "application/x-prism-pzfx",
+        "application/vnd.ome.zarr",
+        "application/vnd.flowcyto.fcs",
+        "application/vnd.bondsmith.bruker-fid",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "chemical/x-genbank",
+        "chemical/x-cdxml",
+        "chemical/x-mdl-molfile",
+    ];
+    let bare = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if strict_allowlist {
+        if ALLOWLIST.contains(&bare.as_str()) {
+            bare
+        } else {
+            "application/octet-stream".to_owned()
+        }
+    } else if let Some((ty, sub)) = bare.split_once('/') {
+        let valid_part = |p: &str| {
+            !p.is_empty()
+                && p.bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && p.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-')
+                })
+        };
+        if valid_part(ty) && valid_part(sub) {
+            bare
+        } else {
+            "application/octet-stream".to_owned()
+        }
+    } else {
+        "application/octet-stream".to_owned()
     }
+}
+
+fn sanitize_artifacts(artifacts: Vec<Value>, shield: PrivacyShield) -> Vec<Value> {
+    let open_local = shield.tier == PrivacyTier::OpenLocalDefault;
     artifacts
         .into_iter()
         .filter_map(|item| {
-            let mut obj = item.as_object()?.clone();
+            let obj = item.as_object()?;
             let sha = obj
                 .get("sha256")
                 .and_then(Value::as_str)
-                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+                .filter(|s| {
+                    s.len() == 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
                 .map(str::to_owned)
                 .unwrap_or_else(|| sha256_hex(Value::Object(obj.clone()).to_string()));
-            let prefix = &sha[..16];
-            let media_type = obj
+            let raw_media = obj
                 .get("mediaType")
                 .and_then(Value::as_str)
                 .unwrap_or("application/octet-stream");
-            let ext = ext_from_media_type(media_type);
-            obj.insert("artifactId".into(), Value::String(format!("a_{prefix}")));
-            obj.insert(
-                "vaultUri".into(),
-                Value::String(format!("vault://artifact/{prefix}.{ext}")),
-            );
-            Some(Value::Object(obj))
+            let safe_media = normalize_artifact_media_type(raw_media, !open_local);
+            let scope = obj
+                .get("scope")
+                .and_then(Value::as_str)
+                .filter(|s| matches!(*s, "file-bytes" | "tree-manifest" | "decoded-content"))
+                .unwrap_or("file-bytes");
+            let (artifact_id, vault_uri) = if open_local {
+                let id = obj
+                    .get("artifactId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("a_{}", &sha[..16]));
+                let uri = obj
+                    .get("vaultUri")
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("vault://") && s.len() > "vault://".len())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let ext = ext_from_media_type(&safe_media);
+                        format!("vault://artifact/{}.{ext}", &sha[..16])
+                    });
+                (id, uri)
+            } else {
+                let prefix = &sha[..16];
+                let ext = ext_from_media_type(&safe_media);
+                (
+                    format!("a_{prefix}"),
+                    format!("vault://artifact/{prefix}.{ext}"),
+                )
+            };
+            Some(json!({
+                "artifactId": artifact_id,
+                "vaultUri": vault_uri,
+                "mediaType": safe_media,
+                "sha256": sha,
+                "scope": scope,
+            }))
         })
         .collect()
 }

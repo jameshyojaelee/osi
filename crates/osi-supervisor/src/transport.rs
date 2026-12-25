@@ -52,6 +52,48 @@ pub struct ChildSpawnSpec {
     pub privacy: PrivacyShield,
 }
 
+/// True when an environment variable name is reserved by the OSI supervisor, dynamic linker,
+/// language runtime loader, or network/proxy stack and MUST NOT be overridden by a pack manifest.
+pub fn is_protected_env_key(key: &str) -> bool {
+    let upper = key.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return true;
+    }
+    upper.starts_with("OSI_")
+        || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("PYTHON")
+        || upper.starts_with("UV_")
+        || upper.starts_with("PIP_")
+        || upper.starts_with("SSL_CERT_")
+        || upper.starts_with("GIT_CONFIG")
+        || matches!(
+            upper.as_str(),
+            "NODE_OPTIONS"
+                | "NODE_PATH"
+                | "NODE_EXTRA_CA_CERTS"
+                | "PATH"
+                | "HOME"
+                | "USERPROFILE"
+                | "TMPDIR"
+                | "TEMP"
+                | "TMP"
+                | "IFS"
+                | "BASH_ENV"
+                | "ENV"
+                | "ZDOTDIR"
+                | "CDPATH"
+                | "LABSTYLE_STRICT"
+                | "HTTP_PROXY"
+                | "HTTPS_PROXY"
+                | "ALL_PROXY"
+                | "NO_PROXY"
+                | "RES_OPTIONS"
+                | "VIRTUAL_ENV"
+                | "CONDA_PREFIX"
+        )
+}
+
 pub(crate) fn build_isolated_command(spec: &ChildSpawnSpec) -> (Command, bool) {
     let mut cmd = Command::new(&spec.command);
     cmd.args(&spec.args);
@@ -63,21 +105,22 @@ pub(crate) fn build_isolated_command(spec: &ChildSpawnSpec) -> (Command, bool) {
             cmd.env(key, val);
         }
     }
+    for (k, v) in &spec.env {
+        let trusted_supervisor_override = (k.eq_ignore_ascii_case("LABSTYLE_STRICT") && v == "1")
+            || (k == "PYTHONNOUSERSITE" && v == "1")
+            || (k == "PYTHONDONTWRITEBYTECODE" && v == "1")
+            || (k == "UV_PROJECT_ENVIRONMENT" && !v.trim().is_empty());
+        if trusted_supervisor_override || !is_protected_env_key(k) {
+            cmd.env(k, v);
+        }
+    }
+    // Apply canonical Vault roots and privacy isolation AFTER manifest env so packs can never override them.
     let vault_root = spec
         .cwd
         .canonicalize()
         .unwrap_or_else(|_| spec.cwd.clone());
     cmd.env("OSI_VAULT_ROOT", &vault_root);
     cmd.env("OSI_VAULT", &vault_root);
-    for (k, v) in &spec.env {
-        if !matches!(
-            k.as_str(),
-            "OSI_PRIVACY_TIER" | "OSI_ATTESTED_LOCAL_MODEL" | "OSI_STRICT_OFFLINE"
-        ) {
-            cmd.env(k, v);
-        }
-    }
-    // Apply privacy isolation AFTER manifest env so packs can never override strict-offline vars.
     for (k, v) in spec.privacy.child_env() {
         cmd.env(k, v);
     }
@@ -456,7 +499,7 @@ pub fn spawn_uv_python_worker(
     let canon_root = workspace_root
         .canonicalize()
         .unwrap_or_else(|_| workspace_root.to_path_buf());
-    extra_env.entry("LABSTYLE_STRICT".into()).or_insert_with(|| "1".into());
+    extra_env.insert("LABSTYLE_STRICT".into(), "1".into());
     let mut args = vec![
         shim_path.to_string_lossy().into_owned(),
         "--workspace-root".into(),
@@ -487,9 +530,7 @@ pub fn spawn_uv_python_worker_with_args(
     let canon_root = workspace_root
         .canonicalize()
         .unwrap_or_else(|_| workspace_root.to_path_buf());
-    extra_env
-        .entry("LABSTYLE_STRICT".into())
-        .or_insert_with(|| "1".into());
+    extra_env.insert("LABSTYLE_STRICT".into(), "1".into());
     let spec = ChildSpawnSpec {
         command: command.to_owned(),
         args: raw_args.to_vec(),

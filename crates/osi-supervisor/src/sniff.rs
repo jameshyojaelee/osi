@@ -89,16 +89,9 @@ pub fn sniff_path(
                 "Inspect target outside configured allowed roots",
             ));
         };
-        // Reject any symlink component inside the allowed root along the unresolved target path.
-        if let Ok(rel) = target.strip_prefix(
-            allowed_roots
-                .iter()
-                .find(|r| r.canonicalize().ok().as_ref() == Some(&canon_root))
-                .map(PathBuf::as_path)
-                .unwrap_or(&canon_root),
-        ) {
-            reject_relative_symlinks(&canon_root, rel)?;
-        }
+        // Reject any symlink component inside the allowed root along the unresolved target path,
+        // even when `target` uses a non-canonical OS alias (e.g. `/tmp/...` vs `/private/tmp/...`).
+        reject_symlinks_below_root(&canon_root, target)?;
     }
 
     let mut files = Vec::new();
@@ -148,6 +141,36 @@ pub fn sniff_path(
         privacy_floor,
         files,
     })
+}
+
+fn reject_symlinks_below_root(canon_root: &Path, target: &Path) -> Result<()> {
+    let comps: Vec<Component<'_>> = target.components().collect();
+    if comps.iter().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Invalid path component during inspection",
+        ));
+    }
+    let mut prefix = PathBuf::new();
+    let mut matched_idx = None;
+    for (idx, comp) in comps.iter().enumerate() {
+        prefix.push(comp.as_os_str());
+        if prefix.canonicalize().ok().as_deref() == Some(canon_root) {
+            matched_idx = Some(idx);
+            break;
+        }
+    }
+    let Some(root_idx) = matched_idx else {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Inspect target outside configured allowed roots",
+        ));
+    };
+    let mut rel = PathBuf::new();
+    for comp in &comps[root_idx + 1..] {
+        rel.push(comp.as_os_str());
+    }
+    reject_relative_symlinks(canon_root, &rel)
 }
 
 fn reject_relative_symlinks(root: &Path, rel: &Path) -> Result<()> {
@@ -253,13 +276,47 @@ fn walk_dir(
 }
 
 fn detect_zarr_dir(root: &Path, dir: &Path) -> Result<Option<SniffedFile>> {
+    const MAX_ZARR_MARKER_BYTES: u64 = 1024 * 1024;
     let zarr_markers = [".zarray", ".zgroup", ".zattrs", "zarr.json"];
-    let found = zarr_markers.iter().find(|m| dir.join(m).is_file());
-    let Some(marker) = found else {
+    let mut found_marker: Option<(PathBuf, u64)> = None;
+    for marker in zarr_markers {
+        let candidate = dir.join(marker);
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(OsiError::new(
+                    ErrorCode::PathTraversal,
+                    "Symlink targets are rejected inside Zarr directories",
+                ));
+            }
+            Ok(meta) if meta.is_file() => {
+                let canon_marker = candidate.canonicalize()?;
+                if !canon_marker.starts_with(root) {
+                    return Err(OsiError::new(
+                        ErrorCode::PathTraversal,
+                        "Zarr metadata escapes configured inspect root",
+                    ));
+                }
+                found_marker = Some((canon_marker, meta.len()));
+                break;
+            }
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let Some((marker_path, file_len)) = found_marker else {
         return Ok(None);
     };
-    let marker_path = dir.join(marker);
-    let bytes = fs::read(&marker_path)?;
+    if file_len > MAX_ZARR_MARKER_BYTES {
+        return Err(OsiError::invalid("Zarr metadata file exceeds 1 MiB safety limit"));
+    }
+    let mut bytes = Vec::with_capacity(file_len as usize);
+    File::open(&marker_path)?
+        .take(MAX_ZARR_MARKER_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_ZARR_MARKER_BYTES {
+        return Err(OsiError::invalid("Zarr metadata file exceeds 1 MiB safety limit"));
+    }
     let is_json_valid = serde_json::from_slice::<serde_json::Value>(&bytes).is_ok();
     let rel = dir
         .strip_prefix(root)

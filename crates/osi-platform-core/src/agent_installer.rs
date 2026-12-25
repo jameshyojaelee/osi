@@ -97,6 +97,15 @@ impl AgentTarget {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientBackupStatus {
+    pub path: String,
+    pub is_symlink: bool,
+    pub permissions_octal: Option<String>,
+    pub permissions_secure: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientStatus {
@@ -104,8 +113,12 @@ pub struct ClientStatus {
     pub config_path: String,
     pub exists: bool,
     pub is_symlink: bool,
+    pub symlink_in_ancestors: bool,
     pub configured: bool,
     pub permissions_octal: Option<String>,
+    pub permissions_secure: bool,
+    pub backups: Vec<ClientBackupStatus>,
+    pub issues: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,29 +378,151 @@ pub fn inspect_all_clients_with_home(
                     config_path: String::new(),
                     exists: false,
                     is_symlink: false,
+                    symlink_in_ancestors: false,
                     configured: false,
                     permissions_octal: None,
+                    permissions_secure: true,
+                    backups: Vec::new(),
+                    issues: Vec::new(),
                 };
             };
             let meta = fs::symlink_metadata(&path).ok();
             let exists = meta.is_some();
             let is_symlink = meta.as_ref().is_some_and(|m| m.file_type().is_symlink());
+            let symlink_in_ancestors = !is_symlink && reject_symlinks_in_path(&path).is_err();
             let perms = file_mode_octal(&path);
-            let configured = if exists && !is_symlink {
+            let permissions_secure = if is_symlink || symlink_in_ancestors {
+                false
+            } else if exists {
+                is_owner_only_mode(&path)
+            } else {
+                true
+            };
+            let configured = if exists && !is_symlink && !symlink_in_ancestors {
                 is_target_configured(target, &path)
             } else {
                 false
             };
+
+            let mut issues = Vec::new();
+            if is_symlink {
+                issues.push(format!(
+                    "SYMLINK_CONFIG: {} config '{}' is a symlink",
+                    target.as_str(),
+                    path.display()
+                ));
+            } else if symlink_in_ancestors {
+                issues.push(format!(
+                    "SYMLINK_CONFIG_ANCESTOR: {} config '{}' has a symlinked parent directory",
+                    target.as_str(),
+                    path.display()
+                ));
+            } else if exists && !permissions_secure {
+                issues.push(format!(
+                    "INSECURE_CONFIG_PERMISSIONS: {} config '{}' has mode {} (expected 0600)",
+                    target.as_str(),
+                    path.display(),
+                    perms.as_deref().unwrap_or("unknown")
+                ));
+            }
+
+            let (backups, backup_issues) = inspect_client_backups(target, &path);
+            issues.extend(backup_issues);
+
             ClientStatus {
                 target: target.as_str().to_owned(),
                 config_path: path.to_string_lossy().into_owned(),
                 exists,
                 is_symlink,
+                symlink_in_ancestors,
                 configured,
                 permissions_octal: perms,
+                permissions_secure,
+                backups,
+                issues,
             }
         })
         .collect()
+}
+
+fn is_owner_only_mode(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .ok()
+            .is_some_and(|m| !m.file_type().is_symlink() && (m.permissions().mode() & 0o077) == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::symlink_metadata(path)
+            .ok()
+            .is_some_and(|m| !m.file_type().is_symlink())
+    }
+}
+
+fn inspect_client_backups(
+    target: AgentTarget,
+    config_path: &Path,
+) -> (Vec<ClientBackupStatus>, Vec<String>) {
+    let mut backups = Vec::new();
+    let mut issues = Vec::new();
+    let Some(parent) = config_path.parent() else {
+        return (backups, issues);
+    };
+    let Some(base_name) = config_path.file_name().and_then(|s| s.to_str()) else {
+        return (backups, issues);
+    };
+    let Ok(parent_meta) = fs::symlink_metadata(parent) else {
+        return (backups, issues);
+    };
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return (backups, issues);
+    }
+    let Ok(entries) = fs::read_dir(parent) else {
+        return (backups, issues);
+    };
+    let exact_bak = format!("{base_name}.bak");
+    let prefix_bak = format!("{base_name}.bak.");
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|de| de.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n == exact_bak || n.starts_with(&prefix_bak))
+        })
+        .collect();
+    paths.sort();
+
+    for bpath in paths {
+        let Ok(meta) = fs::symlink_metadata(&bpath) else {
+            continue;
+        };
+        let is_symlink = meta.file_type().is_symlink();
+        let perms = file_mode_octal(&bpath);
+        let secure = !is_symlink && is_owner_only_mode(&bpath);
+        if is_symlink {
+            issues.push(format!(
+                "SYMLINK_BACKUP: {} backup '{}' is a symlink",
+                target.as_str(),
+                bpath.display()
+            ));
+        } else if !secure {
+            issues.push(format!(
+                "INSECURE_BACKUP_PERMISSIONS: {} backup '{}' has mode {} (expected 0600)",
+                target.as_str(),
+                bpath.display(),
+                perms.as_deref().unwrap_or("unknown")
+            ));
+        }
+        backups.push(ClientBackupStatus {
+            path: bpath.to_string_lossy().into_owned(),
+            is_symlink,
+            permissions_octal: perms,
+            permissions_secure: secure,
+        });
+    }
+    (backups, issues)
 }
 
 fn is_target_configured(target: AgentTarget, path: &Path) -> bool {

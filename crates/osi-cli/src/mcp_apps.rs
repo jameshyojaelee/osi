@@ -356,11 +356,15 @@ pub fn load_target_docs(vault: &Vault, target: &str) -> Result<TargetDocs> {
             Some((parent, _)) => format!("{parent}/{POLICY_FILE}"),
             None => POLICY_FILE.to_owned(),
         };
-        if let Ok(policy_path) = vault.resolve_existing(&policy_rel) {
-            docs.policy = Some(read_json(&policy_path, MAX_SCAN_BYTES).unwrap_or_else(|| {
-                // Fail closed if a saved run policy sidecar exists but is unreadable or corrupt.
-                json!({ "privacyTier": "strict_offline", "corrupt": true })
-            }));
+        match vault.resolve_existing(&policy_rel) {
+            Ok(policy_path) => {
+                docs.policy = Some(read_json(&policy_path, MAX_SCAN_BYTES).unwrap_or_else(|| {
+                    // Fail closed if a saved run policy sidecar exists but is unreadable or corrupt.
+                    json!({ "privacyTier": "strict_offline", "corrupt": true })
+                }));
+            }
+            Err(e) if e.code == ErrorCode::NotFound => {}
+            Err(e) => return Err(e),
         }
         return Ok(docs);
     }
@@ -370,24 +374,48 @@ pub fn load_target_docs(vault: &Vault, target: &str) -> Result<TargetDocs> {
         .filter(|n| !n.starts_with('.') && is_json(Path::new(n)))
         .collect();
     names.sort();
-    // Resolving each file again keeps the vault's symlink and containment checks.
-    let resolve = |name: &str| vault.resolve_existing(&format!("{target}/{name}")).ok();
-    docs.policy = resolve(POLICY_FILE).map(|f| {
+    // Resolving each file again keeps the vault's symlink and containment checks; propagate PathTraversal!
+    let base_target = target.trim_end_matches('/');
+    let resolve = |name: &str| -> Result<Option<std::path::PathBuf>> {
+        let rel_path = if base_target.is_empty() || base_target == "." {
+            name.to_owned()
+        } else {
+            format!("{base_target}/{name}")
+        };
+        match vault.resolve_existing(&rel_path) {
+            Ok(p) => Ok(Some(p)),
+            Err(e) if e.code == ErrorCode::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    docs.policy = resolve(POLICY_FILE)?.map(|f| {
         read_json(&f, MAX_SCAN_BYTES).unwrap_or_else(|| {
             json!({ "privacyTier": "strict_offline", "corrupt": true })
         })
     });
     for name in RUN_FILES {
         if docs.main.is_none() {
-            docs.main = resolve(name).and_then(|f| read_json(&f, MAX_DOC_BYTES));
+            docs.main = resolve(name)?.and_then(|f| read_json(&f, MAX_DOC_BYTES));
         }
     }
     if names.len() <= MAX_SIBLINGS && !docs.main.as_ref().is_some_and(is_contact_sheet) {
-        docs.siblings = names
+        let mut sibs = Vec::new();
+        for n in names
             .iter()
             .filter(|n| !RUN_FILES.contains(&n.as_str()) && n.as_str() != POLICY_FILE)
-            .filter_map(|n| Some((format!("{target}/{n}"), read_json(&resolve(n)?, MAX_SCAN_BYTES)?)))
-            .collect();
+        {
+            if let Some(resolved_sib) = resolve(n)? {
+                if let Some(doc) = read_json(&resolved_sib, MAX_SCAN_BYTES) {
+                    let sib_rel = if base_target.is_empty() || base_target == "." {
+                        n.clone()
+                    } else {
+                        format!("{base_target}/{n}")
+                    };
+                    sibs.push((sib_rel, doc));
+                }
+            }
+        }
+        docs.siblings = sibs;
     }
     Ok(docs)
 }

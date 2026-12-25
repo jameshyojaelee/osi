@@ -230,6 +230,31 @@ pub struct VerifyReport {
     pub packs: Vec<PackVerifyItem>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSecurityDiagnostics {
+    pub vault_is_symlink: bool,
+    pub vault_permissions_octal: Option<String>,
+    pub vault_permissions_secure: bool,
+    pub osi_state_permissions_secure: bool,
+    pub osi_home_permissions_secure: bool,
+    pub issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackDigestDiagnostic {
+    pub app: String,
+    pub version: String,
+    pub source: String,
+    pub manifest_sha256: Option<String>,
+    pub schemas_sha256: Option<String>,
+    pub skill_digest_sha256: Option<String>,
+    pub status: String,
+    pub healthy: bool,
+    pub issues: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DoctorReport {
@@ -240,7 +265,10 @@ pub struct DoctorReport {
     pub repo_root: String,
     pub runtimes: Vec<RuntimeCheck>,
     pub packs: Vec<PackVerifyItem>,
+    pub pack_digests: Vec<PackDigestDiagnostic>,
+    pub workspace_security: WorkspaceSecurityDiagnostics,
     pub clients: Vec<connect::ClientStatus>,
+    pub issues: Vec<String>,
 }
 
 fn probe_command(cmd: &str, args: &[&str]) -> RuntimeCheck {
@@ -439,8 +467,29 @@ pub fn doctor_report_with_options(
     let vault_is_desktop_safe = true;
 
     let verify = verify_packs_with_osi_home(repo_root, None, osi_home)?;
+    let pack_digests = inspect_pack_digests(repo_root, osi_home);
+    let workspace_security = inspect_workspace_security(vault_root, osi_home);
     let clients = connect::inspect_all_clients_with_home(vault_root, repo_root, home_override);
-    let ok = verify.ok && vault_is_desktop_safe && runtimes.iter().any(|r| r.tool == "node" && r.available);
+
+    let mut issues = Vec::new();
+    if !vault_is_desktop_safe {
+        issues.push(format!(
+            "UNSAFE_DESKTOP_VAULT_PATH: '{}' resides inside ~/Documents; move Vault to ~/OSI-Vault",
+            vault_str
+        ));
+    }
+    issues.extend(workspace_security.issues.iter().cloned());
+    for client in &clients {
+        issues.extend(client.issues.iter().cloned());
+    }
+    for digest in &pack_digests {
+        issues.extend(digest.issues.iter().cloned());
+    }
+
+    let ok = verify.ok
+        && vault_is_desktop_safe
+        && runtimes.iter().any(|r| r.tool == "node" && r.available)
+        && issues.is_empty();
 
     Ok(DoctorReport {
         ok,
@@ -450,6 +499,479 @@ pub fn doctor_report_with_options(
         repo_root: repo_root.to_string_lossy().into_owned(),
         runtimes,
         packs: verify.packs,
+        pack_digests,
+        workspace_security,
         clients,
+        issues,
     })
+}
+
+fn path_mode_octal(path: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .ok()
+            .map(|m| format!("{:04o}", m.permissions().mode() & 0o777))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+fn is_owner_only_unix(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .ok()
+            .is_some_and(|m| !m.file_type().is_symlink() && (m.permissions().mode() & 0o077) == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::symlink_metadata(path)
+            .ok()
+            .is_some_and(|m| !m.file_type().is_symlink())
+    }
+}
+
+fn is_not_world_writable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .ok()
+            .is_some_and(|m| !m.file_type().is_symlink() && (m.permissions().mode() & 0o002) == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::symlink_metadata(path)
+            .ok()
+            .is_some_and(|m| !m.file_type().is_symlink())
+    }
+}
+
+fn inspect_workspace_security(
+    vault_root: &Path,
+    osi_home: Option<&Path>,
+) -> WorkspaceSecurityDiagnostics {
+    let mut issues = Vec::new();
+    let vault_meta = fs::symlink_metadata(vault_root).ok();
+    let vault_is_symlink = vault_meta.as_ref().is_some_and(|m| m.file_type().is_symlink())
+        || connect::reject_symlinks_in_path(vault_root).is_err();
+    let vault_permissions_octal = path_mode_octal(vault_root);
+
+    let mut vault_permissions_secure = true;
+    if vault_is_symlink {
+        vault_permissions_secure = false;
+        issues.push(format!(
+            "SYMLINK_VAULT_ROOT: vault path '{}' or an ancestor is a symlink",
+            vault_root.display()
+        ));
+    } else if vault_meta.is_some() && !is_not_world_writable(vault_root) {
+        vault_permissions_secure = false;
+        issues.push(format!(
+            "INSECURE_VAULT_PERMISSIONS: vault root '{}' is world-writable ({})",
+            vault_root.display(),
+            vault_permissions_octal.as_deref().unwrap_or("unknown")
+        ));
+    }
+
+    let mut osi_state_permissions_secure = true;
+    if !vault_is_symlink {
+        let osi_dir = vault_root.join(".osi");
+        if let Ok(meta) = fs::symlink_metadata(&osi_dir) {
+            if meta.file_type().is_symlink() {
+                osi_state_permissions_secure = false;
+                issues.push(format!(
+                    "SYMLINK_OSI_STATE: '{}' is a symlink",
+                    osi_dir.display()
+                ));
+            } else {
+                if !is_owner_only_unix(&osi_dir) {
+                    osi_state_permissions_secure = false;
+                    issues.push(format!(
+                        "INSECURE_OSI_STATE_PERMISSIONS: '{}' has mode {} (expected 0700)",
+                        osi_dir.display(),
+                        path_mode_octal(&osi_dir).as_deref().unwrap_or("unknown")
+                    ));
+                }
+                let db_path = osi_dir.join("jobs.sqlite");
+                if let Ok(db_meta) = fs::symlink_metadata(&db_path) {
+                    if db_meta.file_type().is_symlink() {
+                        osi_state_permissions_secure = false;
+                        issues.push(format!(
+                            "SYMLINK_OSI_STATE: '{}' is a symlink",
+                            db_path.display()
+                        ));
+                    } else if !is_owner_only_unix(&db_path) {
+                        osi_state_permissions_secure = false;
+                        issues.push(format!(
+                            "INSECURE_OSI_STATE_PERMISSIONS: '{}' has mode {} (expected 0600)",
+                            db_path.display(),
+                            path_mode_octal(&db_path).as_deref().unwrap_or("unknown")
+                        ));
+                    }
+                }
+                let job_meta_dir = osi_dir.join("job_meta");
+                if let Ok(jm_meta) = fs::symlink_metadata(&job_meta_dir) {
+                    if jm_meta.file_type().is_symlink() {
+                        osi_state_permissions_secure = false;
+                        issues.push(format!(
+                            "SYMLINK_OSI_STATE: '{}' is a symlink",
+                            job_meta_dir.display()
+                        ));
+                    } else if jm_meta.is_dir() {
+                        if let Ok(entries) = fs::read_dir(&job_meta_dir) {
+                            for entry in entries.flatten() {
+                                let p = entry.path();
+                                if let Ok(em) = fs::symlink_metadata(&p) {
+                                    if em.file_type().is_symlink() || !is_owner_only_unix(&p) {
+                                        osi_state_permissions_secure = false;
+                                        issues.push(format!(
+                                            "INSECURE_JOB_SIDECAR_PERMISSIONS: '{}' must be a regular 0600 file",
+                                            p.display()
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut osi_home_permissions_secure = true;
+    if let Some(home) = osi_home {
+        if let Ok(hm) = fs::symlink_metadata(home) {
+            if hm.file_type().is_symlink() || connect::reject_symlinks_in_path(home).is_err() {
+                osi_home_permissions_secure = false;
+                issues.push(format!(
+                    "SYMLINK_OSI_HOME: '{}' or an ancestor is a symlink",
+                    home.display()
+                ));
+            } else {
+                if !is_not_world_writable(home) {
+                    osi_home_permissions_secure = false;
+                    issues.push(format!(
+                        "INSECURE_OSI_HOME_PERMISSIONS: '{}' is world-writable",
+                        home.display()
+                    ));
+                }
+                for sensitive in ["trusted_keys.json", "registry.state.json"] {
+                    let sp = home.join(sensitive);
+                    if let Ok(sm) = fs::symlink_metadata(&sp) {
+                        if sm.file_type().is_symlink() {
+                            osi_home_permissions_secure = false;
+                            issues.push(format!(
+                                "SYMLINK_OSI_HOME_FILE: '{}' is a symlink",
+                                sp.display()
+                            ));
+                        } else if !is_owner_only_unix(&sp) {
+                            osi_home_permissions_secure = false;
+                            issues.push(format!(
+                                "INSECURE_OSI_HOME_FILE_PERMISSIONS: '{}' has mode {} (expected 0600)",
+                                sp.display(),
+                                path_mode_octal(&sp).as_deref().unwrap_or("unknown")
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    WorkspaceSecurityDiagnostics {
+        vault_is_symlink,
+        vault_permissions_octal,
+        vault_permissions_secure,
+        osi_state_permissions_secure,
+        osi_home_permissions_secure,
+        issues,
+    }
+}
+
+fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDigestDiagnostic> {
+    use osi_core::canonical::sha256_hex;
+    use std::collections::BTreeSet;
+
+    let mut targets: Vec<(PathBuf, &'static str)> = Vec::new();
+    let packs_dir = repo_root.join("packs");
+    if packs_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&packs_dir) {
+            let mut dirs: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|d| d.path()))
+                .filter(|p| p.is_dir() && p.join("osi-app.json").is_file())
+                .collect();
+            dirs.sort();
+            for d in dirs {
+                targets.push((d, "workspace"));
+            }
+        }
+    }
+    if let Some(home) = osi_home {
+        let apps_dir = home.join("apps");
+        if apps_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&apps_dir) {
+                let mut app_dirs: Vec<PathBuf> = entries
+                    .filter_map(|e| e.ok().map(|d| d.path()))
+                    .filter(|p| p.is_dir())
+                    .collect();
+                app_dirs.sort();
+                for app_dir in app_dirs {
+                    if let Some(slug) = app_dir.file_name().and_then(|s| s.to_str()) {
+                        if let Some(ver_dir) = active_installed_app_dir(home, slug) {
+                            targets.push((ver_dir, "installed"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let registry_doc: Option<Value> = osi_home.and_then(|home| {
+        let reg_path = home.join("registry.v2.json");
+        let meta = fs::symlink_metadata(&reg_path).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return None;
+        }
+        serde_json::from_slice(&fs::read(&reg_path).ok()?).ok()
+    });
+
+    let mut diagnostics = Vec::with_capacity(targets.len());
+    for (dir, source) in targets {
+        let mut issues = Vec::new();
+        let manifest_path = dir.join("osi-app.json");
+        let schemas_path = dir.join("schemas.json");
+
+        let manifest_bytes = fs::read(&manifest_path).ok();
+        let manifest_sha256 = manifest_bytes.as_ref().map(|b| sha256_hex(b));
+        let schemas_bytes = fs::read(&schemas_path).ok();
+        let schemas_sha256 = schemas_bytes.as_ref().map(|b| sha256_hex(b));
+
+        let manifest_parsed = manifest_bytes
+            .as_deref()
+            .and_then(|b| osi_core::manifest::parse_manifest(b).ok());
+
+        let (app_id, app_ver) = match &manifest_parsed {
+            Some(m) => (m.id.clone(), m.version.clone()),
+            None => (
+                dir.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown")
+                    .to_owned(),
+                "0.0.0".to_owned(),
+            ),
+        };
+
+        for (label, p) in [("osi-app.json", &manifest_path), ("schemas.json", &schemas_path)] {
+            if fs::symlink_metadata(p)
+                .ok()
+                .is_some_and(|m| m.file_type().is_symlink())
+            {
+                issues.push(format!(
+                    "SYMLINK_PACK_FILE: pack '{}' file '{}' is a symlink",
+                    app_id, label
+                ));
+            }
+        }
+
+        let mut skill_digest_sha256 = None;
+        if let Some(ref manifest) = manifest_parsed {
+            let declared_tools: BTreeSet<&str> =
+                manifest.capabilities.iter().map(|c| c.tool.as_str()).collect();
+
+            if let Some(ref sb) = schemas_bytes {
+                if let Ok(sc_doc) = serde_json::from_slice::<Value>(sb) {
+                    if let Some(sc_caps) = sc_doc.get("capabilities").and_then(Value::as_object) {
+                        let schema_tools: BTreeSet<&str> =
+                            sc_caps.keys().map(String::as_str).collect();
+                        if schema_tools != declared_tools {
+                            issues.push(format!(
+                                "STALE_SCHEMAS_DIGEST: pack '{}' schemas.json capabilities differ from osi-app.json",
+                                app_id
+                            ));
+                        }
+                    }
+                }
+            }
+
+            let skill_path = manifest
+                .skill_path
+                .as_deref()
+                .and_then(|rel| {
+                    let candidate = repo_root.join(rel);
+                    candidate.exists().then_some(candidate)
+                })
+                .unwrap_or_else(|| dir.join("SKILL.digest.json"));
+
+            if let Ok(sm) = fs::symlink_metadata(&skill_path) {
+                if sm.file_type().is_symlink() {
+                    issues.push(format!(
+                        "SYMLINK_PACK_FILE: pack '{}' SKILL.digest.json is a symlink",
+                        app_id
+                    ));
+                } else if sm.is_file() {
+                    if let Ok(sd_bytes) = fs::read(&skill_path) {
+                        skill_digest_sha256 = Some(sha256_hex(&sd_bytes));
+                        match serde_json::from_slice::<Value>(&sd_bytes) {
+                            Ok(sd_doc) => {
+                                if let Some(sd_app) = sd_doc.get("appId").and_then(Value::as_str) {
+                                    if sd_app != manifest.id {
+                                        issues.push(format!(
+                                            "STALE_SKILL_DIGEST: pack '{}' SKILL.digest.json appId '{}' != '{}'",
+                                            app_id, sd_app, manifest.id
+                                        ));
+                                    }
+                                }
+                                if let Some(sd_ver) = sd_doc.get("version").and_then(Value::as_str)
+                                {
+                                    if sd_ver != manifest.version {
+                                        issues.push(format!(
+                                            "STALE_SKILL_DIGEST: pack '{}' SKILL.digest.json version '{}' != osi-app.json version '{}'",
+                                            app_id, sd_ver, manifest.version
+                                        ));
+                                    }
+                                }
+                                if let Some(workflows) =
+                                    sd_doc.get("workflows").and_then(Value::as_array)
+                                {
+                                    for wf in workflows {
+                                        let wf_id = wf
+                                            .get("id")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("workflow");
+                                        if let Some(tools) =
+                                            wf.get("tools").and_then(Value::as_array)
+                                        {
+                                            for t in tools.iter().filter_map(Value::as_str) {
+                                                if !declared_tools.contains(t) {
+                                                    issues.push(format!(
+                                                        "STALE_SKILL_DIGEST_TOOL: pack '{}' workflow '{}' references unknown tool '{}'",
+                                                        app_id, wf_id, t
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                issues.push(format!(
+                                    "CORRUPT_SKILL_DIGEST: pack '{}' SKILL.digest.json is not valid JSON",
+                                    app_id
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else if source == "workspace" || manifest.skill_path.is_some() {
+                issues.push(format!(
+                    "MISSING_SKILL_DIGEST: pack '{}' is missing SKILL.digest.json",
+                    app_id
+                ));
+            }
+        }
+
+        let receipt_path = dir.join("install.receipt.json");
+        if let Ok(rm) = fs::symlink_metadata(&receipt_path) {
+            if rm.file_type().is_symlink() {
+                issues.push(format!(
+                    "SYMLINK_PACK_FILE: pack '{}' install.receipt.json is a symlink",
+                    app_id
+                ));
+            } else if rm.is_file() {
+                if let Ok(rb) = fs::read(&receipt_path) {
+                    if let Ok(receipt) = serde_json::from_slice::<Value>(&rb) {
+                        if receipt.get("manifestSha256").and_then(Value::as_str)
+                            != manifest_sha256.as_deref()
+                        {
+                            issues.push(format!(
+                                "STALE_RECEIPT_DIGEST: installed pack '{}' osi-app.json SHA-256 drifted from install.receipt.json",
+                                app_id
+                            ));
+                        }
+                        if receipt.get("toolManifestSha256").and_then(Value::as_str)
+                            != schemas_sha256.as_deref()
+                        {
+                            issues.push(format!(
+                                "STALE_RECEIPT_DIGEST: installed pack '{}' schemas.json SHA-256 drifted from install.receipt.json",
+                                app_id
+                            ));
+                        }
+                        let bundle_path = dir.join("bundle.bin");
+                        if bundle_path.is_file() {
+                            if let Ok(bb) = fs::read(&bundle_path) {
+                                let actual_bsha = sha256_hex(&bb);
+                                if receipt.get("bundleSha256").and_then(Value::as_str)
+                                    != Some(actual_bsha.as_str())
+                                {
+                                    issues.push(format!(
+                                        "STALE_RECEIPT_DIGEST: installed pack '{}' bundle.bin SHA-256 drifted from install.receipt.json",
+                                        app_id
+                                    ));
+                                }
+                            }
+                        }
+                    } else {
+                        issues.push(format!(
+                            "CORRUPT_RECEIPT_DIGEST: installed pack '{}' install.receipt.json is invalid JSON",
+                            app_id
+                        ));
+                    }
+                }
+            }
+        }
+
+        if source == "installed" {
+            if let Some(apps) = registry_doc.as_ref().and_then(|d| d.get("apps")).and_then(Value::as_array) {
+                if let Some(reg_entry) = apps
+                    .iter()
+                    .find(|a| a["id"] == app_id && a["version"] == app_ver)
+                {
+                    if reg_entry.get("revoked").and_then(Value::as_bool) == Some(true) {
+                        issues.push(format!(
+                            "REVOKED_PACK_VERSION: installed pack '{}@{}' is revoked in registry.v2.json",
+                            app_id, app_ver
+                        ));
+                    }
+                    if reg_entry.get("manifestSha256").and_then(Value::as_str)
+                        != manifest_sha256.as_deref()
+                        || reg_entry.get("toolManifestSha256").and_then(Value::as_str)
+                            != schemas_sha256.as_deref()
+                    {
+                        issues.push(format!(
+                            "STALE_REGISTRY_DIGEST: installed pack '{}@{}' digests differ from registry.v2.json",
+                            app_id, app_ver
+                        ));
+                    }
+                }
+            }
+        }
+
+        let healthy = issues.is_empty() && manifest_sha256.is_some() && schemas_sha256.is_some();
+        let status = if healthy {
+            "ok".to_owned()
+        } else if manifest_sha256.is_none() || schemas_sha256.is_none() {
+            "missing".to_owned()
+        } else {
+            "stale".to_owned()
+        };
+
+        diagnostics.push(PackDigestDiagnostic {
+            app: app_id,
+            version: app_ver,
+            source: source.to_owned(),
+            manifest_sha256,
+            schemas_sha256,
+            skill_digest_sha256,
+            status,
+            healthy,
+            issues,
+        });
+    }
+    diagnostics
 }

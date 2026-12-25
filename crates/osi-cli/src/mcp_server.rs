@@ -434,7 +434,13 @@ impl<E: ToolExecutor> McpServer<E> {
             };
             return match res {
                 Ok(val) => {
-                    self.meta_strikes.record_success(&sess, "osi-mcp", name);
+                    let is_dry_run = name == "osi_run"
+                        && args.get("dryRun").and_then(Value::as_bool) == Some(true);
+                    let is_plan_only = name == "osi_act"
+                        && val.get("status").and_then(Value::as_str) == Some("approval_required");
+                    if !is_dry_run && !is_plan_only {
+                        self.meta_strikes.record_success(&sess, "osi-mcp", name);
+                    }
                     if name == "osi_open_gui" {
                         return open_gui_result(id, val);
                     }
@@ -444,8 +450,13 @@ impl<E: ToolExecutor> McpServer<E> {
                     let tracked = if err.strike_count.is_some() {
                         err
                     } else {
-                        self.meta_strikes
-                            .record_failure(&sess, "osi-mcp", name, err)
+                        self.meta_strikes.record_failure_with_args(
+                            &sess,
+                            "osi-mcp",
+                            name,
+                            Some(&args),
+                            err,
+                        )
                     };
                     tool_error_result(id, &tracked)
                 }
@@ -727,7 +738,8 @@ impl<E: ToolExecutor> McpServer<E> {
         let require_calibration = consumes_requires_cal && schema_has_cal && !dry_run;
 
         let target_path = extract_target_path_for_privacy(&tool_args);
-        let mut clinical_wsi = target_path.as_deref().is_some_and(is_clinical_wsi_extension);
+        let mut clinical_wsi = target_path.as_deref().is_some_and(is_clinical_wsi_extension)
+            || args_reference_clinical_vault_target(self.broker.vault(), &tool_args);
 
         if let Some(ref id) = input_id {
             let handle = self.broker.jobs().resolve_input(id)?;
@@ -842,6 +854,10 @@ impl<E: ToolExecutor> McpServer<E> {
     ) -> Result<Value> {
         let target_path = extract_target_path_for_privacy(&tool_args);
         self.enforce_strict_offline_client(target_path.as_deref())?;
+        if args_reference_clinical_vault_target(self.broker.vault(), &tool_args) {
+            osi_core::privacy::PrivacyShield::new(PrivacyTier::StrictOffline)
+                .check_client(self.options.host_launched, self.options.attested_local_model)?;
+        }
 
         let outcome = self.broker.act(ActRequest {
             session_id: self.options.session_id.clone(),
@@ -867,18 +883,70 @@ impl<E: ToolExecutor> McpServer<E> {
         }
     }
 
+    fn job_privacy_shield(
+        &self,
+        job: &osi_supervisor::JobRecord,
+        items: &[osi_supervisor::JobItemRecord],
+    ) -> osi_core::privacy::PrivacyShield {
+        let pack_floor = self
+            .broker
+            .catalog()
+            .get(&job.app)
+            .map(|p| p.privacy_floor)
+            .unwrap_or(PrivacyTier::OpenLocalDefault);
+        let parsed_args = serde_json::from_str::<Value>(&job.args_json).ok();
+        let any_clinical = items.iter().any(|it| {
+            let p = Path::new(&it.item_key);
+            is_clinical_wsi_extension(p)
+                || path_str_is_clinical_in_vault(self.broker.vault(), &it.item_key)
+        }) || parsed_args.as_ref().is_some_and(|a| {
+            extract_target_path_for_privacy(a)
+                .as_deref()
+                .is_some_and(is_clinical_wsi_extension)
+                || args_reference_clinical_vault_target(self.broker.vault(), a)
+        });
+        let item_floor = if any_clinical {
+            PrivacyTier::StrictOffline
+        } else {
+            PrivacyTier::OpenLocalDefault
+        };
+        osi_core::privacy::PrivacyShield::effective(
+            &[self.options.privacy, pack_floor, item_floor],
+            None,
+        )
+    }
+
     fn call_job(&self, args: &Value) -> Result<Value> {
         self.enforce_strict_offline_client(None)?;
+        let open_local = self.options.privacy == PrivacyTier::OpenLocalDefault;
 
         let action = args["action"].as_str().unwrap_or("");
         match action {
             "list" => {
                 let jobs = self.broker.jobs().list_jobs(25)?;
-                Ok(json!({ "jobs": jobs }))
+                let mut visible = Vec::new();
+                for job in jobs {
+                    let items = self
+                        .broker
+                        .jobs()
+                        .get_job_items(&job.job_id)
+                        .unwrap_or_default();
+                    let shield = self.job_privacy_shield(&job, &items);
+                    if shield
+                        .check_client(self.options.host_launched, self.options.attested_local_model)
+                        .is_ok()
+                    {
+                        visible.push(sanitize_job_record_for_tier(&job, open_local));
+                    }
+                }
+                Ok(json!({ "jobs": visible }))
             }
             "status" => {
                 let job_id = req_job_id(args)?;
                 let job = self.broker.jobs().get_job(job_id)?;
+                let items = self.broker.jobs().get_job_items(job_id)?;
+                self.job_privacy_shield(&job, &items)
+                    .check_client(self.options.host_launched, self.options.attested_local_model)?;
                 Ok(json!({
                     "jobId": job.job_id,
                     "status": job.status,
@@ -888,6 +956,10 @@ impl<E: ToolExecutor> McpServer<E> {
             }
             "wait" => {
                 let job_id = req_job_id(args)?;
+                let pre_job = self.broker.jobs().get_job(job_id)?;
+                let pre_items = self.broker.jobs().get_job_items(job_id)?;
+                self.job_privacy_shield(&pre_job, &pre_items)
+                    .check_client(self.options.host_launched, self.options.attested_local_model)?;
                 let wait_secs = args
                     .get("waitSeconds")
                     .and_then(Value::as_u64)
@@ -904,39 +976,20 @@ impl<E: ToolExecutor> McpServer<E> {
             "result" => {
                 let job_id = req_job_id(args)?;
                 let job = self.broker.jobs().get_job(job_id)?;
-                let pack_floor = self
-                    .broker
-                    .catalog()
-                    .get(&job.app)
-                    .map(|p| p.privacy_floor)
-                    .unwrap_or(PrivacyTier::OpenLocalDefault);
                 let items = self.broker.jobs().get_job_items(job_id)?;
-                let any_clinical = items
-                    .iter()
-                    .any(|it| is_clinical_wsi_extension(Path::new(&it.item_key)))
-                    || serde_json::from_str::<Value>(&job.args_json)
-                        .ok()
-                        .as_ref()
-                        .and_then(extract_target_path_for_privacy)
-                        .as_deref()
-                        .is_some_and(is_clinical_wsi_extension);
-                let item_floor = if any_clinical {
-                    PrivacyTier::StrictOffline
-                } else {
-                    PrivacyTier::OpenLocalDefault
-                };
-                osi_core::privacy::PrivacyShield::effective(
-                    &[self.options.privacy, pack_floor, item_floor],
-                    None,
-                )
-                .check_client(self.options.host_launched, self.options.attested_local_model)?;
+                self.job_privacy_shield(&job, &items)
+                    .check_client(self.options.host_launched, self.options.attested_local_model)?;
                 Ok(json!({
-                    "job": job,
-                    "items": items
+                    "job": sanitize_job_record_for_tier(&job, open_local),
+                    "items": sanitize_job_items_for_tier(&items, open_local)
                 }))
             }
             "cancel" => {
                 let job_id = req_job_id(args)?;
+                let pre_job = self.broker.jobs().get_job(job_id)?;
+                let pre_items = self.broker.jobs().get_job_items(job_id)?;
+                self.job_privacy_shield(&pre_job, &pre_items)
+                    .check_client(self.options.host_launched, self.options.attested_local_model)?;
                 let job = self.broker.jobs().cancel_job(job_id)?;
                 Ok(json!({
                     "jobId": job.job_id,
@@ -946,6 +999,9 @@ impl<E: ToolExecutor> McpServer<E> {
             "resume" => {
                 let job_id = req_job_id(args)?;
                 let job = self.broker.jobs().get_job(job_id)?;
+                let items = self.broker.jobs().get_job_items(job_id)?;
+                self.job_privacy_shield(&job, &items)
+                    .check_client(self.options.host_launched, self.options.attested_local_model)?;
                 let _ = spawn_detached_job_worker(
                     &job.job_id,
                     self.broker.vault().root(),
@@ -971,11 +1027,25 @@ impl<E: ToolExecutor> McpServer<E> {
         let action = args["action"].as_str().unwrap_or("");
         let target = args["target"].as_str().unwrap_or("");
         let rel = target.strip_prefix("vault://").unwrap_or(target);
+        let open_local = self.options.privacy == PrivacyTier::OpenLocalDefault;
 
-        if matches!(action, "read_summary" | "lineage" | "read_untrusted_text") {
+        if matches!(
+            action,
+            "list" | "read_summary" | "lineage" | "read_untrusted_text" | "provenance"
+        ) {
             let target_floor = mcp_apps::target_privacy_floor(self.broker.vault(), rel)?;
+            let magic_clinical = if !rel.is_empty() && rel != "." && rel != "/" {
+                path_str_is_clinical_in_vault(self.broker.vault(), rel)
+            } else {
+                false
+            };
+            let extra = if magic_clinical {
+                PrivacyTier::StrictOffline
+            } else {
+                PrivacyTier::OpenLocalDefault
+            };
             osi_core::privacy::PrivacyShield::effective(
-                &[self.options.privacy, target_floor],
+                &[self.options.privacy, target_floor, extra],
                 Some(Path::new(rel)),
             )
             .check_client(self.options.host_launched, self.options.attested_local_model)?;
@@ -994,14 +1064,44 @@ impl<E: ToolExecutor> McpServer<E> {
                 let mut entries = Vec::new();
                 for entry in fs::read_dir(&dir)? {
                     let entry = entry?;
+                    let ft = entry.file_type()?;
+                    if ft.is_symlink() {
+                        continue;
+                    }
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if name.starts_with('.') {
                         continue;
                     }
+                    let entry_path = entry.path();
+                    if ft.is_file()
+                        && (is_clinical_wsi_extension(&entry_path)
+                            || osi_supervisor::sniff_path(
+                                &entry_path,
+                                &[self.broker.vault().root().to_path_buf()],
+                                SniffOptions {
+                                    max_depth: 0,
+                                    max_files: 1,
+                                },
+                            )
+                            .is_ok_and(|r| r.privacy_floor == PrivacyTier::StrictOffline))
+                    {
+                        osi_core::privacy::PrivacyShield::new(PrivacyTier::StrictOffline)
+                            .check_client(
+                                self.options.host_launched,
+                                self.options.attested_local_model,
+                            )?;
+                    }
                     let meta = entry.metadata()?;
+                    let is_dir = meta.is_dir();
+                    let display_name = if open_local || is_structural_vault_entry_name(&name, is_dir)
+                    {
+                        name
+                    } else {
+                        redact_vault_entry_name(&name, is_dir)
+                    };
                     entries.push(json!({
-                        "name": name,
-                        "kind": if meta.is_dir() { "dir" } else { "file" },
+                        "name": display_name,
+                        "kind": if is_dir { "dir" } else { "file" },
                         "sizeBytes": meta.len()
                     }));
                 }
@@ -1019,7 +1119,11 @@ impl<E: ToolExecutor> McpServer<E> {
                     .unwrap_or("")
                     .to_ascii_lowercase();
                 let summary = match ext.as_str() {
-                    "json" => serde_json::from_slice::<Value>(&fs::read(&path)?)?,
+                    "json" => {
+                        let raw_bytes = fs::read(&path)?;
+                        let doc: Value = serde_json::from_slice(&raw_bytes)?;
+                        summarize_vault_json_document(&doc, raw_bytes.len(), open_local)
+                    }
                     "yaml" | "yml" => {
                         let raw = fs::read_to_string(&path)?;
                         if let Ok(recipe) = osi_core::recipe::parse_recipe(&raw) {
@@ -1030,7 +1134,7 @@ impl<E: ToolExecutor> McpServer<E> {
                                 "stepIds": recipe.steps.iter().map(|s| &s.id).collect::<Vec<_>>(),
                                 "outputs": recipe.outputs
                             })
-                        } else {
+                        } else if open_local {
                             let keys: Vec<String> = raw
                                 .lines()
                                 .filter(|l| !l.starts_with([' ', '\t', '#']) && l.contains(':'))
@@ -1043,6 +1147,12 @@ impl<E: ToolExecutor> McpServer<E> {
                                 "lines": raw.lines().count(),
                                 "bytes": raw.len(),
                                 "topLevelKeys": keys
+                            })
+                        } else {
+                            json!({
+                                "format": "yaml",
+                                "lines": raw.lines().count(),
+                                "bytes": raw.len()
                             })
                         }
                     }
@@ -1085,11 +1195,27 @@ impl<E: ToolExecutor> McpServer<E> {
             "lineage" => {
                 let path = self.broker.vault().resolve_existing(rel)?;
                 let run_file = if path.is_dir() {
-                    path.join("osi-run.json")
+                    let trimmed = rel.trim_end_matches('/');
+                    let run_rel = if trimmed.is_empty() || trimmed == "." {
+                        "osi-run.json".to_owned()
+                    } else {
+                        format!("{trimmed}/osi-run.json")
+                    };
+                    self.broker.vault().resolve_existing(&run_rel)?
                 } else {
                     path
                 };
-                let data: Value = serde_json::from_slice(&fs::read(run_file)?)?;
+                let raw_bytes = fs::read(&run_file)?;
+                let doc: Value = serde_json::from_slice(&raw_bytes)?;
+                if !open_local
+                    && doc.get("schemaVersion").and_then(Value::as_str) != Some("envelope.v1")
+                {
+                    return Err(OsiError::new(
+                        ErrorCode::PrivacyDenied,
+                        "Summary-only lineage reads require a valid envelope.v1 osi-run.json record",
+                    ));
+                }
+                let data = summarize_vault_json_document(&doc, raw_bytes.len(), open_local);
                 Ok(json!({
                     "target": target,
                     "lineage": data
@@ -1100,9 +1226,27 @@ impl<E: ToolExecutor> McpServer<E> {
                     .split_once('@')
                     .ok_or_else(|| OsiError::invalid("Handoff target must be <handoffId>@<consumer>"))?;
                 let accepted = accept_handoff(self.broker.vault(), handoff_id, consumer)?;
+                let clinical_handoff = accepted
+                    .manifest
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/dicom"))
+                    || accepted
+                        .manifest
+                        .get("fileName")
+                        .and_then(Value::as_str)
+                        .is_some_and(|f| is_clinical_wsi_extension(Path::new(f)));
+                if clinical_handoff {
+                    osi_core::privacy::PrivacyShield::new(PrivacyTier::StrictOffline)
+                        .check_client(
+                            self.options.host_launched,
+                            self.options.attested_local_model,
+                        )?;
+                }
+                let manifest = sanitize_handoff_manifest_for_tier(&accepted.manifest, open_local);
                 Ok(json!({
                     "legacy": accepted.legacy,
-                    "manifest": accepted.manifest,
+                    "manifest": manifest,
                     "payloadBytes": accepted.payload.len()
                 }))
             }
@@ -1262,27 +1406,45 @@ impl<E: ToolExecutor> McpServer<E> {
             ));
         }
 
+        validate_single_cache_segment(app)?;
+        if let Some(req_v) = requested_version {
+            validate_single_cache_segment(req_v)?;
+        }
+
         let state_path = osi_home.join("registry.state.json");
-        if state_path.is_file()
-            && !fs::symlink_metadata(&state_path)
-                .map(|m| m.file_type().is_symlink())
-                .unwrap_or(true)
-        {
-            let prev: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
-            let prior = prev
-                .get("targetsVersion")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let digest = osi_core::canonical::sha256_hex(&targets_bytes);
-            if registry.targets_version() < prior
-                || (registry.targets_version() == prior
-                    && prev.get("targetsSha256").and_then(Value::as_str) != Some(digest.as_str()))
-            {
+        match fs::symlink_metadata(&state_path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(OsiError::new(
-                    ErrorCode::SignatureVerificationFailed,
-                    "Untrusted, expired or stale registry target",
+                    ErrorCode::PathTraversal,
+                    "Symlinked registry.state.json is prohibited",
                 ));
             }
+            Ok(meta) if meta.is_file() => {
+                let prev: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
+                let prior = prev
+                    .get("targetsVersion")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let digest = osi_core::canonical::sha256_hex(&targets_bytes);
+                if registry.targets_version() < prior
+                    || (registry.targets_version() == prior
+                        && prev.get("targetsSha256").and_then(Value::as_str)
+                            != Some(digest.as_str()))
+                {
+                    return Err(OsiError::new(
+                        ErrorCode::SignatureVerificationFailed,
+                        "Untrusted, expired or stale registry target",
+                    ));
+                }
+            }
+            Ok(_) => {
+                return Err(OsiError::new(
+                    ErrorCode::SignatureVerificationFailed,
+                    "Invalid registry.state.json file type",
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
 
         let target_entry = reg_doc
@@ -1300,6 +1462,7 @@ impl<E: ToolExecutor> McpServer<E> {
             .as_str()
             .ok_or_else(|| OsiError::invalid("Missing version"))?
             .to_owned();
+        validate_single_cache_segment(&version)?;
 
         let args_sha = canonical_sha256(args)?;
         let bundle_dir = self
@@ -1614,12 +1777,450 @@ pub fn extract_target_path_for_privacy(val: &Value) -> Option<PathBuf> {
     clinical.or(first_path)
 }
 
+fn is_uuid_like(raw: &str) -> bool {
+    if raw.len() == 32 {
+        return raw.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if raw.len() != 36 {
+        return false;
+    }
+    for (idx, b) in raw.bytes().enumerate() {
+        if matches!(idx, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_single_cache_segment(segment: &str) -> Result<()> {
+    if segment.is_empty()
+        || segment == "."
+        || segment == ".."
+        || segment.contains(['/', '\\', '\0'])
+        || segment.chars().any(char::is_control)
+    {
+        return Err(OsiError::new(
+            ErrorCode::PathTraversal,
+            "Invalid package or version segment",
+        ));
+    }
+    osi_core::vault::validate_relative_name(segment)
+}
+
+fn path_str_is_clinical_in_vault(vault: &osi_core::vault::Vault, candidate: &str) -> bool {
+    let trimmed = candidate.trim().trim_start_matches("vault://");
+    if trimmed.is_empty() {
+        return false;
+    }
+    if is_clinical_wsi_extension(Path::new(trimmed)) {
+        return true;
+    }
+    let resolved = if Path::new(trimmed).is_absolute() {
+        let Ok(canon) = Path::new(trimmed).canonicalize() else {
+            return false;
+        };
+        let Ok(rel) = canon.strip_prefix(vault.root()) else {
+            return false;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            vault.root().to_path_buf()
+        } else {
+            match vault.resolve_existing(&rel_str) {
+                Ok(p) => p,
+                Err(_) => return false,
+            }
+        }
+    } else {
+        match vault.resolve_existing(trimmed) {
+            Ok(p) => p,
+            Err(_) => return false,
+        }
+    };
+    osi_supervisor::sniff_path(
+        &resolved,
+        &[vault.root().to_path_buf()],
+        SniffOptions {
+            max_depth: 2,
+            max_files: 64,
+        },
+    )
+    .is_ok_and(|rep| rep.privacy_floor == PrivacyTier::StrictOffline)
+}
+
+fn args_reference_clinical_vault_target(vault: &osi_core::vault::Vault, val: &Value) -> bool {
+    fn walk(vault: &osi_core::vault::Vault, val: &Value, seen: &mut usize) -> bool {
+        if *seen >= 128 {
+            return false;
+        }
+        match val {
+            Value::String(s) => {
+                *seen += 1;
+                let t = s.trim();
+                !t.is_empty()
+                    && t.len() <= 512
+                    && !t.contains('\n')
+                    && path_str_is_clinical_in_vault(vault, t)
+            }
+            Value::Array(arr) => arr.iter().take(64).any(|v| walk(vault, v, seen)),
+            Value::Object(map) => map.values().any(|v| walk(vault, v, seen)),
+            _ => false,
+        }
+    }
+    let mut seen = 0usize;
+    walk(vault, val, &mut seen)
+}
+
+fn is_structural_vault_entry_name(name: &str, is_dir: bool) -> bool {
+    if is_dir {
+        if matches!(
+            name,
+            "Raw"
+                | "Ledger"
+                | "Reviews"
+                | "Runs"
+                | "Plasmids"
+                | "Cytometry"
+                | "Imaging"
+                | "CellCounts"
+                | "Chemistry"
+                | "Stats"
+                | "Figures"
+                | "Handoff"
+                | "Imports"
+        ) {
+            return true;
+        }
+        let uuid_tail = name
+            .strip_prefix("run_")
+            .or_else(|| name.strip_prefix("job_"))
+            .unwrap_or(name);
+        return is_uuid_like(uuid_tail);
+    }
+    matches!(
+        name,
+        "osi.yaml"
+            | "osi-run.json"
+            | "osi-run-policy.json"
+            | "contact-sheet.json"
+            | "osi-refs.json"
+            | "attempts.jsonl"
+    )
+}
+
+fn redact_vault_entry_name(name: &str, is_dir: bool) -> String {
+    let prefix = &osi_core::canonical::sha256_hex(name)[..16];
+    if is_dir {
+        return format!("dir_{prefix}");
+    }
+    let safe_ext = Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|e| !e.is_empty() && e.len() <= 12 && e.bytes().all(|b| b.is_ascii_alphanumeric()));
+    match safe_ext {
+        Some(ext) => format!("a_{prefix}.{ext}"),
+        None => format!("a_{prefix}"),
+    }
+}
+
+fn summarize_vault_json_document(doc: &Value, byte_len: usize, open_local: bool) -> Value {
+    // Blinded contact sheets MUST never expose sample filenames, paths, thumbnails, or conditions to AI models.
+    if doc.get("schema").and_then(Value::as_str) == Some("osi.contact-sheet/1") {
+        let blinded = doc.get("blinded").and_then(Value::as_bool).unwrap_or(true);
+        if blinded || !open_local {
+            let items = doc
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .map(|it| {
+                            let flags: Vec<Value> = it
+                                .get("flags")
+                                .and_then(Value::as_array)
+                                .map(|fs| {
+                                    fs.iter()
+                                        .filter_map(|f| {
+                                            f.get("code")
+                                                .and_then(Value::as_str)
+                                                .map(|c| Value::String(c.to_owned()))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let metrics: Vec<Value> = it
+                                .get("metrics")
+                                .and_then(Value::as_array)
+                                .map(|ms| {
+                                    ms.iter()
+                                        .filter_map(|m| {
+                                            let val = m.get("value")?;
+                                            if !(val.is_number() || val.is_null()) {
+                                                return None;
+                                            }
+                            Some(json!({
+                                                "key": m.get("key").and_then(Value::as_str).unwrap_or("metric"),
+                                                "value": val,
+                                                "unit": m.get("unit").and_then(Value::as_str).unwrap_or(""),
+                                            }))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            json!({
+                                "sampleId": it.get("sampleId").cloned().unwrap_or(Value::Null),
+                                "decision": it.get("decision").cloned().unwrap_or_else(|| json!("pending")),
+                                "manualOverride": it.get("manualOverride").and_then(Value::as_bool).unwrap_or(false),
+                                "flagCodes": flags,
+                                "metrics": metrics,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            return json!({
+                "schema": "osi.contact-sheet/1",
+                "runId": doc.get("runId").cloned().unwrap_or(Value::Null),
+                "studioSlug": doc.get("studioSlug").cloned().unwrap_or(Value::Null),
+                "studyState": doc.get("studyState").cloned().unwrap_or(Value::Null),
+                "blinded": blinded,
+                "qcComplete": doc.get("qcComplete").and_then(Value::as_bool).unwrap_or(false),
+                "sampleCount": items.len(),
+                "items": items,
+            });
+        }
+    }
+
+    if open_local {
+        return doc.clone();
+    }
+
+    if doc.get("schemaVersion").and_then(Value::as_str) == Some("envelope.v1") {
+        let mut safe_metrics = serde_json::Map::new();
+        if let Some(m_obj) = doc.pointer("/data/metrics").and_then(Value::as_object) {
+            let mut idx = 0usize;
+            for (_k, v) in m_obj {
+                if v.as_f64().is_some_and(f64::is_finite) || v.is_null() {
+                    idx += 1;
+                    safe_metrics.insert(format!("metric_{idx:02}"), v.clone());
+                }
+            }
+        }
+        let safe_artifacts: Vec<Value> = doc
+            .get("artifacts")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| {
+                        let sha = a.get("sha256").and_then(Value::as_str)?;
+                        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return None;
+                        }
+                        let prefix = &sha[..16];
+                        Some(json!({
+                            "artifactId": format!("a_{prefix}"),
+                            "vaultUri": format!("vault://artifact/{prefix}.bin"),
+                            "mediaType": "application/octet-stream",
+                            "sha256": sha,
+                            "scope": a.get("scope").and_then(Value::as_str).unwrap_or("file-bytes"),
+                        }))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return json!({
+            "schemaVersion": "envelope.v1",
+            "runId": doc.get("runId").cloned().unwrap_or(Value::Null),
+            "timestamp": doc.get("timestamp").cloned().unwrap_or(Value::Null),
+            "app": doc.get("app").cloned().unwrap_or(Value::Null),
+            "tool": doc.get("tool").cloned().unwrap_or(Value::Null),
+            "studyState": doc.get("studyState").cloned().unwrap_or(Value::Null),
+            "calibration": doc.get("calibration").cloned().unwrap_or(Value::Null),
+            "styleContract": doc.get("styleContract").cloned().unwrap_or(Value::Null),
+            "data": {
+                "assetId": osi_core::privacy::asset_id(),
+                "metrics": safe_metrics,
+            },
+            "artifacts": safe_artifacts,
+            "qc": {
+                "auto": doc.pointer("/qc/auto").cloned().unwrap_or_else(|| json!("pass")),
+            },
+        });
+    }
+
+    if doc.get("schemaVersion").and_then(Value::as_str) == Some("design.v1") {
+        let count = doc
+            .get("samples")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        return json!({
+            "format": "json",
+            "schemaVersion": "design.v1",
+            "experimentalUnit": doc.get("experimentalUnit").cloned().unwrap_or(Value::Null),
+            "unitVsCondition": doc.get("unitVsCondition").cloned().unwrap_or(Value::Null),
+            "source": doc.get("source").cloned().unwrap_or(Value::Null),
+            "sampleCount": count,
+        });
+    }
+
+    match doc {
+        Value::Object(map) => {
+            let numeric_values = map
+                .values()
+                .filter(|v| v.as_f64().is_some_and(f64::is_finite))
+                .count();
+            json!({
+                "format": "json",
+                "kind": "object",
+                "bytes": byte_len,
+                "keyCount": map.len(),
+                "numericValueCount": numeric_values,
+            })
+        }
+        Value::Array(arr) => json!({
+            "format": "json",
+            "kind": "array",
+            "bytes": byte_len,
+            "elementCount": arr.len(),
+        }),
+        _ => json!({
+            "format": "json",
+            "kind": "scalar",
+            "bytes": byte_len,
+        }),
+    }
+}
+
+fn sanitize_handoff_manifest_for_tier(manifest: &Value, open_local: bool) -> Value {
+    if open_local {
+        return manifest.clone();
+    }
+    let Some(mut obj) = manifest.as_object().cloned() else {
+        return json!({});
+    };
+    if let Some(fname) = obj.get("fileName").and_then(Value::as_str) {
+        let ext = Path::new(fname)
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .filter(|e| !e.is_empty() && e.len() <= 12 && e.bytes().all(|b| b.is_ascii_alphanumeric()));
+        let safe_name = match ext {
+            Some(e) => format!("artifact.{e}"),
+            None => "artifact".to_owned(),
+        };
+        obj.insert("fileName".into(), Value::String(safe_name));
+    }
+    if let Some(label) = obj.get("label").and_then(Value::as_str) {
+        obj.insert(
+            "label".into(),
+            osi_core::privacy::untrusted_text("label", label),
+        );
+    }
+    obj.remove("filePath");
+    Value::Object(obj)
+}
+
+fn sanitize_job_record_for_tier(job: &osi_supervisor::JobRecord, open_local: bool) -> Value {
+    if open_local {
+        return serde_json::to_value(job).unwrap_or_else(|_| json!({}));
+    }
+    let args_sha = osi_core::canonical::sha256_hex(&job.args_json);
+    let safe_error = job.error_json.as_deref().map(|raw| {
+        if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+            let code = parsed
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("SUBPROCESS_ERROR");
+            json!({
+                "schemaVersion": "error.v1",
+                "code": code,
+                "message": "Job failed; inspect local Vault logs"
+            })
+            .to_string()
+        } else {
+            "{\"schemaVersion\":\"error.v1\",\"code\":\"SUBPROCESS_ERROR\",\"message\":\"Job failed\"}".to_owned()
+        }
+    });
+    json!({
+        "jobId": job.job_id,
+        "app": job.app,
+        "tool": job.tool,
+        "argsSha256": args_sha,
+        "status": job.status,
+        "progressDone": job.progress_done,
+        "progressTotal": job.progress_total,
+        "createdAt": job.created_at,
+        "updatedAt": job.updated_at,
+        "errorJson": safe_error,
+    })
+}
+
+fn sanitize_job_items_for_tier(
+    items: &[osi_supervisor::JobItemRecord],
+    open_local: bool,
+) -> Vec<Value> {
+    if open_local {
+        return items
+            .iter()
+            .filter_map(|i| serde_json::to_value(i).ok())
+            .collect();
+    }
+    items
+        .iter()
+        .map(|it| {
+            let safe_key = if it.item_key == "__single__" {
+                "__single__".to_owned()
+            } else {
+                format!("a_{}", &osi_core::canonical::sha256_hex(&it.item_key)[..16])
+            };
+            json!({
+                "jobId": it.job_id,
+                "itemIndex": it.item_index,
+                "itemKey": safe_key,
+                "shardIndex": it.shard_index,
+                "status": it.status,
+                "outputSha256": it.output_sha256,
+                "error": it.error.as_ref().map(|_| "Item failed"),
+            })
+        })
+        .collect()
+}
+
 fn write_job_meta_sidecar(vault_root: &Path, job_id: &str, meta: &Value) -> Result<()> {
+    validate_single_cache_segment(job_id)?;
     let dir = vault_root.join(".osi").join("job_meta");
+    crate::connect::reject_symlinks_in_path(&dir)?;
     fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
     let path = dir.join(format!("{job_id}.json"));
+    crate::connect::reject_symlinks_in_path(&path)?;
+    let tmp = dir.join(format!(".{job_id}.{}.tmp", uuid_v7()));
     let bytes = serde_json::to_vec_pretty(meta)?;
-    fs::write(path, bytes)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&tmp)?;
+    f.write_all(&bytes)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&tmp, &path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
     Ok(())
 }
 

@@ -46,39 +46,109 @@ pub fn did_you_mean<'a>(key: &str, names: impl IntoIterator<Item = &'a str>) -> 
 }
 
 pub fn closed_schema(schema: &Value) -> Result<Validator> {
-    fn check(s: &Value) -> Result<()> {
-        if (s["type"] == "object"
-            || s.get("properties").is_some()
+    const OWN_OBJECT_KEYWORDS: &[&str] = &[
+        "properties",
+        "patternProperties",
+        "additionalProperties",
+        "unevaluatedProperties",
+    ];
+    const REFINEMENT_OBJECT_KEYWORDS: &[&str] = &[
+        "required",
+        "minProperties",
+        "maxProperties",
+        "dependentRequired",
+        "dependentSchemas",
+        "propertyNames",
+    ];
+    const CONSTRAINT_KEYWORDS: &[&str] = &[
+        "type",
+        "properties",
+        "patternProperties",
+        "enum",
+        "const",
+        "$ref",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "not",
+    ];
+
+    fn check(
+        s: &Value,
+        require_constraint: bool,
+        in_closed_object_combinator: bool,
+    ) -> Result<()> {
+        let Some(obj) = s.as_object() else {
+            return Err(OsiError::invalid("Object schemas must be closed"));
+        };
+        let has_base_constraint = CONSTRAINT_KEYWORDS.iter().any(|k| obj.contains_key(*k));
+        let has_refinement_kw = REFINEMENT_OBJECT_KEYWORDS
+            .iter()
+            .any(|k| obj.contains_key(*k));
+        if require_constraint
+            && !has_base_constraint
+            && !(in_closed_object_combinator && has_refinement_kw)
+        {
+            return Err(OsiError::invalid("Untyped wildcard schemas are not allowed"));
+        }
+        let defines_own_object = s["type"] == "object"
             || s["type"]
                 .as_array()
-                .is_some_and(|a| a.iter().any(|t| t == "object")))
+                .is_some_and(|a| a.iter().any(|t| t == "object"))
+            || OWN_OBJECT_KEYWORDS.iter().any(|k| obj.contains_key(*k));
+        if (defines_own_object || (has_refinement_kw && !in_closed_object_combinator))
             && s["additionalProperties"] != false
         {
             return Err(OsiError::invalid("Object schemas must be closed"));
         }
-        for name in [
-            "properties",
-            "patternProperties",
-            "$defs",
-            "definitions",
-            "dependentSchemas",
+        let self_closed =
+            (defines_own_object && s["additionalProperties"] == false) || in_closed_object_combinator;
+
+        for (name, must_constrain, same_instance) in [
+            ("properties", true, false),
+            ("dependentSchemas", true, self_closed),
+            ("patternProperties", false, false),
+            ("$defs", false, false),
+            ("definitions", false, false),
         ] {
             if let Some(props) = s[name].as_object() {
                 for child in props.values() {
-                    check(child)?;
+                    check(child, must_constrain, same_instance)?;
                 }
             }
         }
-        for name in ["allOf", "oneOf", "anyOf", "prefixItems"] {
+        for (name, same_instance) in [
+            ("allOf", self_closed),
+            ("oneOf", self_closed),
+            ("anyOf", self_closed),
+            ("prefixItems", false),
+        ] {
             if let Some(list) = s[name].as_array() {
                 for child in list {
-                    check(child)?;
+                    check(child, true, same_instance)?;
                 }
             }
         }
-        for name in ["items", "contains", "if", "then", "else", "not"] {
+        for (name, same_instance) in [
+            ("items", false),
+            ("contains", false),
+            ("if", self_closed),
+            ("then", self_closed),
+            ("else", self_closed),
+            ("not", self_closed),
+            ("propertyNames", false),
+            ("unevaluatedItems", false),
+            ("unevaluatedProperties", false),
+        ] {
             if let Some(child) = s.get(name) {
-                check(child)?;
+                if !child.is_boolean() || name != "unevaluatedProperties" {
+                    check(child, name != "propertyNames", same_instance)?;
+                }
+            }
+        }
+        if let Some(ap) = obj.get("additionalProperties") {
+            if !ap.is_boolean() {
+                check(ap, true, false)?;
             }
         }
         Ok(())
@@ -86,7 +156,7 @@ pub fn closed_schema(schema: &Value) -> Result<Validator> {
     if schema["type"] != "object" {
         return Err(OsiError::invalid("Expected object schema"));
     }
-    check(schema)?;
+    check(schema, true, false)?;
     compile(schema)
 }
 
@@ -198,6 +268,8 @@ struct Strike {
     signature: String,
     count: u8,
     from_schema: bool,
+    last_code: ErrorCode,
+    last_args_sha256: Option<String>,
 }
 
 /// Counts identical consecutive failures per `(session, app, tool)`. The third one becomes
@@ -222,13 +294,14 @@ impl StrikeTracker {
         let key = key(session, app, tool);
         match check_args(schema, args) {
             Ok(()) => {
-                // Valid arguments do not clear a policy failure, which happens later in the call.
-                if self.last.get(&key).is_some_and(|s| s.from_schema) {
+                // Valid arguments do not clear a policy failure, which happens later in the call,
+                // and never auto-clear an already tripped 3-strike schema loop on dryRun probes.
+                if self.last.get(&key).is_some_and(|s| s.from_schema && s.count < 3) {
                     self.last.remove(&key);
                 }
                 Ok(())
             }
-            Err((e, place)) => Err(self.strike(key, e, place, true)),
+            Err((e, place)) => Err(self.strike(key, e, place, true, Some(args))),
         }
     }
     /// Count a failure found after validation, such as `CALIBRATION_REFUSED`.
@@ -239,7 +312,44 @@ impl StrikeTracker {
         tool: &str,
         error: OsiError,
     ) -> OsiError {
-        self.strike(key(session, app, tool), error, vec![], false)
+        self.record_failure_with_args(session, app, tool, None, error)
+    }
+    /// Count a post-validation failure while recording the canonical digest of the failing arguments.
+    pub fn record_failure_with_args(
+        &mut self,
+        session: &str,
+        app: &str,
+        tool: &str,
+        args: Option<&Value>,
+        error: OsiError,
+    ) -> OsiError {
+        self.strike(key(session, app, tool), error, vec![], false, args)
+    }
+    /// True when a `dryRun: true` call may reset an active strike: never after 3 strikes (`STOP_AND_ASK`),
+    /// never when repeating the exact same failing arguments, and never when calibration is still refused.
+    pub fn can_clear_on_dry_run(
+        &self,
+        session: &str,
+        app: &str,
+        tool: &str,
+        args: &Value,
+        missing_calibration: bool,
+    ) -> bool {
+        let Some(strike) = self.last.get(&key(session, app, tool)) else {
+            return true;
+        };
+        if strike.count >= 3 {
+            return false;
+        }
+        if missing_calibration && strike.last_code == ErrorCode::CalibrationRefused {
+            return false;
+        }
+        if let (Some(prev_sha), Ok(cur_sha)) = (&strike.last_args_sha256, canonical_sha256(args)) {
+            if prev_sha == &cur_sha {
+                return false;
+            }
+        }
+        true
     }
     /// Call once the whole tool call has succeeded.
     pub fn record_success(&mut self, session: &str, app: &str, tool: &str) {
@@ -251,7 +361,10 @@ impl StrikeTracker {
         mut error: OsiError,
         place: Vec<String>,
         from_schema: bool,
+        args: Option<&Value>,
     ) -> OsiError {
+        let orig_code = error.code;
+        let args_sha = args.and_then(|a| canonical_sha256(a).ok());
         let signature = match canonical_sha256(&(error.code, &error.message, place)) {
             Ok(signature) => signature,
             Err(e) => return e,
@@ -260,13 +373,21 @@ impl StrikeTracker {
             signature: String::new(),
             count: 0,
             from_schema,
+            last_code: orig_code,
+            last_args_sha256: None,
         });
         if strike.signature != signature {
             *strike = Strike {
                 signature,
                 count: 0,
                 from_schema,
+                last_code: orig_code,
+                last_args_sha256: None,
             };
+        }
+        strike.last_code = orig_code;
+        if args_sha.is_some() {
+            strike.last_args_sha256 = args_sha;
         }
         strike.count = (strike.count + 1).min(3);
         if strike.count == 3 {

@@ -199,6 +199,7 @@ impl JobStore {
                 );
                 CREATE TABLE IF NOT EXISTS approvals (
                     token_hash TEXT PRIMARY KEY,
+                    app TEXT NOT NULL DEFAULT '',
                     tool TEXT NOT NULL,
                     args_sha256 TEXT NOT NULL,
                     image_sha256 TEXT,
@@ -207,6 +208,15 @@ impl JobStore {
                 );",
             )
             .map_err(db_err)?;
+            let _ = conn.execute(
+                "ALTER TABLE approvals ADD COLUMN app TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&self.db_path, fs::Permissions::from_mode(0o600));
+            }
             Ok(())
         })();
         let _ = FileExt::unlock(&guard);
@@ -336,9 +346,10 @@ impl JobStore {
         Ok(())
     }
 
-    /// Issue a single-use approval token (returns raw token; DB stores only SHA-256 hash).
-    pub fn issue_approval(
+    /// Issue a single-use approval token bound explicitly to `(app, tool, args_sha256, image_sha256)`.
+    pub fn issue_app_approval(
         &self,
+        app: &str,
         tool: &str,
         args_sha256: &str,
         image_sha256: Option<&str>,
@@ -351,18 +362,129 @@ impl JobStore {
         let expires_at = future_fixed_utc(ttl_secs);
         let conn = self.connect()?;
         conn.execute(
-            "INSERT INTO approvals (token_hash, tool, args_sha256, image_sha256, expires_at, consumed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
-            params![token_hash, tool, args_sha256, image_sha256, expires_at],
+            "INSERT INTO approvals (token_hash, app, tool, args_sha256, image_sha256, expires_at, consumed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            params![token_hash, app, tool, args_sha256, image_sha256, expires_at],
         )
         .map_err(db_err)?;
         Ok(token)
+    }
+
+    /// Issue a single-use approval token (returns raw token; DB stores only SHA-256 hash).
+    /// Supports `"<app>::<tool>"` scoping or binds automatically to the unique active plan for `(tool, args_sha256)`.
+    pub fn issue_approval(
+        &self,
+        tool: &str,
+        args_sha256: &str,
+        image_sha256: Option<&str>,
+        ttl_secs: i64,
+    ) -> Result<String> {
+        if let Some((app, bare_tool)) = tool.split_once("::") {
+            return self.issue_app_approval(app, bare_tool, args_sha256, image_sha256, ttl_secs);
+        }
+        let mut inferred_app = String::new();
+        if image_sha256.is_none() && tool != "osi_install" {
+            let now = now_fixed_utc();
+            let conn = self.connect()?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT app FROM plans
+                     WHERE tool = ?1 AND args_sha256 = ?2 AND consumed_at IS NULL AND expires_at > ?3",
+                )
+                .map_err(db_err)?;
+            let apps: Vec<String> = stmt
+                .query_map(params![tool, args_sha256, now], |r| r.get(0))
+                .map_err(db_err)?
+                .filter_map(std::result::Result::ok)
+                .collect();
+            if apps.len() == 1 {
+                inferred_app = apps[0].clone();
+            }
+        }
+        self.issue_app_approval(&inferred_app, tool, args_sha256, image_sha256, ttl_secs)
+    }
+
+    /// Atomically consume BOTH a plan and its app-bound single-use approval token in one SQLite transaction.
+    /// Neither the plan nor the token is burned if the other check fails.
+    pub fn consume_plan_and_approval(
+        &self,
+        plan_id: &str,
+        token: &str,
+        app: &str,
+        tool: &str,
+        args_sha256: &str,
+    ) -> Result<()> {
+        if plan_id.trim().is_empty() || token.trim().is_empty() || app.trim().is_empty() {
+            return Err(OsiError::new(
+                ErrorCode::ApprovalRequired,
+                "Valid planId and app-scoped single-use approval token required",
+            ));
+        }
+        let token_hash = sha256_hex(token);
+        let now = now_fixed_utc();
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(db_err)?;
+        let plan_changed = tx
+            .execute(
+                "UPDATE plans
+                 SET consumed_at = ?1
+                 WHERE plan_id = ?2
+                   AND app = ?3
+                   AND tool = ?4
+                   AND args_sha256 = ?5
+                   AND expires_at > ?6
+                   AND consumed_at IS NULL",
+                params![now, plan_id, app, tool, args_sha256, now],
+            )
+            .map_err(db_err)?;
+        if plan_changed != 1 {
+            return Err(OsiError::new(
+                ErrorCode::ApprovalRequired,
+                "Plan missing, expired, mismatched, or already consumed",
+            ));
+        }
+        let tok_changed = tx
+            .execute(
+                "UPDATE approvals
+                 SET consumed_at = ?1
+                 WHERE token_hash = ?2
+                   AND app = ?3
+                   AND app != ''
+                   AND tool = ?4
+                   AND args_sha256 = ?5
+                   AND image_sha256 IS NULL
+                   AND expires_at > ?6
+                   AND consumed_at IS NULL",
+                params![now, token_hash, app, tool, args_sha256, now],
+            )
+            .map_err(db_err)?;
+        if tok_changed != 1 {
+            return Err(OsiError::new(
+                ErrorCode::ApprovalRequired,
+                "Approval token invalid, expired, mismatched for app/tool, or already consumed",
+            ));
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(())
     }
 
     /// Atomically consume a single-use approval token bound to tool, args_sha256, and optional image_sha256.
     pub fn consume_approval(
         &self,
         token: &str,
+        tool: &str,
+        args_sha256: &str,
+        expected_image_sha256: Option<&str>,
+    ) -> Result<()> {
+        let (app, bare_tool) = tool.split_once("::").unwrap_or(("", tool));
+        self.consume_app_approval(token, app, bare_tool, args_sha256, expected_image_sha256)
+    }
+
+    /// Atomically consume a single-use approval token bound to `(app, tool, args_sha256, image_sha256)`.
+    pub fn consume_app_approval(
+        &self,
+        token: &str,
+        app: &str,
         tool: &str,
         args_sha256: &str,
         expected_image_sha256: Option<&str>,
@@ -382,12 +504,13 @@ impl JobStore {
                     "UPDATE approvals
                      SET consumed_at = ?1
                      WHERE token_hash = ?2
-                       AND tool = ?3
-                       AND args_sha256 = ?4
-                       AND image_sha256 = ?5
-                       AND expires_at > ?6
+                       AND app = ?3
+                       AND tool = ?4
+                       AND args_sha256 = ?5
+                       AND image_sha256 = ?6
+                       AND expires_at > ?7
                        AND consumed_at IS NULL",
-                    params![now, token_hash, tool, args_sha256, img_hash, now],
+                    params![now, token_hash, app, tool, args_sha256, img_hash, now],
                 )
                 .map_err(db_err)?,
             None => conn
@@ -395,12 +518,13 @@ impl JobStore {
                     "UPDATE approvals
                      SET consumed_at = ?1
                      WHERE token_hash = ?2
-                       AND tool = ?3
-                       AND args_sha256 = ?4
+                       AND app = ?3
+                       AND tool = ?4
+                       AND args_sha256 = ?5
                        AND image_sha256 IS NULL
-                       AND expires_at > ?5
+                       AND expires_at > ?6
                        AND consumed_at IS NULL",
-                    params![now, token_hash, tool, args_sha256, now],
+                    params![now, token_hash, app, tool, args_sha256, now],
                 )
                 .map_err(db_err)?,
         };

@@ -213,12 +213,13 @@ struct Writer<'a, 'i> {
     dropped: BTreeSet<String>,
     rules: Vec<Rule<'a>>,
     ids: HashMap<&'a str, Node<'a, 'i>>,
+    duplicate_ids: BTreeSet<&'a str>,
     use_cost: HashMap<NodeId, usize>,
     use_nodes: usize,
     has_raster: bool,
 }
 
-/// Node count of a `<use>` target, or 0 when it nests another `<use>` (expansion bomb).
+/// Node count of a `<use>` target, or 0 when it nests another `<use>` (expansion bomb / cycle).
 fn expansion(target: Node<'_, '_>) -> usize {
     let mut count = 0;
     for node in target.descendants().filter(Node::is_element) {
@@ -230,14 +231,261 @@ fn expansion(target: Node<'_, '_>) -> usize {
     count
 }
 
+fn decode_base64_std(input: &str) -> Option<Vec<u8>> {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 != 0 {
+        return None;
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
+        let is_last = idx + 1 == bytes.len() / 4;
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return None;
+            }
+            break;
+        }
+        let c = val(chunk[2])?;
+        out.push((b << 4) | (c >> 2));
+        if chunk[3] == b'=' {
+            if !is_last {
+                return None;
+            }
+            break;
+        }
+        let d = val(chunk[3])?;
+        out.push((c << 6) | d);
+    }
+    Some(out)
+}
+
+fn encode_base64_std(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn sanitize_png_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() > 16 * 1024 * 1024 || !bytes.starts_with(SIG) {
+        return None;
+    }
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_limits(png::Limits {
+        bytes: 32 * 1024 * 1024,
+    });
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let reader = decoder.read_info().ok()?;
+    if reader.info().animation_control.is_some() {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(SIG);
+    let mut pos = 8usize;
+    let mut first = true;
+    let mut saw_idat = false;
+
+    while pos < bytes.len() {
+        if pos + 12 > bytes.len() {
+            return None;
+        }
+        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
+        let end = pos.checked_add(12)?.checked_add(len)?;
+        if end > bytes.len() {
+            return None;
+        }
+        let kind = &bytes[pos + 4..pos + 8];
+        if first {
+            if kind != b"IHDR" || len != 13 {
+                return None;
+            }
+            first = false;
+        }
+        if kind == b"IDAT" {
+            saw_idat = true;
+        }
+        if matches!(
+            kind,
+            b"IHDR"
+                | b"PLTE"
+                | b"tRNS"
+                | b"gAMA"
+                | b"cHRM"
+                | b"sRGB"
+                | b"sBIT"
+                | b"bKGD"
+                | b"pHYs"
+                | b"IDAT"
+                | b"IEND"
+        ) {
+            out.extend_from_slice(&bytes[pos..end]);
+        }
+        pos = end;
+        if kind == b"IEND" {
+            if len != 0 || !saw_idat || pos != bytes.len() {
+                return None;
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
+fn sanitize_jpeg_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() > 16 * 1024 * 1024 || bytes.len() < 4 || !bytes.starts_with(b"\xff\xd8") {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(b"\xff\xd8");
+    let mut pos = 2usize;
+    let mut saw_sof = false;
+    let mut saw_sos = false;
+
+    while pos < bytes.len() {
+        if bytes[pos] != 0xff {
+            return None;
+        }
+        while pos < bytes.len() && bytes[pos] == 0xff {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return None;
+        }
+        let marker = bytes[pos];
+        pos += 1;
+        if marker == 0x00 || marker == 0xd8 {
+            return None;
+        }
+        if marker == 0xd9 {
+            if !saw_sof || !saw_sos || pos != bytes.len() {
+                return None;
+            }
+            out.extend_from_slice(b"\xff\xd9");
+            return Some(out);
+        }
+        if matches!(marker, 0xd0..=0xd7 | 0x01) {
+            out.push(0xff);
+            out.push(marker);
+            continue;
+        }
+        if pos + 2 > bytes.len() {
+            return None;
+        }
+        let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+        if seg_len < 2 || pos + seg_len > bytes.len() {
+            return None;
+        }
+        let seg_data = &bytes[pos + 2..pos + seg_len];
+        if matches!(
+            marker,
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+        ) {
+            saw_sof = true;
+        }
+
+        match marker {
+            // Strip comment and APP1..APP15 (EXIF, XMP, IPTC, ICC, vendor metadata) segments.
+            0xfe | 0xe1..=0xef => {
+                pos += seg_len;
+            }
+            // Keep only a clean 14-byte JFIF density header (with 0x0 thumbnail).
+            0xe0 => {
+                if seg_data.len() >= 14 && &seg_data[0..5] == b"JFIF\0" {
+                    out.extend_from_slice(b"\xff\xe0\x00\x10");
+                    out.extend_from_slice(&seg_data[0..12]);
+                    out.extend_from_slice(b"\x00\x00");
+                }
+                pos += seg_len;
+            }
+            0xda => {
+                saw_sos = true;
+                out.push(0xff);
+                out.push(marker);
+                out.extend_from_slice(&bytes[pos..pos + seg_len]);
+                pos += seg_len;
+                let scan_start = pos;
+                while pos < bytes.len() {
+                    if bytes[pos] != 0xff {
+                        pos += 1;
+                        continue;
+                    }
+                    let ff_pos = pos;
+                    let mut look = pos + 1;
+                    while look < bytes.len() && bytes[look] == 0xff {
+                        look += 1;
+                    }
+                    if look >= bytes.len() {
+                        return None;
+                    }
+                    let next_marker = bytes[look];
+                    if next_marker == 0x00 || matches!(next_marker, 0xd0..=0xd7) {
+                        pos = look + 1;
+                    } else {
+                        pos = ff_pos;
+                        break;
+                    }
+                }
+                out.extend_from_slice(&bytes[scan_start..pos]);
+            }
+            _ => {
+                out.push(0xff);
+                out.push(marker);
+                out.extend_from_slice(&bytes[pos..pos + seg_len]);
+                pos += seg_len;
+            }
+        }
+    }
+    None
+}
+
 fn embedded_raster(uri: &str) -> Option<String> {
     let compact: String = uri.split_ascii_whitespace().collect();
-    let body = compact
-        .strip_prefix("data:image/png;base64,iVBORw0KGgo")
-        .or_else(|| compact.strip_prefix("data:image/jpeg;base64,/9j/"))?;
-    body.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
-        .then_some(compact)
+    if let Some(b64) = compact.strip_prefix("data:image/png;base64,") {
+        let raw = decode_base64_std(b64)?;
+        let stripped = sanitize_png_bytes(&raw)?;
+        return Some(format!("data:image/png;base64,{}", encode_base64_std(&stripped)));
+    }
+    if let Some(b64) = compact.strip_prefix("data:image/jpeg;base64,") {
+        let raw = decode_base64_std(b64)?;
+        let stripped = sanitize_jpeg_bytes(&raw)?;
+        return Some(format!(
+            "data:image/jpeg;base64,{}",
+            encode_base64_std(&stripped)
+        ));
+    }
+    None
 }
 
 impl<'a, 'i> Writer<'a, 'i> {
@@ -254,9 +502,15 @@ impl<'a, 'i> Writer<'a, 'i> {
         let Some(target) = href.strip_prefix('#').filter(|id| local_id(id)) else {
             return Ok(None);
         };
+        if self.duplicate_ids.contains(target) {
+            return Ok(None);
+        }
         let Some(&found) = self.ids.get(target) else {
             return Ok(None);
         };
+        if found == node {
+            return Ok(None);
+        }
         let cost = *self
             .use_cost
             .entry(found.id())
@@ -308,6 +562,7 @@ impl<'a, 'i> Writer<'a, 'i> {
         if let Some(href) = href {
             write!(self.out, " xlink:href=\"{href}\"").unwrap();
         }
+        let orig_tag = tag.name();
         let mut inline = "";
         for a in node.attributes() {
             let (key, value) = (a.name(), a.value());
@@ -315,6 +570,12 @@ impl<'a, 'i> Writer<'a, 'i> {
                 self.out.push_str(" xml:space=\"preserve\"");
             }
             if a.namespace().is_some() {
+                if a.namespace() == Some(XLINK)
+                    && key == "href"
+                    && !matches!(orig_tag, "use" | "image" | "a")
+                {
+                    self.dropped.insert("attribute".into());
+                }
                 continue;
             }
             if key == "style" {
@@ -323,7 +584,9 @@ impl<'a, 'i> Writer<'a, 'i> {
                 || (ATTRIBUTES.contains(&key) && safe_value(key, value))
             {
                 write!(self.out, " {key}=\"{}\"", escape(value)).unwrap();
-            } else if key != "href" && !harmless(key, value) {
+            } else if !(key == "href" && matches!(orig_tag, "use" | "image" | "a"))
+                && !harmless(key, value)
+            {
                 self.dropped.insert("attribute".into());
             }
         }
@@ -370,20 +633,12 @@ pub fn sanitize_svg(bytes: impl AsRef<[u8]>) -> Result<SanitizedSvg> {
         dropped: BTreeSet::new(),
         rules: Vec::new(),
         ids: HashMap::new(),
+        duplicate_ids: BTreeSet::new(),
         use_cost: HashMap::new(),
         use_nodes: 0,
         has_raster: false,
     };
-    for node in root.descendants().filter(Node::is_element) {
-        if let Some(id) = node.attribute("id") {
-            writer.ids.entry(id).or_insert(node);
-        }
-        if node.tag_name().name() == "style" {
-            for text in node.children().filter_map(|n| n.text()) {
-                stylesheet(text, &mut writer.rules, &mut writer.dropped);
-            }
-        }
-    }
+    collect_kept_elements(root, 0, &mut writer)?;
     writer.rules.sort_by_key(Rule::specificity);
     writer.emit(root, 0)?;
     let clean = writer.out;
@@ -394,4 +649,41 @@ pub fn sanitize_svg(bytes: impl AsRef<[u8]>) -> Result<SanitizedSvg> {
         dropped_visuals: writer.dropped.into_iter().collect(),
         has_raster: writer.has_raster,
     })
+}
+
+/// Walk ONLY kept SVG-namespace subtrees so dropped elements (`<metadata>`, `<script>`,
+/// `<foreignObject>`, `<switch>`, etc.) can never inject decoy `id`s or `<style>` rules.
+fn collect_kept_elements<'a, 'i>(
+    node: Node<'a, 'i>,
+    depth: usize,
+    writer: &mut Writer<'a, 'i>,
+) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(invalid());
+    }
+    let tag = node.tag_name();
+    if tag.namespace().is_some_and(|ns| ns != SVG) {
+        return Ok(());
+    }
+    let name = tag.name();
+    if name == "style" {
+        for text in node.children().filter_map(|n| n.text()) {
+            stylesheet(text, &mut writer.rules, &mut writer.dropped);
+        }
+        return Ok(());
+    }
+    if name != "a" && !ELEMENTS.contains(&name) {
+        return Ok(());
+    }
+    if let Some(id) = node.attribute("id").filter(|v| local_id(v)) {
+        if writer.ids.contains_key(id) {
+            writer.duplicate_ids.insert(id);
+        } else {
+            writer.ids.insert(id, node);
+        }
+    }
+    for child in node.children().filter(Node::is_element) {
+        collect_kept_elements(child, depth + 1, writer)?;
+    }
+    Ok(())
 }

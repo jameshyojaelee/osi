@@ -56,7 +56,7 @@ impl PrivacyShield {
         let clinical = path.and_then(Path::extension).is_some_and(|ext| {
             matches!(
                 ext.to_string_lossy().to_ascii_lowercase().as_str(),
-                "svs" | "scn" | "ndpi" | "mrxs" | "dcm" | "qptiff"
+                "svs" | "scn" | "ndpi" | "mrxs" | "dcm" | "qptiff" | "bif" | "vms" | "vmu"
             )
         });
         Self::new(if clinical { StrictOffline } else { tier })
