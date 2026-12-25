@@ -57,6 +57,33 @@ export function parseWell(text: string, format: PlateFormat): { row: number; col
   return row < size.rows && col < size.cols ? { row, col, well: wellName(row, col) } : null;
 }
 
+/** Human-friendly diagnostic explaining why a coordinate is invalid or out of range for `format`. */
+export function explainWellError(raw: string, format: PlateFormat): string {
+  const trimmed = raw.trim();
+  const size = PLATE_FORMATS[format];
+  const maxWell = wellName(size.rows - 1, size.cols - 1);
+  if (trimmed === '') {
+    return `empty coordinate is not a well of a ${format}-well plate (expected A1–${maxWell})`;
+  }
+  const reversed = /^0?([1-9][0-9]?)([A-Za-z])$/.exec(trimmed);
+  if (reversed) {
+    const suggestion = `${reversed[2]!.toUpperCase()}${Number(reversed[1])}`;
+    return `"${trimmed}" is not a well of a ${format}-well plate (column comes before row; did you mean "${suggestion}"?)`;
+  }
+  const anyWell = /^([A-Za-z])0*([0-9]+)$/.exec(trimmed);
+  if (anyWell) {
+    const letter = anyWell[1]!.toUpperCase();
+    const colNum = Number(anyWell[2]);
+    const rowIdx = ROW_LETTERS.indexOf(letter);
+    if (rowIdx >= 0 && colNum >= 1 && colNum <= 24) {
+      const canonical = `${letter}${colNum}`;
+      const minFit = rowIdx < 8 && colNum <= 12 ? '96- or 384-well' : '384-well';
+      return `"${trimmed}" is not a well of a ${format}-well plate (${format}-well plates span A1–${maxWell}; ${canonical} requires a ${minFit} plate)`;
+    }
+  }
+  return `"${trimmed}" is not a well of a ${format}-well plate (expected A1–${maxWell})`;
+}
+
 export function allWells(format: PlateFormat): string[] {
   const { rows, cols } = PLATE_FORMATS[format];
   return Array.from({ length: rows * cols }, (_, i) => wellName(Math.floor(i / cols), i % cols));

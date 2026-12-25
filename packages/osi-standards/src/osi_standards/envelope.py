@@ -4,7 +4,7 @@ Matches `/OpenScienceInfra/schemas/envelope.v1.schema.json` and extends `lab-ski
 - Metric statuses: `measured`, `bound` (requires `boundOp`), `refused` (`value=null`, `missing` reasons).
 - Spatial calibration: canonical `um_per_px` (`umPerPx`), reciprocal conversion from `px_per_um`,
   strict refusal (`status="refused"`, `umPerPx=None`) whenever missing — never fabricates `1.0`.
-- Study design (`design.v1`) experimental-unit validation (nested vs crossed conflict detection).
+- Study design (`design.v1`) experimental-unit validation (closed-schema + nested vs crossed conflict detection).
 - Prespecification states: `EXPLORATORY`, `LOCKED` (requires 64-hex `plan_sha256`), `UNBLINDED`.
 - Claim labels (`verified`, `inferred`, `estimate`) tracked on local summaries while keeping the
   emitted `envelope.v1` strictly closed (`additionalProperties: false`).
@@ -38,8 +38,24 @@ STUDY_STATES = ("EXPLORATORY", "LOCKED", "UNBLINDED")
 CALIBRATION_SOURCES = ("ome_metadata", "tiff_tags", "user_confirmed", "adapter_converted", "missing")
 CALIBRATION_STATUSES = ("measured", "bound", "refused")
 ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+MEDIA_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
 ROLES = ("test", "control_baseline", "control_treatment", "fmo", "unstained", "qc_anchor", "excluded")
 FLIP = {">=": "<=", "<=": ">=", "": "", "~": "~"}  # direction of 1/x
+
+ALLOWED_DESIGN_KEYS = frozenset({"schemaVersion", "experimentalUnit", "unitVsCondition", "source", "samples"})
+ALLOWED_DESIGN_SAMPLE_KEYS = frozenset(
+    {
+        "sampleId",
+        "unitId",
+        "condition",
+        "role",
+        "batch",
+        "cage",
+        "timepoint",
+        "technicalRepOf",
+        "exclusionReason",
+    }
+)
 
 _ENVELOPE_SCHEMA_CACHE: dict[str, Any] | None = None
 
@@ -54,11 +70,11 @@ class SkillError(SystemExit):
         super().__init__(json.dumps(dict(code=error_code, executed=executed, message=message), ensure_ascii=False))
 
 
-# ------------------------------------------------------------------ values
+# ------------------------------------------------------------------ values & safe IO
 def number(value: Any, where: str, positive: bool = True) -> float | int:
     """Strict finite number parser (handles PyYAML's stringified scientific notation like '1e6')."""
     try:
-        if isinstance(value, bool):
+        if isinstance(value, (bool, np.bool_)):
             raise ValueError
         out = float(value)
     except (TypeError, ValueError):
@@ -86,12 +102,55 @@ def clean(obj: Any) -> Any:
     return obj if obj is None or isinstance(obj, (bool, int, str)) else str(obj)
 
 
+def _reject_symlink_path(path: str | os.PathLike[str]) -> str:
+    target = os.path.abspath(os.fspath(path))
+    parent = os.path.dirname(target)
+    if os.path.islink(target):
+        raise SkillError("INVALID_ARGUMENT", f"refusing to access symlink target: {os.path.basename(target)}")
+    if parent and os.path.islink(parent):
+        raise SkillError("INVALID_ARGUMENT", f"refusing to access symlink directory: {os.path.basename(parent)}")
+    return target
+
+
 def dump(obj: Any, path: str | os.PathLike[str]) -> None:
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(clean(obj), indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    """Atomically write JSON with 0o600 permissions while refusing symlink targets/parents."""
+    target = _reject_symlink_path(path)
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+        if os.path.islink(parent):
+            raise SkillError("INVALID_ARGUMENT", f"refusing to write inside symlink directory: {os.path.basename(parent)}")
+    if os.path.islink(target):
+        raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite symlink target: {os.path.basename(target)}")
+    payload = (json.dumps(clean(obj), indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    tmp_path = os.path.join(parent, f".{os.path.basename(target)}.tmp.{os.getpid()}.{secrets.token_hex(6)}")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.path.islink(target):
+            raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite symlink target: {os.path.basename(target)}")
+        os.replace(tmp_path, target)
+    except BaseException:
+        try:
+            if os.path.lexists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def normalize_media_type(filename_or_type: str) -> str:
+    guessed = mimetypes.guess_type(str(filename_or_type))[0]
+    raw = guessed or (str(filename_or_type) if "/" in str(filename_or_type) else "application/octet-stream")
+    norm = raw.split(";", 1)[0].strip().lower()
+    return norm if MEDIA_TYPE_RE.fullmatch(norm) else "application/octet-stream"
 
 
 def sha256(path: str | os.PathLike[str]) -> str:
+    _reject_symlink_path(path)
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
@@ -112,37 +171,88 @@ def mean_bound(values: list[float] | np.ndarray, ops: list[str]) -> tuple[float,
 
 
 # ------------------------------------------------------------------ study design & prespecification
-def check_design(d: dict[str, Any]) -> dict[str, Any]:
-    """Validate a ``design.v1`` block; returns counts of independent units and samples."""
+def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dict[str, Any]:
+    """Validate a ``design.v1`` block against closed-schema rules; returns counts of independent units and samples."""
 
     def bad(msg: str, code: str = "INVALID_ARGUMENT") -> SkillError:
         return SkillError(code, "design: " + msg)
 
-    if not isinstance(d, dict) or not ID_RE.fullmatch(str(d.get("experimentalUnit", ""))):
+    if not isinstance(d, dict):
+        raise bad("design must be an object")
+    if "schemaVersion" in d and d.get("schemaVersion") != "design.v1":
+        raise bad('schemaVersion must be "design.v1"')
+    extra_top = set(d.keys()) - ALLOWED_DESIGN_KEYS
+    if extra_top:
+        raise bad(f'unknown field(s): {", ".join(sorted(map(str, extra_top)))}')
+    exp_unit = d.get("experimentalUnit")
+    if not isinstance(exp_unit, str) or not ID_RE.fullmatch(exp_unit):
         raise bad("experimentalUnit is required (e.g. mouse, donor, plate)")
     if d.get("unitVsCondition") not in ("nested", "crossed"):
         raise bad("unitVsCondition must be nested or crossed")
     if d.get("source") not in ("user_confirmed", "inferred_from_filename"):
         raise bad("source must be user_confirmed or inferred_from_filename")
-    if not d.get("samples"):
-        raise bad("samples is empty")
+    samples = d.get("samples")
+    if not isinstance(samples, list) or not samples:
+        raise bad("samples must be a non-empty list")
+
+    seen_samples: dict[str, dict[str, Any]] = {}
     conditions: dict[str, set[str]] = {}
-    for s in d["samples"]:
+    for s in samples:
+        if not isinstance(s, dict):
+            raise bad("every sample entry must be an object")
+        extra_sample = set(s.keys()) - ALLOWED_DESIGN_SAMPLE_KEYS
+        if extra_sample:
+            raise bad(f'sample has unknown field(s): {", ".join(sorted(map(str, extra_sample)))}')
         for key in ("sampleId", "unitId"):
-            if not ID_RE.fullmatch(str(s.get(key, ""))):
+            val = s.get(key)
+            if not isinstance(val, str) or not ID_RE.fullmatch(val):
                 raise bad(f"every sample needs a {key} that starts with a letter (letters, digits, _ and -)")
-        if not s.get("condition") or s.get("role") not in ROLES:
-            raise bad(f'every sample needs a condition and a role ({", ".join(ROLES)})')
+        sid = s["sampleId"]
+        if sid in seen_samples:
+            raise bad(f"duplicate sampleId {sid!r}")
+        cond = s.get("condition")
+        if not isinstance(cond, str) or not cond.strip() or s.get("role") not in ROLES:
+            raise bad(f'every sample needs a non-empty string condition and a role ({", ".join(ROLES)})')
+        for opt_key in ("batch", "cage", "timepoint", "exclusionReason"):
+            if opt_key in s and not isinstance(s[opt_key], str):
+                raise bad(f"sample {sid!r} {opt_key} must be a string")
+        if "technicalRepOf" in s and s["technicalRepOf"] is not None:
+            rep = s["technicalRepOf"]
+            if not isinstance(rep, str) or not ID_RE.fullmatch(rep):
+                raise bad(f"sample {sid!r} technicalRepOf must match sampleId format or be null")
+        seen_samples[sid] = s
         if s["role"] != "excluded":
-            conditions.setdefault(s["unitId"], set()).add(str(s["condition"]))
+            conditions.setdefault(s["unitId"], set()).add(cond)
+
+    for sid, s in seen_samples.items():
+        rep = s.get("technicalRepOf")
+        if rep is not None:
+            if rep == sid:
+                raise bad(f"sample {sid!r} technicalRepOf cannot reference itself")
+            if rep not in seen_samples:
+                raise bad(f"sample {sid!r} technicalRepOf references unknown sampleId {rep!r}")
+            if seen_samples[rep]["unitId"] != s["unitId"]:
+                raise bad(f"sample {sid!r} technicalRepOf {rep!r} belongs to a different unitId")
+
     if d["unitVsCondition"] == "nested" and any(len(c) > 1 for c in conditions.values()):
         raise bad("a unit appears under more than one condition; use crossed or fix unitId", "DESIGN_CROSSED_CONFLICT")
+
+    n_units = len(conditions)
+    n_samples = sum(s["role"] != "excluded" for s in samples)
+    if n_samples == 0 or n_units == 0:
+        raise bad("all samples are excluded; at least one active experimental unit is required")
+    if require_inferential and n_units < 2:
+        raise bad(
+            "inferential comparison requires at least 2 independent experimental units",
+            "DESIGN_INSUFFICIENT_UNITS",
+        )
+
     return dict(
-        experimentalUnit=d["experimentalUnit"],
+        experimentalUnit=exp_unit,
         unitVsCondition=d["unitVsCondition"],
         source=d["source"],
-        nUnits=len(conditions),
-        nSamples=sum(s["role"] != "excluded" for s in d["samples"]),
+        nUnits=n_units,
+        nSamples=n_samples,
     )
 
 
@@ -172,8 +282,8 @@ def build_calibration(
 
     Never fabricates ``1.0`` when scale is absent. If both ``um_per_px`` and ``px_per_um`` are
     provided and conflict by >1%, raises ``SkillError('CALIBRATION_CONFLICT', ...)``.
-    Raises ``ValueError`` if ``status='refused'`` is passed alongside a numeric scale or if an
-    unsupported calibration status is supplied.
+    Raises ``ValueError`` if ``status='refused'`` is passed alongside a numeric scale, if a
+    non-``'missing'`` ``source`` is passed when scale is absent, or if an unsupported status is supplied.
     """
     if status is not None and status not in CALIBRATION_STATUSES:
         raise ValueError(f"Unsupported calibration status: {status!r}; expected one of {CALIBRATION_STATUSES}")
@@ -181,6 +291,8 @@ def build_calibration(
         raise ValueError("Cannot specify status='refused' when um_per_px or px_per_um is provided")
     if um_per_px is None and px_per_um is None and status in ("measured", "bound"):
         raise ValueError(f"Cannot specify status={status!r} without um_per_px or px_per_um")
+    if um_per_px is None and px_per_um is None and source is not None and source != "missing":
+        raise ValueError(f"Cannot specify calibration source={source!r} without um_per_px or px_per_um")
 
     if um_per_px is not None and px_per_um is not None:
         um_v = float(number(um_per_px, "um_per_px", positive=True))
@@ -230,7 +342,7 @@ def load_envelope_schema() -> dict[str, Any]:
 
 
 def validate_envelope(doc: dict[str, Any]) -> None:
-    """Validate an envelope dict strictly against `envelope.v1.schema.json`."""
+    """Validate an envelope dict strictly against `envelope.v1.schema.json` plus semantic invariants."""
     schema = load_envelope_schema()
     validator = jsonschema.Draft202012Validator(schema)
     errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.path))
@@ -241,6 +353,14 @@ def validate_envelope(doc: dict[str, Any]) -> None:
         raise ValueError(f"envelope.v1 validation failed: {formatted}")
     if doc["attemptCount"] < doc["attemptIndex"]:
         raise ValueError("envelope.v1 validation failed: attemptCount must be >= attemptIndex")
+    cal = doc.get("calibration") or {}
+    if cal.get("status") == "bound" and cal.get("umPerPx") is None:
+        raise ValueError("envelope.v1 validation failed: calibration.status='bound' requires numeric umPerPx > 0")
+    for idx, m in enumerate(doc.get("measurements") or []):
+        if m.get("status") == "bound" and (m.get("value") is None or m.get("boundOp") not in BOUND_OPS):
+            raise ValueError(
+                f"envelope.v1 validation failed: measurements/{idx} status='bound' requires numeric value and boundOp"
+            )
 
 
 # ------------------------------------------------------------------ run envelope builder
@@ -259,7 +379,10 @@ class OsiRunEnvelope:
         cfg = cfg or {}
         self.app = app
         self.tool = tool
-        self.outdir = os.path.abspath(os.fspath(outdir))
+        raw_outdir = os.path.abspath(os.fspath(outdir))
+        if os.path.islink(raw_outdir):
+            raise SkillError("INVALID_ARGUMENT", f"refusing symlinked output directory: {os.path.basename(raw_outdir)}")
+        self.outdir = raw_outdir
         self.journal_preset = journal_preset
         self.state = study_state(cfg)
         self.design = check_design(cfg["design"]) if cfg.get("design") else None
@@ -270,8 +393,11 @@ class OsiRunEnvelope:
         self.tables: list[dict[str, Any]] = []
         self.inputs: list[dict[str, Any]] = []
         self.handles: dict[str, str] = {}
+        existing_osi = os.path.join(self.outdir, "run.osi.json")
+        if os.path.islink(existing_osi):
+            raise SkillError("INVALID_ARGUMENT", "refusing symlinked run.osi.json in output directory")
         try:
-            with open(os.path.join(self.outdir, "run.osi.json"), encoding="utf-8") as fh:
+            with open(existing_osi, encoding="utf-8") as fh:
                 self.attempt = int(json.load(fh)["attemptIndex"]) + 1
         except (OSError, ValueError, KeyError, TypeError):
             self.attempt = 1
@@ -325,7 +451,12 @@ class OsiRunEnvelope:
     ) -> None:
         if claim not in CLAIMS:
             raise ValueError(f"claimType must be one of {CLAIMS}, got {claim!r}")
+        if isinstance(value, (bool, np.bool_)):
+            raise SkillError("INVALID_ARGUMENT", f"metric {name}: boolean value is not a valid measurement")
+        if isinstance(denominator, (bool, np.bool_)):
+            raise SkillError("INVALID_ARGUMENT", f"metric {name}: boolean denominator is not valid")
         cleaned_value = clean(value)
+        cleaned_denom = clean(denominator)
         missing_list = [str(m) for m in missing if str(m)]
         if cleaned_value is None or missing_list or bound == "~":
             status, cleaned_value = "refused", None
@@ -347,7 +478,7 @@ class OsiRunEnvelope:
                 status=status,
                 bound=bound_op,
                 claimType=claim,
-                denominator=clean(denominator),
+                denominator=cleaned_denom,
                 missing=missing_list,
             )
         )
@@ -363,29 +494,65 @@ class OsiRunEnvelope:
             if c["status"] != "pass"
         ]
         findings += [f"control_missing:{c}" for c in self.controls["missing"]]
-        auto = "failed" if "import_error" in states else ("flagged" if states - {"pass"} or self.controls["missing"] else "pass")
+        auto = (
+            "failed"
+            if "import_error" in states
+            else ("flagged" if states - {"pass"} or self.controls["missing"] else "pass")
+        )
         return dict(auto=auto, findings=list(dict.fromkeys(findings)))
 
-    def _artifacts(self, files: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Emit vault:// URIs only when outdir is strictly inside OSI_VAULT_ROOT."""
-        root = os.environ.get("OSI_VAULT_ROOT")
-        if not root:
-            return []
-        rel = os.path.relpath(os.path.realpath(self.outdir), os.path.realpath(root))
-        if rel.split(os.sep)[0] in (".", ".."):
-            return []
-        return [
-            dict(
-                artifactId=uuid7(),
-                vaultUri="vault://" + "/".join(rel.split(os.sep) + [f["file"]]),
-                mediaType=f["mediaType"],
-                sha256=f["sha256"],
-                scope="file-bytes",
-            )
-            for f in files
-        ]
+    @staticmethod
+    def _validate_rel_artifact_name(name: str) -> list[str]:
+        if not isinstance(name, str) or not name or os.path.isabs(name) or "\\" in name:
+            raise SkillError("INVALID_ARGUMENT", f"invalid artifact filename: {name!r}")
+        parts = name.split("/")
+        if any(p in ("", ".", "..") for p in parts):
+            raise SkillError("INVALID_ARGUMENT", f"invalid relative artifact path: {name!r}")
+        return parts
 
-    def envelope(self, files: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (), *, validate: bool = True) -> dict[str, Any]:
+    def _artifacts(self, files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Emit vault:// URIs only when outdir is strictly inside OSI_VAULT_ROOT without symlinks."""
+        root = os.environ.get("OSI_VAULT_ROOT")
+        if not root or os.path.islink(root) or os.path.islink(self.outdir):
+            return []
+        real_root = os.path.realpath(root)
+        real_out = os.path.realpath(self.outdir)
+        rel = os.path.relpath(real_out, real_root)
+        rel_parts = rel.split(os.sep)
+        if rel_parts[0] in (".", ".."):
+            return []
+        cur = real_root
+        for seg in rel_parts:
+            cur = os.path.join(cur, seg)
+            if os.path.islink(cur):
+                return []
+        out = []
+        for f in files:
+            f_parts = self._validate_rel_artifact_name(f["file"])
+            f_cur = real_out
+            for seg in f_parts:
+                f_cur = os.path.join(f_cur, seg)
+                if os.path.islink(f_cur):
+                    raise SkillError("INVALID_ARGUMENT", f'refusing symlinked artifact inside vault: {f["file"]}')
+            if os.path.exists(f_cur) and not os.path.realpath(f_cur).startswith(real_root + os.sep):
+                continue
+            out.append(
+                dict(
+                    artifactId=uuid7(),
+                    vaultUri="vault://" + "/".join(rel_parts + f_parts),
+                    mediaType=normalize_media_type(f.get("mediaType") or f["file"]),
+                    sha256=f["sha256"],
+                    scope="file-bytes",
+                )
+            )
+        return out
+
+    def envelope(
+        self,
+        files: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        *,
+        validate: bool = True,
+    ) -> dict[str, Any]:
         rows = []
         for m in self.metrics:
             row: dict[str, Any] = dict(
@@ -436,18 +603,25 @@ class OsiRunEnvelope:
         return env
 
     def write(self, summary: dict[str, Any], file: str = "summary.json") -> dict[str, Any]:
+        if os.path.islink(self.outdir):
+            raise SkillError("INVALID_ARGUMENT", f"refusing symlinked output directory: {os.path.basename(self.outdir)}")
         os.makedirs(self.outdir, exist_ok=True)
         figures = style.saved(self.outdir)
         names = [t["file"] for t in self.tables] + [f[k] for f in figures for k in ("pdf", "png") if f[k]]
-        files = [
-            dict(
-                file=n,
-                sha256=sha256(os.path.join(self.outdir, n)),
-                mediaType=mimetypes.guess_type(n)[0] or "application/octet-stream",
-            )
-            for n in names
-            if os.path.exists(os.path.join(self.outdir, n))
-        ]
+        files = []
+        for n in names:
+            self._validate_rel_artifact_name(n)
+            full = os.path.join(self.outdir, n)
+            if os.path.islink(full):
+                raise SkillError("INVALID_ARGUMENT", f"refusing symlinked output artifact: {n}")
+            if os.path.exists(full):
+                files.append(
+                    dict(
+                        file=n,
+                        sha256=sha256(full),
+                        mediaType=normalize_media_type(n),
+                    )
+                )
         env = self.envelope(files, validate=True)
         dump(
             {
@@ -494,6 +668,7 @@ __all__ = [
     "dump",
     "load_envelope_schema",
     "mean_bound",
+    "normalize_media_type",
     "number",
     "sha256",
     "study_state",

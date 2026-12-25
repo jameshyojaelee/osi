@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { EnginePlan } from './engine.ts';
 import { invalid } from './errors.ts';
@@ -16,8 +16,79 @@ export interface WorkerResult {
   qc: 'pass' | 'flagged' | 'refused';
 }
 
+export interface ManifestLike {
+  capabilities?: ReadonlyArray<{
+    tool: string;
+    description?: string;
+    inputSchema?: unknown;
+  }>;
+}
+
+/**
+ * Attach each capability's closed JSON Schema (`inputSchema`) and `description` from `osi-app.json`
+ * directly onto the exported worker handler functions so `shims/js-host.mjs` enforces runtime schema validation
+ * while preserving direct TypeScript function callability (`tools.my_tool(args, ctx)`).
+ */
+export function withManifestSchemas<T extends Record<string, (...args: never[]) => unknown>>(
+  manifest: ManifestLike,
+  handlers: T,
+): T {
+  const byTool = new Map((manifest.capabilities ?? []).map((c) => [c.tool, c]));
+  for (const [toolName, fn] of Object.entries(handlers)) {
+    const cap = byTool.get(toolName);
+    if (!cap || !cap.inputSchema) {
+      throw new Error(`Missing capability inputSchema in osi-app.json for worker tool "${toolName}"`);
+    }
+    Object.assign(fn, {
+      description: cap.description ?? '',
+      inputSchema: cap.inputSchema,
+    });
+  }
+  return handlers;
+}
+
+function validateRelativeTarget(target: string, requireStatsPrefix: boolean): string {
+  if (typeof target !== 'string' || target.trim().length === 0) {
+    invalid('Path must be a non-empty relative path');
+  }
+  if (target.includes('\\') || /[\u0000-\u001f\u007f]/.test(target)) {
+    invalid('Path may not contain backslashes or control characters');
+  }
+  if (target.startsWith('/') || /^[A-Za-z]:/.test(target)) {
+    invalid('Path must be relative to the workspace');
+  }
+  const rawSegments = target.split('/');
+  if (rawSegments.some((s) => s === '..')) {
+    invalid('Path may not contain .. traversal segments');
+  }
+  const clean = path.posix.normalize(target);
+  if (clean === '.' || clean.startsWith('../') || clean.startsWith('/')) {
+    invalid('Path escapes allowed directory');
+  }
+  if (requireStatsPrefix && (!clean.startsWith('Stats/') || clean === 'Stats/' || clean === 'Stats')) {
+    invalid('Output goes below Stats/');
+  }
+  return clean;
+}
+
+function readRegularFileNoFollow(filePath: string): string {
+  const st = lstatSync(filePath);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    invalid('Refusing to read a symlink or non-regular file');
+  }
+  const noFollow = constants.O_NOFOLLOW ?? 0;
+  const fd = openSync(filePath, constants.O_RDONLY | noFollow);
+  try {
+    return readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readText(ctx: WorkerContext, target: string): string {
-  return readFileSync(ctx.host.resolveWorkspacePath(target), 'utf8');
+  const clean = validateRelativeTarget(target, false);
+  const resolved = ctx.host.resolveWorkspacePath(clean);
+  return readRegularFileNoFollow(resolved);
 }
 
 export function readJson(ctx: WorkerContext, target: string): unknown {
@@ -29,17 +100,31 @@ export function readJson(ctx: WorkerContext, target: string): unknown {
   }
 }
 
-/** Write below `Stats/`, the folder these apps may write to. An existing file is never replaced by other content. */
+/** Write below `Stats/`, the folder these apps may write to. Symlinks are never followed and existing content is immutable. */
 export function writeText(ctx: WorkerContext, target: string, content: string): void {
-  const clean = path.posix.normalize(target);
-  if (!clean.startsWith('Stats/')) invalid('Output goes below Stats/');
+  const clean = validateRelativeTarget(target, true);
   const file = ctx.host.resolveWorkspacePath(clean);
-  mkdirSync(path.dirname(file), { recursive: true });
+  const parent = path.dirname(file);
+  mkdirSync(parent, { recursive: true });
+  if (lstatSync(parent).isSymbolicLink()) {
+    invalid('Refusing to write inside a symlinked directory');
+  }
   try {
-    writeFileSync(file, content, { flag: 'wx' });
+    const existing = lstatSync(file);
+    if (existing.isSymbolicLink() || !existing.isFile()) {
+      invalid('Refusing to overwrite a symlink or non-regular file');
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+
+  try {
+    writeFileSync(file, content, { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    if (readFileSync(file, 'utf8') !== content) invalid('That output already exists with other content. Choose a new outDir');
+    if (readRegularFileNoFollow(file) !== content) {
+      invalid('That output already exists with other content. Choose a new outDir');
+    }
   }
 }
 
@@ -47,10 +132,16 @@ export function writeJson(ctx: WorkerContext, target: string, value: unknown): v
   writeText(ctx, target, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-/** Write `plan.json` and the files it names. */
+/** Write `plan.json` and the files it names, verifying every path stays strictly under `Stats/`. */
 export function writePlan(ctx: WorkerContext, outDir: string, plan: EnginePlan, name = 'plan.json'): void {
-  for (const file of plan.files) writeText(ctx, file.path, file.content);
-  writeJson(ctx, `${outDir}/${name}`, plan);
+  const planTarget = validateRelativeTarget(`${outDir}/${name}`, true);
+  for (const file of plan.files) {
+    validateRelativeTarget(file.path, true);
+  }
+  for (const file of plan.files) {
+    writeText(ctx, file.path, file.content);
+  }
+  writeJson(ctx, planTarget, plan);
 }
 
 /** `[value, limit]`: a limit has 1 for at least and -1 for at most. A refused value is null. */

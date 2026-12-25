@@ -1,7 +1,7 @@
 import { StrictMode, useId, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { resultsFor, runPlan, type EnginePlan, type EnginePort, type EngineResults } from './engine.ts';
-import { createHandoff, type HandoffRequest } from './handoff.ts';
+import { canonicalEnvelopeJson, createHandoff, type HandoffRequest } from './handoff.ts';
 import { hostInvoke, publishToVault } from './host.ts';
 import { formatQuantity, type QcCheck, type Quantity } from './quantity.ts';
 
@@ -229,7 +229,7 @@ export function HandoffPanel({ request, targets }: { request: Omit<HandoffReques
         ) : made.value && (
           <>
             <SaveFile name={request.fileName} text={request.payload} type={request.mimeType}>Save file</SaveFile>
-            <SaveFile name="envelope.json" text={`${JSON.stringify(made.value.envelope, null, 2)}\n`}>Save handoff envelope</SaveFile>
+            <SaveFile name="envelope.json" text={canonicalEnvelopeJson(made.value.envelope)}>Save handoff envelope</SaveFile>
           </>
         )}
       </div>

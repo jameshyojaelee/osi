@@ -1,4 +1,4 @@
-import { OKABE_ITO, PLATE_MIME, plateToJson, type PlateDocument } from '@openscienceinfra/plate-kit';
+import { canonicalJson, OKABE_ITO, PLATE_MIME, plateToJson, type PlateDocument } from '@openscienceinfra/plate-kit';
 import { invalid } from './errors.ts';
 import { sha256Hex, uuidV4, uuidV7 } from './hash.ts';
 
@@ -16,6 +16,29 @@ export function calibrationFrom(umPerPx: number | null | undefined): Calibration
 
 export const STYLE = { paletteId: 'okabe-ito', fontFloorPt: 7 } as const;
 export const PALETTE = Object.values(OKABE_ITO);
+
+const APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MIME_RE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(; *[A-Za-z0-9_.-]+=[ -~]+)*$/;
+const FILENAME_RE = /^[^.\\/:\x00-\x1f\x7f][^\\/:\x00-\x1f\x7f]*$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const EMBEDDED_PATH_RE = /(?:^|[\s(=["',;])(?:\/|~\/|[A-Za-z]:\/|file:)/i;
+const FORBIDDEN_FILENAMES = new Set(['envelope.json', 'handoff.json']);
+const PAYLOAD_CONTRACTS = new Set([
+  'osi.panel.svg/1',
+  'osi.panel.svg-raster/1',
+  'osi.panel.png/1',
+  'osi.table/1',
+  'osi.plate/1',
+  'osi.roi/1',
+  'osi.design/1',
+]);
+const ALLOWED_CALIBRATION_KEYS = new Set([
+  'status',
+  'umPerPx',
+  'renderedWidthPx',
+  'renderedHeightPx',
+  'umPerExportedPx',
+]);
 
 export interface HandoffEnvelope {
   schemaVersion: 'osi-handoff-v2';
@@ -49,22 +72,81 @@ export interface HandoffRequest {
   calibration?: Calibration;
 }
 
-/** `osi-core` refuses text that looks like an absolute path, and that includes a slash on its own. */
+/** `osi-core` refuses text that contains backslashes, control characters, or embedded host paths/URIs. */
 function checkText(name: string, text: string): void {
-  if (text.includes('\\') || text.split(/\s+/).some((w) => w.startsWith('/') || w.startsWith('~/') || w.slice(1, 3) === ':/' || /^file:/i.test(w))) {
-    invalid(`${name} may not contain a path, a backslash or a word that starts with /`);
+  if (text.includes('\\') || EMBEDDED_PATH_RE.test(text)) {
+    invalid(`${name} may not contain a host path, file: URI, backslash, or slash-prefixed token`);
   }
   if (/[\u0000-\u001f\u007f-\u009f]/.test(text)) invalid(`${name} may not contain control characters`);
 }
 
-/** The envelope and the exact bytes it describes. */
+function validateCalibration(cal: Calibration): Calibration {
+  if (typeof cal !== 'object' || cal === null || Array.isArray(cal)) {
+    invalid('calibration must be an object');
+  }
+  for (const key of Object.keys(cal)) {
+    if (!ALLOWED_CALIBRATION_KEYS.has(key)) invalid(`calibration has unknown field "${key}"`);
+  }
+  if (cal.status === 'refused') {
+    if (cal.umPerPx !== null) invalid('calibration.umPerPx must be null when status is refused');
+    return { status: 'refused', umPerPx: null };
+  }
+  if (cal.status === 'measured' || cal.status === 'bound') {
+    if (typeof cal.umPerPx !== 'number' || !Number.isFinite(cal.umPerPx) || cal.umPerPx <= 0) {
+      invalid(`calibration.umPerPx must be a finite number above 0 when status is ${cal.status}`);
+    }
+    return { status: cal.status, umPerPx: cal.umPerPx };
+  }
+  invalid('calibration.status must be measured, bound, or refused');
+}
+
+/** RFC 8785 JCS serialization of `envelope.json` (no spaces, sorted keys, no trailing newline) required by `osi-core`. */
+export function canonicalEnvelopeJson(envelope: HandoffEnvelope): string {
+  return canonicalJson(envelope);
+}
+
+/** The envelope and the exact bytes it describes, validated against `schemas/handoff.v2.schema.json`. */
 export function createHandoff(request: HandoffRequest): { envelope: HandoffEnvelope; bytes: Uint8Array } {
-  const bytes = new TextEncoder().encode(request.payload);
-  const rawSha256 = sha256Hex(bytes);
+  if (typeof request.fromApp !== 'string' || !APP_SLUG_RE.test(request.fromApp)) {
+    invalid('fromApp must match ^[a-z0-9][a-z0-9-]{0,63}$');
+  }
+  if (typeof request.toApp !== 'string' || !APP_SLUG_RE.test(request.toApp)) {
+    invalid('toApp must match ^[a-z0-9][a-z0-9-]{0,63}$');
+  }
+  if (!PAYLOAD_CONTRACTS.has(request.payloadContract)) {
+    invalid(`Unsupported payloadContract "${String(request.payloadContract)}"`);
+  }
+  if (typeof request.mimeType !== 'string' || !MIME_RE.test(request.mimeType)) {
+    invalid(`Invalid mimeType "${String(request.mimeType)}"`);
+  }
+  if (
+    typeof request.fileName !== 'string' ||
+    request.fileName.length === 0 ||
+    request.fileName.length > 255 ||
+    FORBIDDEN_FILENAMES.has(request.fileName) ||
+    request.fileName.includes('..') ||
+    !FILENAME_RE.test(request.fileName)
+  ) {
+    invalid('fileName must be a clean relative file name (1..255 chars, not dot-prefixed, not envelope.json/handoff.json, no slashes or colons)');
+  }
+  checkText('fileName', request.fileName);
+
   const label = request.label.normalize('NFC');
   checkText('label', label);
-  checkText('fileName', request.fileName);
   if (label.length > 512) invalid('label may have 512 characters at most');
+
+  const bytes = new TextEncoder().encode(request.payload);
+  const rawSha256 = sha256Hex(bytes);
+  const sourceSha256 = request.sourceSha256 ?? rawSha256;
+  if (typeof sourceSha256 !== 'string' || !SHA256_RE.test(sourceSha256)) {
+    invalid('sourceSha256 must be a 64-character lowercase hex SHA-256');
+  }
+  const rawInputSha256s = request.rawInputSha256s ?? [];
+  if (!Array.isArray(rawInputSha256s) || rawInputSha256s.some((h) => typeof h !== 'string' || !SHA256_RE.test(h))) {
+    invalid('rawInputSha256s must be an array of 64-character lowercase hex SHA-256 digests');
+  }
+  const validatedCal = request.calibration !== undefined ? validateCalibration(request.calibration) : undefined;
+
   const now = new Date();
   return {
     bytes,
@@ -80,9 +162,9 @@ export function createHandoff(request: HandoffRequest): { envelope: HandoffEnvel
       fileName: request.fileName,
       sizeBytes: bytes.length,
       rawSha256,
-      provenance: { sourceSha256: request.sourceSha256 ?? rawSha256, rawInputSha256s: request.rawInputSha256s ?? [] },
+      provenance: { sourceSha256, rawInputSha256s: [...rawInputSha256s] },
       createdAtIso: now.toISOString(),
-      ...(request.calibration ? { calibration: request.calibration } : {}),
+      ...(validatedCal ? { calibration: validatedCal } : {}),
       styleContract: STYLE,
     },
   };

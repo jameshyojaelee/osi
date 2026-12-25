@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   assignWells,
+  canonicalJson,
   clearWells,
   createPlate,
   PLATE_MIME,
@@ -183,7 +184,7 @@ export function App() {
         {canonical.value ? (
           <>
             <div className="actions">
-              <SaveFile name={`${plate.plateId}.osi-plate.json`} text={`${canonical.value}\n`} type={PLATE_MIME}>
+              <SaveFile name={`${plate.plateId}.osi-plate.json`} text={canonical.value} type={PLATE_MIME}>
                 Save osi.plate/1 JSON
               </SaveFile>
               <SaveFile name={`${plate.plateId}.csv`} text={plateToCsv(plate)} type="text/csv">
@@ -223,7 +224,7 @@ export function App() {
           </Field>
         </div>
         {designResult?.value && (
-          <SaveFile name={`${plate.plateId}.design.v1.json`} text={`${JSON.stringify(designResult.value, null, 2)}\n`}>
+          <SaveFile name={`${plate.plateId}.design.v1.json`} text={canonicalJson(designResult.value)}>
             Save design.v1 ({designResult.value.samples.length} wells)
           </SaveFile>
         )}

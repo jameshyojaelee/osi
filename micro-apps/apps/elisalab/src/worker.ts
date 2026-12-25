@@ -1,5 +1,17 @@
 import { plateFromJson, readingsFromCsv } from '@openscienceinfra/plate-kit';
-import { countStatus, quantityCells, readJson, readText, writeJson, writePlan, writeText, type WorkerContext, type WorkerResult } from '@openscienceinfra/app-kit/worker';
+import {
+  countStatus,
+  quantityCells,
+  readJson,
+  readText,
+  withManifestSchemas,
+  writeJson,
+  writePlan,
+  writeText,
+  type WorkerContext,
+  type WorkerResult,
+} from '@openscienceinfra/app-kit/worker';
+import manifest from '../osi-app.json';
 import { DEFAULT_OPTIONS, finishElisa, prepareElisa, reportToCsv, type ElisaOptions, type PreparedElisa } from './adapter.ts';
 
 interface Args extends Partial<Pick<ElisaOptions, 'model' | 'weighting' | 'maxCvPercent'>> {
@@ -22,7 +34,7 @@ function prepare(args: Args, ctx: WorkerContext): PreparedElisa {
   });
 }
 
-export const tools = {
+export const tools = withManifestSchemas(manifest, {
   prepare_assay(args: Args, ctx: WorkerContext): WorkerResult {
     const prepared = prepare(args, ctx);
     writePlan(ctx, args.outDir, prepared.plan);
@@ -43,4 +55,4 @@ export const tools = {
       qc: report.qc,
     };
   },
-};
+});

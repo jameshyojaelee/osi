@@ -2,12 +2,14 @@ import {
   countStatus,
   quantityCells,
   readJson,
+  withManifestSchemas,
   writeJson,
   writePlan,
   writeText,
   type WorkerContext,
   type WorkerResult,
 } from '@openscienceinfra/app-kit/worker';
+import manifest from '../osi-app.json';
 import {
   blotToCsv,
   finishBlot,
@@ -34,7 +36,7 @@ interface FinishBlotArgs {
   outDir: string;
 }
 
-export const tools = {
+export const tools = withManifestSchemas(manifest, {
   prepare_bands(args: PrepareBandsArgs, ctx: WorkerContext): WorkerResult {
     const input = readJson(ctx, args.configPath) as BlotInput;
     const plan = prepareBands(input);
@@ -72,11 +74,16 @@ export const tools = {
     const report = finishBlot(input, prepared, readJson(ctx, args.normalizeResultsPath));
     writeJson(ctx, `${args.outDir}/report.json`, report);
     writeText(ctx, `${args.outDir}/blot-quant.csv`, blotToCsv(report));
+    const usableUnitIds = new Set(
+      report.rows
+        .filter((r) => r.ratio.status !== 'refused' && r.lane.unitId)
+        .map((r) => r.lane.unitId!),
+    );
     return {
       metrics: {
         lanes: report.rows.length,
         clipped_lanes: report.rows.filter((r) => r.target.status === 'bound' || r.normalizer.status === 'bound').length,
-        biological_units: report.units.reduce((sum, u) => sum + u.n, 0),
+        biological_units: usableUnitIds.size,
         checks_not_passed: countStatus(report.checks),
       },
       rows: report.rows.map((r) => [
@@ -87,4 +94,4 @@ export const tools = {
       qc: report.qc,
     };
   },
-};
+});

@@ -124,10 +124,10 @@ describe('western-blot-quant (delegating to Pixelogy)', () => {
     // Clipped normalizer refuses normalizer CV
     expect(report.normalizerCvPercent.status).toBe('refused');
 
-    // Biological units preserved
+    // Biological units preserved (double-clipped refused Lane 6 Mouse_05 excluded)
     expect(report.units).toEqual([
       { condition: 'Control', n: 1, lanes: 1 },
-      { condition: 'Treated', n: 4, lanes: 4 },
+      { condition: 'Treated', n: 3, lanes: 3 },
     ]);
 
     const csv = blotToCsv(report);
@@ -172,7 +172,7 @@ describe('western-blot-quant (delegating to Pixelogy)', () => {
       );
       expect(fin.metrics.lanes).toBe(5);
       expect(fin.metrics.clipped_lanes).toBe(3);
-      expect(fin.metrics.biological_units).toBe(5);
+      expect(fin.metrics.biological_units).toBe(4);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

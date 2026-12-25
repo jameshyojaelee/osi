@@ -1,12 +1,15 @@
 import { plateFromCsv, plateFromJson, plateToCsv, plateToJson, type PlateFormat } from '@openscienceinfra/plate-kit';
+import { canonicalEnvelopeJson } from '@openscienceinfra/app-kit';
 import {
   countStatus,
   readText,
+  withManifestSchemas,
   writeJson,
   writeText,
   type WorkerContext,
   type WorkerResult,
 } from '@openscienceinfra/app-kit/worker';
+import manifest from '../osi-app.json';
 import { buildPlateHandoff, summarizePlate } from './adapter.ts';
 
 interface ValidateArgs {
@@ -35,11 +38,11 @@ function loadPlate(args: ValidateArgs, ctx: WorkerContext) {
   return plateFromJson(text);
 }
 
-export const tools = {
+export const tools = withManifestSchemas(manifest, {
   validate_plate(args: ValidateArgs, ctx: WorkerContext): WorkerResult {
     const plate = loadPlate(args, ctx);
     const summary = summarizePlate(plate);
-    writeText(ctx, `${args.outDir}/${plate.plateId}.osi-plate.json`, `${plateToJson(plate)}\n`);
+    writeText(ctx, `${args.outDir}/${plate.plateId}.osi-plate.json`, plateToJson(plate));
     writeText(ctx, `${args.outDir}/${plate.plateId}.csv`, plateToCsv(plate));
     writeJson(ctx, `${args.outDir}/summary.json`, summary);
     return {
@@ -68,8 +71,8 @@ export const tools = {
     const plate = plateFromJson(readText(ctx, args.platePath));
     const summary = summarizePlate(plate);
     const { envelope, canonicalJson } = buildPlateHandoff(plate, args.toApp);
-    writeText(ctx, `${args.outDir}/${envelope.fileName}`, canonicalJson);
-    writeJson(ctx, `${args.outDir}/envelope.json`, envelope);
+    writeText(ctx, `${args.outDir}/payload/${envelope.fileName}`, canonicalJson);
+    writeText(ctx, `${args.outDir}/envelope.json`, canonicalEnvelopeJson(envelope));
     return {
       metrics: {
         format: plate.format,
@@ -81,4 +84,4 @@ export const tools = {
       qc: summary.qc,
     };
   },
-};
+});

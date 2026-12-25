@@ -2,11 +2,13 @@ import { runPlan } from '@openscienceinfra/app-kit';
 import {
   countStatus,
   quantityCells,
+  withManifestSchemas,
   writeJson,
   writeText,
   type WorkerContext,
   type WorkerResult,
 } from '@openscienceinfra/app-kit/worker';
+import manifest from '../osi-app.json';
 import {
   assemblyToCsv,
   computeAssembly,
@@ -62,7 +64,7 @@ interface DilutionArgs {
   outDir: string;
 }
 
-export const tools = {
+export const tools = withManifestSchemas(manifest, {
   async analyze_primers(args: ThermoArgs, ctx: WorkerContext): Promise<WorkerResult> {
     const prepared = preparePrimerThermo({
       sequence: args.sequence,
@@ -124,13 +126,16 @@ export const tools = {
     const report = computeAssembly(args);
     writeJson(ctx, `${args.outDir}/assembly.json`, report);
     writeText(ctx, `${args.outDir}/assembly.csv`, assemblyToCsv(report));
+    const metrics: Record<string, number> = {
+      vector_pmol: report.result.vectorPmol,
+      total_dna_pmol: report.result.totalDnaPmol,
+      warnings: report.result.warnings.length,
+    };
+    if (report.waterPerRxnUl.status === 'measured' && report.waterPerRxnUl.value !== null) {
+      metrics.water_per_rxn_ul = report.waterPerRxnUl.value;
+    }
     return {
-      metrics: {
-        vector_pmol: report.result.vectorPmol,
-        total_dna_pmol: report.result.totalDnaPmol,
-        water_per_rxn_ul: report.result.waterPerRxnUl,
-        warnings: report.result.warnings.length,
-      },
+      metrics,
       rows: report.result.lines.map((l) => [l.requiredMassNg ?? null, l.pmol ?? null, l.volumePerRxnUl, l.totalMasterMixUl]),
       qc: report.qc,
     };
@@ -173,4 +178,4 @@ export const tools = {
       qc: report.qc,
     };
   },
-};
+});

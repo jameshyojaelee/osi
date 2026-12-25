@@ -106,6 +106,172 @@ function checkType(value, expectedType) {
   }
 }
 
+function validateValueAgainstSchema(val, propSchema, label, isTopLevel = false) {
+  if (!isPlainObject(propSchema)) return;
+
+  if (Array.isArray(propSchema.anyOf)) {
+    let lastErr = null;
+    let unknownErr = null;
+    for (const branch of propSchema.anyOf) {
+      try {
+        validateValueAgainstSchema(val, branch, label, false);
+        return;
+      } catch (err) {
+        if (err instanceof HostError && err.errorCode === 'UNKNOWN_ARGUMENT') {
+          unknownErr = err;
+        }
+        lastErr = err;
+      }
+    }
+    throw (
+      unknownErr ??
+      lastErr ??
+      new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" did not match any allowed schema`, {
+        executed: false,
+      })
+    );
+  }
+
+  if (propSchema.const !== undefined && val !== propSchema.const) {
+    throw new HostError(
+      -32602,
+      'INVALID_ARGUMENT',
+      `Argument "${label}" must equal ${JSON.stringify(propSchema.const)}`,
+      { executed: false }
+    );
+  }
+
+  if (propSchema.type !== undefined) {
+    const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type];
+    if (!types.some((t) => checkType(val, t))) {
+      throw new HostError(
+        -32602,
+        'INVALID_ARGUMENT',
+        isTopLevel ? 'Tool args must be a JSON object' : `Argument "${label}" expected type ${types.join('|')}`,
+        { executed: false }
+      );
+    }
+  }
+
+  if (Array.isArray(propSchema.enum) && !propSchema.enum.includes(val)) {
+    throw new HostError(
+      -32602,
+      'INVALID_ARGUMENT',
+      `Argument "${label}" must be one of: ${propSchema.enum.join(', ')}`,
+      { executed: false }
+    );
+  }
+
+  if (typeof val === 'number') {
+    if (typeof propSchema.minimum === 'number' && val < propSchema.minimum) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" must be >= ${propSchema.minimum}`, {
+        executed: false,
+      });
+    }
+    if (typeof propSchema.exclusiveMinimum === 'number' && val <= propSchema.exclusiveMinimum) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" must be > ${propSchema.exclusiveMinimum}`, {
+        executed: false,
+      });
+    }
+    if (typeof propSchema.maximum === 'number' && val > propSchema.maximum) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" must be <= ${propSchema.maximum}`, {
+        executed: false,
+      });
+    }
+    if (typeof propSchema.exclusiveMaximum === 'number' && val >= propSchema.exclusiveMaximum) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" must be < ${propSchema.exclusiveMaximum}`, {
+        executed: false,
+      });
+    }
+  }
+
+  if (typeof val === 'string') {
+    if (typeof propSchema.minLength === 'number' && val.length < propSchema.minLength) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" must have length >= ${propSchema.minLength}`, {
+        executed: false,
+      });
+    }
+    if (typeof propSchema.maxLength === 'number' && val.length > propSchema.maxLength) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" must have length <= ${propSchema.maxLength}`, {
+        executed: false,
+      });
+    }
+    if (typeof propSchema.pattern === 'string' && !new RegExp(propSchema.pattern).test(val)) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" failed pattern ${propSchema.pattern}`, {
+        executed: false,
+      });
+    }
+  }
+
+  if (Array.isArray(val)) {
+    if (typeof propSchema.minItems === 'number' && val.length < propSchema.minItems) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" requires at least ${propSchema.minItems} item(s)`, {
+        executed: false,
+      });
+    }
+    if (typeof propSchema.maxItems === 'number' && val.length > propSchema.maxItems) {
+      throw new HostError(-32602, 'INVALID_ARGUMENT', `Argument "${label}" allows at most ${propSchema.maxItems} item(s)`, {
+        executed: false,
+      });
+    }
+    if (isPlainObject(propSchema.items)) {
+      for (let i = 0; i < val.length; i += 1) {
+        validateValueAgainstSchema(val[i], propSchema.items, `${label}[${i}]`, false);
+      }
+    }
+  }
+
+  if (isPlainObject(val)) {
+    const properties = isPlainObject(propSchema.properties) ? propSchema.properties : {};
+    const patternEntries = isPlainObject(propSchema.patternProperties)
+      ? Object.entries(propSchema.patternProperties).map(([rx, sub]) => [new RegExp(rx), sub])
+      : [];
+    const validKeys = Object.keys(properties);
+
+    if (Array.isArray(propSchema.required)) {
+      for (const reqKey of propSchema.required) {
+        if (!(reqKey in val) || val[reqKey] === undefined) {
+          throw new HostError(
+            -32602,
+            'MISSING_REQUIRED_ARGUMENT',
+            `Missing required argument: ${isTopLevel ? reqKey : `${label}.${reqKey}`}`,
+            { executed: false }
+          );
+        }
+      }
+    }
+
+    if (propSchema.additionalProperties === false) {
+      for (const key of Object.keys(val)) {
+        const matchesNamed = key in properties;
+        const matchesPattern = patternEntries.some(([rx]) => rx.test(key));
+        if (!matchesNamed && !matchesPattern) {
+          const didYouMean = suggestKeys(key, validKeys);
+          throw new HostError(
+            -32602,
+            'UNKNOWN_ARGUMENT',
+            `Unknown argument: ${isTopLevel ? key : `${label}.${key}`}`,
+            { executed: false, didYouMean }
+          );
+        }
+      }
+    }
+
+    for (const [key, keyValue] of Object.entries(val)) {
+      if (keyValue === undefined) continue;
+      const childLabel = isTopLevel ? key : `${label}.${key}`;
+      if (key in properties) {
+        validateValueAgainstSchema(keyValue, properties[key], childLabel, false);
+      }
+      for (const [rx, patSchema] of patternEntries) {
+        if (rx.test(key)) {
+          validateValueAgainstSchema(keyValue, patSchema, childLabel, false);
+        }
+      }
+    }
+  }
+}
+
 export function validateArgsAgainstSchema(args, schema) {
   if (!schema) return;
   if (!isPlainObject(args)) {
@@ -113,112 +279,7 @@ export function validateArgsAgainstSchema(args, schema) {
       executed: false,
     });
   }
-
-  const properties = isPlainObject(schema.properties) ? schema.properties : {};
-  const validKeys = Object.keys(properties);
-
-  if (Array.isArray(schema.required)) {
-    for (const reqKey of schema.required) {
-      if (!(reqKey in args) || args[reqKey] === undefined) {
-        throw new HostError(
-          -32602,
-          'MISSING_REQUIRED_ARGUMENT',
-          `Missing required argument: ${reqKey}`,
-          { executed: false }
-        );
-      }
-    }
-  }
-
-  if (schema.additionalProperties === false) {
-    for (const key of Object.keys(args)) {
-      if (!(key in properties)) {
-        const didYouMean = suggestKeys(key, validKeys);
-        throw new HostError(
-          -32602,
-          'UNKNOWN_ARGUMENT',
-          `Unknown argument: ${key}`,
-          { executed: false, didYouMean }
-        );
-      }
-    }
-  }
-
-  for (const [key, propSchema] of Object.entries(properties)) {
-    if (!(key in args) || args[key] === undefined) continue;
-    const val = args[key];
-    if (!isPlainObject(propSchema)) continue;
-
-    if (propSchema.type !== undefined) {
-      const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type];
-      if (!types.some((t) => checkType(val, t))) {
-        throw new HostError(
-          -32602,
-          'INVALID_ARGUMENT',
-          `Argument "${key}" expected type ${types.join('|')}`,
-          { executed: false }
-        );
-      }
-    }
-
-    if (Array.isArray(propSchema.enum) && !propSchema.enum.includes(val)) {
-      throw new HostError(
-        -32602,
-        'INVALID_ARGUMENT',
-        `Argument "${key}" must be one of: ${propSchema.enum.join(', ')}`,
-        { executed: false }
-      );
-    }
-
-    if (typeof val === 'number') {
-      if (typeof propSchema.minimum === 'number' && val < propSchema.minimum) {
-        throw new HostError(
-          -32602,
-          'INVALID_ARGUMENT',
-          `Argument "${key}" must be >= ${propSchema.minimum}`,
-          { executed: false }
-        );
-      }
-      if (typeof propSchema.exclusiveMinimum === 'number' && val <= propSchema.exclusiveMinimum) {
-        throw new HostError(
-          -32602,
-          'INVALID_ARGUMENT',
-          `Argument "${key}" must be > ${propSchema.exclusiveMinimum}`,
-          { executed: false }
-        );
-      }
-      if (typeof propSchema.maximum === 'number' && val > propSchema.maximum) {
-        throw new HostError(
-          -32602,
-          'INVALID_ARGUMENT',
-          `Argument "${key}" must be <= ${propSchema.maximum}`,
-          { executed: false }
-        );
-      }
-    }
-
-    if (typeof val === 'string' && typeof propSchema.minLength === 'number' && val.length < propSchema.minLength) {
-      throw new HostError(
-        -32602,
-        'INVALID_ARGUMENT',
-        `Argument "${key}" must have length >= ${propSchema.minLength}`,
-        { executed: false }
-      );
-    }
-
-    if (Array.isArray(val) && propSchema.items) {
-      for (let i = 0; i < val.length; i += 1) {
-        if (propSchema.items.type && !checkType(val[i], propSchema.items.type)) {
-          throw new HostError(
-            -32602,
-            'INVALID_ARGUMENT',
-            `Argument "${key}[${i}]" expected type ${propSchema.items.type}`,
-            { executed: false }
-          );
-        }
-      }
-    }
-  }
+  validateValueAgainstSchema(args, { ...schema, type: schema.type ?? 'object' }, '<root>', true);
 }
 
 function isPathInside(canonicalRoot, canonicalTarget) {
@@ -878,9 +939,9 @@ function normalizeAdapterExports(mod, adapterName) {
           toolMap.set(name, {
             name,
             adapter: adapterName,
-            description: '',
-            inputSchema: null,
-            timeoutMs: null,
+            description: typeof entry.description === 'string' ? entry.description : '',
+            inputSchema: isPlainObject(entry.inputSchema) ? entry.inputSchema : null,
+            timeoutMs: typeof entry.timeoutMs === 'number' ? entry.timeoutMs : null,
             handler: entry,
           });
         } else if (isPlainObject(entry) && typeof entry.handler === 'function') {
@@ -921,9 +982,9 @@ function normalizeAdapterExports(mod, adapterName) {
       toolMap.set(key, {
         name: key,
         adapter: adapterName,
-        description: '',
-        inputSchema: null,
-        timeoutMs: null,
+        description: typeof val.description === 'string' ? val.description : '',
+        inputSchema: isPlainObject(val.inputSchema) ? val.inputSchema : null,
+        timeoutMs: typeof val.timeoutMs === 'number' ? val.timeoutMs : null,
         handler: val,
       });
     }

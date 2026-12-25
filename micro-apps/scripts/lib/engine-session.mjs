@@ -3,7 +3,7 @@
  * for the tests and to check the apps against the real engines.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +25,32 @@ function launch(app, pack, workspace) {
 export function engineIsBuilt(app) {
   const pack = readPack(app);
   return existsSync(launch(app, pack, '').script);
+}
+
+export function resolveSafeSessionFile(workspace, name) {
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw new Error('Session file name must be a non-empty relative path');
+  }
+  if (name.includes('\\') || /[\x00-\x1f\x7f]/.test(name) || path.isAbsolute(name)) {
+    throw new Error(`Invalid session file path "${name}"`);
+  }
+  if (name.split('/').includes('..')) {
+    throw new Error(`Session file path escapes workspace: "${name}"`);
+  }
+  const realRoot = realpathSync(path.resolve(workspace));
+  const candidate = path.resolve(realRoot, name);
+  const rel = path.relative(realRoot, candidate);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Session file path escapes workspace: "${name}"`);
+  }
+  let cur = realRoot;
+  for (const part of rel.split(path.sep)) {
+    cur = path.join(cur, part);
+    if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) {
+      throw new Error(`Refusing symlink in session workspace path: "${name}"`);
+    }
+  }
+  return candidate;
 }
 
 export async function openEngine(app, workspace) {
@@ -75,9 +101,12 @@ export async function openEngine(app, workspace) {
   return {
     engine: { app, version, via: mcp ? 'shipped MCP server' : 'shipped worker' },
     async writeFile(name, content) {
-      const file = path.join(workspace, name);
+      const file = resolveSafeSessionFile(workspace, name);
       mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, content);
+      if (lstatSync(path.dirname(file)).isSymbolicLink()) {
+        throw new Error(`Refusing symlink directory in session workspace: "${name}"`);
+      }
+      writeFileSync(file, content, { mode: 0o600 });
     },
     async call(capability, callArgs) {
       const cap = pack.capabilities.find((c) => c.id === capability);

@@ -1,4 +1,4 @@
-import { parseCsv, toCsv, type PlateDocument, type PlateWell } from '@openscienceinfra/plate-kit';
+import { parseCsv, parseWell, toCsv, type PlateDocument, type PlateFormat, type PlateWell } from '@openscienceinfra/plate-kit';
 import {
   AppError, bound, cvPercent, finiteOrNull, invalid, list, meanOf, measured, overallQc, readPath, record, refused,
   resultsFor, sha256Hex, type EnginePlan, type QcCheck, type Quantity,
@@ -30,6 +30,30 @@ const positive = (value: number, name: string) => {
   return value;
 };
 
+function validateVaultPath(raw: string, label: string, requireStatsPrefix: boolean): string {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    invalid(`${label} must be a non-empty relative path`);
+  }
+  if (raw.includes('\\') || /[\u0000-\u001f\u007f]/.test(raw)) {
+    invalid(`${label} may not contain backslashes or control characters`);
+  }
+  if (raw.startsWith('/') || raw.startsWith('~/') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(raw)) {
+    invalid(`${label} must be relative to the workspace`);
+  }
+  const segments = raw.split('/');
+  if (segments.some((seg) => seg === '..')) {
+    invalid(`${label} may not contain .. traversal segments`);
+  }
+  const clean = segments.filter((seg) => seg.length > 0 && seg !== '.').join('/');
+  if (!clean || clean.startsWith('../') || clean.startsWith('/')) {
+    invalid(`${label} escapes the workspace`);
+  }
+  if (requireStatsPrefix && (!clean.startsWith('Stats/') || clean === 'Stats')) {
+    invalid(`${label} must stay below Stats/`);
+  }
+  return clean;
+}
+
 /** The skill splits names at commas and ranges, so the wells go in one by one. */
 function layout(input: QpcrInput): Record<string, unknown> {
   const { plate } = input;
@@ -43,6 +67,8 @@ function layout(input: QpcrInput): Record<string, unknown> {
   const standards = [...byGroup('standard').values()];
   const unit = standards[0]?.[0]!.concentrationUnit;
   if (standards.length < 3) invalid('The standard curve needs at least 3 levels');
+  const distinctStandardConcs = new Set(standards.map((wells) => wells[0]!.concentration));
+  if (distinctStandardConcs.size < 3) invalid('The standard curve needs at least 3 distinct concentrations');
   if (unit !== COPIES) invalid(`Give the standards in ${COPIES}; this plate uses ${unit}`);
   const samples = byGroup('sample');
   if (samples.size === 0) invalid('The plate has no sample wells');
@@ -83,11 +109,13 @@ function layout(input: QpcrInput): Record<string, unknown> {
 }
 
 export function prepareQpcr(input: QpcrInput): PreparedQpcr {
+  const cleanOutDir = validateVaultPath(input.outDir, 'outDir', true);
+  const cleanExportPath = validateVaultPath(input.exportPath, 'exportPath', false);
   // JSON is valid YAML, and it keeps names such as NO or 1E5 as text.
   const config = `${JSON.stringify(layout(input), null, 2)}\n`;
-  const folder = `${input.outDir}/${sha256Hex(config).slice(0, 12)}`;
+  const folder = `${cleanOutDir}/${sha256Hex(config).slice(0, 12)}`;
   return {
-    input,
+    input: { ...input, outDir: cleanOutDir, exportPath: cleanExportPath },
     plan: {
       schemaVersion: 'osi-engine-plan.v1',
       app: 'qpcr-abs-quant',
@@ -97,7 +125,7 @@ export function prepareQpcr(input: QpcrInput): PreparedQpcr {
       steps: [{
         id: 'quantify',
         capability: 'lab-skills.qpcr_quant',
-        args: { config: `${folder}/qpcr.yaml`, export: input.exportPath, outdir: `${folder}/engine`, no_plots: false },
+        args: { config: `${folder}/qpcr.yaml`, export: cleanExportPath, outdir: `${folder}/engine`, no_plots: false },
       }],
     },
   };
@@ -132,12 +160,26 @@ export interface QpcrReport {
 const COPIES_UNIT = 'copies';
 const MELT: MeltStatus[] = ['pass', 'fail', 'missing_evidence', 'import_error', 'not_evaluated'];
 
-function wellTable(csv: string): Map<string, Record<string, string>> {
+function wellTable(csv: string, format: PlateFormat): Map<string, Record<string, string>> {
   const [head = [], ...rows] = parseCsv(csv);
   for (const name of ['well', 'Ct', 'Tm', 'copies', 'melt_status']) {
     if (!head.includes(name)) throw new AppError('COUNT_MISMATCH', `wells.csv has no ${name} column`);
   }
-  return new Map(rows.map((r) => [r[head.indexOf('well')]!, Object.fromEntries(head.map((h, i) => [h, r[i] ?? '']))]));
+  const wellIdx = head.indexOf('well');
+  const out = new Map<string, Record<string, string>>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i]!;
+    const rawWell = r[wellIdx] ?? '';
+    const parsed = parseWell(rawWell, format);
+    if (!parsed) {
+      throw new AppError('COUNT_MISMATCH', `wells.csv row ${i + 2} has an invalid ${format}-well coordinate "${rawWell}"`);
+    }
+    if (out.has(parsed.well)) {
+      throw new AppError('COUNT_MISMATCH', `wells.csv contains duplicate entries for well ${parsed.well}`);
+    }
+    out.set(parsed.well, Object.fromEntries(head.map((h, idx) => [h, r[idx] ?? ''])));
+  }
+  return out;
 }
 const cell = (text: string | undefined) => (text === undefined || text.trim() === '' ? null : finiteOrNull(Number(text)));
 
@@ -152,7 +194,8 @@ function engineMetric(summary: Record<string, unknown>, metric: string, sample: 
     return refused(unit, ...(Array.isArray(found.missing) && found.missing.length > 0 ? found.missing.map(String) : ['a value from the engine']));
   }
   if (found.status !== 'bound') return measured(value, unit);
-  const op = String(found.boundOp);
+  const rawOp = found.boundOp ?? found.bound;
+  const op = typeof rawOp === 'string' ? rawOp : '';
   if (op.startsWith('>')) return bound('>=', value, unit);
   return op.startsWith('<') ? bound('<=', value, unit) : refused(unit, 'a limit with a direction');
 }
@@ -164,18 +207,22 @@ export function finishQpcr(prepared: PreparedQpcr, input: unknown, wellsCsv: str
   const summary = record(readPath(results.quantify, 'summary'), 'The engine summary');
   const fit = record(summary.standard_curve, 'The standard curve');
   const number = (key: string) => finiteOrNull(fit[key]) ?? invalid(`The standard curve has no ${key}`);
+  const slope = number('slope');
+  if (!(slope < 0)) invalid('The standard curve slope must be negative');
   const [low, high] = list(fit.range_copies, 'The standard range', 2).map((v) => finiteOrNull(v) ?? invalid('The standard range is not a number')) as [number, number];
+  if (!(low > 0 && high > low)) invalid('The standard curve range must satisfy 0 < low < high');
   const efficiencyPercent = number('efficiency') * 100;
 
-  const table = wellTable(wellsCsv);
+  const table = wellTable(wellsCsv, plate.format);
   const wells = plate.wells.filter((w) => w.role === 'sample').map((w): QpcrWell => {
     const row = table.get(w.well);
     if (!row) throw new AppError('COUNT_MISMATCH', `The export has no result for ${w.well}`);
     const status = MELT.includes(row.melt_status as MeltStatus) ? (row.melt_status as MeltStatus) : 'import_error';
     const [ct, copies] = [cell(row.Ct), cell(row.copies)];
     let q: Quantity;
-    if (ct === null || copies === null) q = bound('<=', low, COPIES_UNIT); // No amplification: at most the lowest standard.
+    if (ct === null) q = bound('<=', low, COPIES_UNIT); // No amplification: at most the lowest standard.
     else if (status === 'fail') q = refused(COPIES_UNIT, 'a melt peak at the product Tm');
+    else if (copies === null || !(copies >= 0)) q = refused(COPIES_UNIT, 'a finite copy number from the standard curve');
     else if (copies > high) q = bound('>=', high, COPIES_UNIT);
     else if (copies < low) q = bound('<=', low, COPIES_UNIT);
     else q = measured(copies, COPIES_UNIT);
@@ -238,7 +285,7 @@ export function finishQpcr(prepared: PreparedQpcr, input: unknown, wellsCsv: str
   return {
     schemaVersion: 'qpcr-abs-quant.report.v1',
     engine,
-    curve: { slope: number('slope'), intercept: number('intercept'), r2: number('r2'), efficiencyPercent, wells: number('n'), rangeCopies: [low, high] },
+    curve: { slope, intercept: number('intercept'), r2: number('r2'), efficiencyPercent, wells: number('n'), rangeCopies: [low, high] },
     wells,
     groups,
     beads,

@@ -2,6 +2,8 @@ import { canonicalJson } from '@openscienceinfra/plate-kit';
 import { AppError, invalid } from './errors.ts';
 import { sha256Hex } from './hash.ts';
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** One call to a capability that a studio pack really ships, for example `sigcurve.fit_curve`. */
 export interface EngineStep {
   id: string;
@@ -44,6 +46,7 @@ export function planSha256(plan: EnginePlan): string {
 
 export function readPath(value: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((at, key) => {
+    if (FORBIDDEN_KEYS.has(key)) invalid(`Forbidden property key "${key}" in result path`);
     if (typeof at !== 'object' || at === null || !Object.hasOwn(at, key)) {
       throw new AppError('COUNT_MISMATCH', `The engine result has no ${path}`);
     }
@@ -57,9 +60,23 @@ export async function runPlan(plan: EnginePlan, port: EnginePort): Promise<Engin
   for (const file of plan.files) await port.writeFile(file.path, file.content);
   const results: Record<string, unknown> = {};
   for (const step of plan.steps) {
-    const args = { ...step.args };
-    for (const [name, from] of Object.entries(step.bind ?? {})) args[name] = readPath(results, from);
-    results[step.id] = await port.call(step.capability, args);
+    if (FORBIDDEN_KEYS.has(step.id)) invalid(`Forbidden step id "${step.id}"`);
+    const args: Record<string, unknown> = { ...step.args };
+    for (const [name, from] of Object.entries(step.bind ?? {})) {
+      if (FORBIDDEN_KEYS.has(name)) invalid(`Forbidden bind argument key "${name}"`);
+      Object.defineProperty(args, name, {
+        value: readPath(results, from),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    Object.defineProperty(results, step.id, {
+      value: await port.call(step.capability, args),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return { schemaVersion: 'osi-engine-results.v1', planSha256: planSha256(plan), engine: port.engine, results };
 }
@@ -67,7 +84,15 @@ export async function runPlan(plan: EnginePlan, port: EnginePort): Promise<Engin
 /** Results are only used with the plan they were made for. */
 export function resultsFor(plan: EnginePlan, input: unknown): EngineResults {
   const r = input as Partial<EngineResults> | null;
-  if (typeof r !== 'object' || r === null || r.schemaVersion !== 'osi-engine-results.v1' || typeof r.results !== 'object') {
+  if (
+    typeof r !== 'object' ||
+    r === null ||
+    Array.isArray(r) ||
+    r.schemaVersion !== 'osi-engine-results.v1' ||
+    typeof r.results !== 'object' ||
+    r.results === null ||
+    Array.isArray(r.results)
+  ) {
     invalid('This is not an osi-engine-results.v1 file');
   }
   if (r.planSha256 !== planSha256(plan)) {
@@ -75,7 +100,7 @@ export function resultsFor(plan: EnginePlan, input: unknown): EngineResults {
   }
   if (r.engine?.app !== plan.engine) invalid(`These results come from ${r.engine?.app}, not ${plan.engine}`);
   for (const step of plan.steps) {
-    if (!Object.hasOwn(r.results!, step.id)) throw new AppError('COUNT_MISMATCH', `The result of step ${step.id} is missing`);
+    if (!Object.hasOwn(r.results, step.id)) throw new AppError('COUNT_MISMATCH', `The result of step ${step.id} is missing`);
   }
   return r as EngineResults;
 }

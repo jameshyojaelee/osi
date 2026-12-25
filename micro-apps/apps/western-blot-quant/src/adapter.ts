@@ -31,7 +31,20 @@ export interface BlotInput {
 }
 
 function check(input: BlotInput): BlotLane[] {
+  if (
+    typeof input.imagePath !== 'string' ||
+    input.imagePath.trim().length === 0 ||
+    input.imagePath.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(input.imagePath) ||
+    input.imagePath.startsWith('/') ||
+    input.imagePath.startsWith('~/') ||
+    /^[A-Za-z][A-Za-z0-9+.-]*:/.test(input.imagePath) ||
+    input.imagePath.split('/').includes('..')
+  ) {
+    invalid('imagePath must be a non-empty relative path inside the workspace');
+  }
   if (!Number.isInteger(input.laneCount) || input.laneCount < 1 || input.laneCount > 24) invalid('A blot has 1 to 24 lanes');
+  if (!Array.isArray(input.lanes)) invalid('lanes must be an array');
   const seen = new Set<number>();
   for (const lane of input.lanes) {
     if (!Number.isInteger(lane.laneIndex) || lane.laneIndex < 1 || lane.laneIndex > input.laneCount) invalid(`There is no lane ${lane.laneIndex}`);
@@ -39,11 +52,22 @@ function check(input: BlotInput): BlotLane[] {
     seen.add(lane.laneIndex);
     if (lane.use !== 'sample') continue;
     if (!lane.unitId || !ID_PATTERN.test(lane.unitId)) invalid(`Lane ${lane.laneIndex} needs a unitId: the animal, donor or culture it came from`);
-    if (!lane.condition) invalid(`Lane ${lane.laneIndex} needs a condition`);
+    if (!lane.condition || !lane.condition.trim()) invalid(`Lane ${lane.laneIndex} needs a condition`);
   }
   if (seen.size !== input.laneCount) invalid('Describe every lane; use skip for a lane you do not want');
-  for (const [name, { fromPx, toPx }] of [['target', input.target.window], ['normalizer', input.normalizer.window]] as const) {
-    if (!(fromPx >= 0 && toPx > fromPx)) invalid(`The ${name} window needs a start above its end, counted from the top`);
+  if (!input.target || !Number.isInteger(input.target.channelIndex) || input.target.channelIndex < 0) {
+    invalid('The target channelIndex must be a non-negative integer');
+  }
+  if (!input.normalizer || !Number.isInteger(input.normalizer.channelIndex) || input.normalizer.channelIndex < 0) {
+    invalid('The normalizer channelIndex must be a non-negative integer');
+  }
+  if (input.normalizer.method !== 'housekeeping' && input.normalizer.method !== 'total_protein') {
+    invalid('The normalizer method must be housekeeping or total_protein');
+  }
+  for (const [name, win] of [['target', input.target.window], ['normalizer', input.normalizer.window]] as const) {
+    if (!win || !Number.isFinite(win.fromPx) || !Number.isFinite(win.toPx) || !(win.fromPx >= 0 && win.toPx > win.fromPx)) {
+      invalid(`The ${name} window needs finite bounds with 0 <= fromPx < toPx`);
+    }
   }
   const samples = input.lanes.filter((l) => l.use === 'sample').sort((a, b) => a.laneIndex - b.laneIndex);
   if (!samples.some((l) => l.laneIndex === input.referenceLane)) invalid('The reference lane must be a sample lane');
@@ -242,7 +266,8 @@ export function finishBlot(input: BlotInput, prepared: PreparedNormalization, no
   }
 
   const units = new Map<string, { ids: Set<string>; lanes: number }>();
-  for (const { lane } of rows) {
+  for (const { lane, ratio } of rows) {
+    if (ratio.status === 'refused') continue;
     const entry = units.get(lane.condition!) ?? { ids: new Set<string>(), lanes: 0 };
     entry.ids.add(lane.unitId!);
     entry.lanes += 1;

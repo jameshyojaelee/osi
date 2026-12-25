@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
-import { assignStandards, assignWells, createPlate, plateToJson } from '@openscienceinfra/plate-kit';
+import { assignStandards, assignWells, canonicalJson, createPlate, plateToJson } from '@openscienceinfra/plate-kit';
 import { sha256Hex } from '@openscienceinfra/app-kit';
 import type { WorkerContext } from '@openscienceinfra/app-kit/worker';
 import { buildPlateHandoff, exportPlateDesign, summarizePlate } from '../src/adapter.ts';
@@ -107,8 +107,12 @@ describe('plate-layout-designer', () => {
 
       const hRes = tools.export_handoff({ platePath: 'plate.json', toApp: 'elisalab', outDir: 'Stats/plate/handoff1' }, ctx);
       expect(hRes.qc).toBe('pass');
-      const env = JSON.parse(readFileSync(path.join(dir, 'Stats/plate/handoff1/envelope.json'), 'utf8'));
+      const envRaw = readFileSync(path.join(dir, 'Stats/plate/handoff1/envelope.json'), 'utf8');
+      const env = JSON.parse(envRaw);
       expect(validateHandoff(env)).toBe(true);
+      expect(envRaw).toBe(canonicalJson(env));
+      const payloadRaw = readFileSync(path.join(dir, 'Stats/plate/handoff1/payload', env.fileName), 'utf8');
+      expect(sha256Hex(payloadRaw)).toBe(env.rawSha256);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

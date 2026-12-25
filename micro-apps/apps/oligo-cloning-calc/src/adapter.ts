@@ -25,7 +25,18 @@ import {
 } from '@openscienceinfra/app-kit';
 
 /** All thermodynamic, molarity, resuspension, dilution, and assembly math belongs to pStash. */
+declare const __PSTASH_VERSION__: string | undefined;
+
 export type PolymeraseChoice = 'q5' | 'phusion' | 'taq' | 'basic';
+const POLYMERASES: ReadonlySet<string> = new Set(['q5', 'phusion', 'taq', 'basic']);
+
+function linkedPstashEngine(): { app: 'pstash'; version: string | null; via: string } {
+  return {
+    app: 'pstash',
+    version: typeof __PSTASH_VERSION__ === 'string' ? __PSTASH_VERSION__ : null,
+    via: 'linked bio-core module',
+  };
+}
 
 export interface PrimerThermoInput {
   sequence: string;
@@ -64,6 +75,7 @@ function checkNonNegative(value: number | undefined, label: string): number | un
 
 /** Build a pStash engine plan delegating primer thermodynamics to `pstash.oligo_thermodynamics`. */
 export function preparePrimerThermo(input: PrimerThermoInput): PreparedPrimerThermo {
+  if (!POLYMERASES.has(input.polymerase)) invalid(`Unsupported polymerase "${String(input.polymerase)}"`);
   const normalizedForward = checkSequence(input.sequence, 'Forward sequence');
   const normalizedReverse =
     input.pairSequence && input.pairSequence.trim().length > 0
@@ -155,9 +167,16 @@ export function finishPrimerThermo(prepared: PreparedPrimerThermo, input: unknow
     ? measured(finiteOrNull(raw.tmDiff), '°C', 'primer Tm difference from pStash')
     : refused('°C', 'a reverse primer sequence');
 
-  const hasGcClamp = Boolean(raw.hasGcClamp);
-  const maxHomopolymer = finiteOrNull(raw.maxHomopolymer) ?? 0;
+  const hasGcClampKnown = typeof raw.hasGcClamp === 'boolean';
+  const hasGcClamp = hasGcClampKnown ? (raw.hasGcClamp as boolean) : false;
+  const rawMaxHomopolymer = finiteOrNull(raw.maxHomopolymer);
+  const maxHomopolymerKnown = rawMaxHomopolymer !== null && rawMaxHomopolymer >= 0;
+  const maxHomopolymer = maxHomopolymerKnown ? rawMaxHomopolymer : 0;
   const checks: QcCheck[] = [];
+
+  if (tm.status !== 'measured') {
+    checks.push({ id: 'tm', status: 'refused', detail: 'Primer Tm was not returned by pStash' });
+  }
 
   if (gcPercent.status === 'measured') {
     const ok = gcPercent.value >= 40 && gcPercent.value <= 60;
@@ -170,23 +189,45 @@ export function finishPrimerThermo(prepared: PreparedPrimerThermo, input: unknow
     checks.push({ id: 'gc_content', status: 'refused', detail: 'GC content was not returned by pStash' });
   }
 
-  checks.push({
-    id: 'gc_clamp',
-    status: hasGcClamp ? 'pass' : 'flagged',
-    detail: hasGcClamp ? '3′ end has a balanced GC clamp' : '3′ end lacks a balanced 1–2 G/C clamp',
-  });
+  if (hasGcClampKnown) {
+    checks.push({
+      id: 'gc_clamp',
+      status: hasGcClamp ? 'pass' : 'flagged',
+      detail: hasGcClamp ? '3′ end has a balanced GC clamp' : '3′ end lacks a balanced 1–2 G/C clamp',
+    });
+  } else {
+    checks.push({
+      id: 'gc_clamp',
+      status: 'missing_evidence',
+      detail: '3′ GC clamp assessment was not returned by pStash',
+    });
+  }
 
-  checks.push({
-    id: 'homopolymer',
-    status: maxHomopolymer <= 4 ? 'pass' : 'flagged',
-    detail: `Longest homopolymer run is ${maxHomopolymer} nt (limit 4 nt)`,
-  });
+  if (maxHomopolymerKnown) {
+    checks.push({
+      id: 'homopolymer',
+      status: maxHomopolymer <= 4 ? 'pass' : 'flagged',
+      detail: `Longest homopolymer run is ${maxHomopolymer} nt (limit 4 nt)`,
+    });
+  } else {
+    checks.push({
+      id: 'homopolymer',
+      status: 'missing_evidence',
+      detail: 'Homopolymer run length was not returned by pStash',
+    });
+  }
 
   if (hairpinDg.status === 'measured') {
     checks.push({
       id: 'hairpin',
       status: hairpinDg.value > -6 ? 'pass' : 'flagged',
       detail: `Hairpin ΔG is ${hairpinDg.value.toFixed(2)} kcal/mol (flag below -6 kcal/mol)`,
+    });
+  } else {
+    checks.push({
+      id: 'hairpin',
+      status: 'missing_evidence',
+      detail: 'Hairpin ΔG was not returned by pStash',
     });
   }
 
@@ -195,6 +236,12 @@ export function finishPrimerThermo(prepared: PreparedPrimerThermo, input: unknow
       id: 'homodimer',
       status: homodimerDg.value > -6 ? 'pass' : 'flagged',
       detail: `Self-dimer ΔG is ${homodimerDg.value.toFixed(2)} kcal/mol (flag below -6 kcal/mol)`,
+    });
+  } else {
+    checks.push({
+      id: 'homodimer',
+      status: 'missing_evidence',
+      detail: 'Self-dimer ΔG was not returned by pStash',
     });
   }
 
@@ -205,12 +252,31 @@ export function finishPrimerThermo(prepared: PreparedPrimerThermo, input: unknow
         status: tmDiff.value <= 3 ? 'pass' : 'flagged',
         detail: `Primer pair ΔTm is ${tmDiff.value.toFixed(1)} °C (target ≤ 3 °C)`,
       });
+    } else {
+      checks.push({
+        id: 'tm_match',
+        status: 'missing_evidence',
+        detail: 'Primer pair ΔTm was not returned by pStash',
+      });
     }
     if (heterodimerDg.status === 'measured') {
       checks.push({
         id: 'heterodimer',
         status: heterodimerDg.value > -6 ? 'pass' : 'flagged',
         detail: `Heterodimer ΔG is ${heterodimerDg.value.toFixed(2)} kcal/mol (flag below -6 kcal/mol)`,
+      });
+    } else {
+      checks.push({
+        id: 'heterodimer',
+        status: 'missing_evidence',
+        detail: 'Heterodimer ΔG was not returned by pStash',
+      });
+    }
+    if (recommendedTa.status !== 'measured') {
+      checks.push({
+        id: 'pair_ta',
+        status: 'missing_evidence',
+        detail: 'Recommended pair annealing temperature was not returned by pStash',
       });
     }
   } else {
@@ -250,7 +316,7 @@ export function finishPrimerThermo(prepared: PreparedPrimerThermo, input: unknow
 
 export interface MolarityReport {
   schemaVersion: 'oligo-cloning-calc.molarity.v1';
-  engine: { app: 'pstash'; via: string };
+  engine: { app: 'pstash'; version: string | null; via: string };
   result: NucleicAcidConversionResult;
   ngPerUl: Quantity;
   nM: Quantity;
@@ -267,6 +333,12 @@ export function computeMolarity(params: {
   value: number;
   unit: 'ng_per_ul' | 'nM';
 }): MolarityReport {
+  if (params.molecule !== 'dsDNA' && params.molecule !== 'ssDNA' && params.molecule !== 'RNA') {
+    invalid('Molecule must be dsDNA, ssDNA, or RNA');
+  }
+  if (params.unit !== 'ng_per_ul' && params.unit !== 'nM') {
+    invalid('Unit must be ng_per_ul or nM');
+  }
   if (!(Number.isFinite(params.lengthNt) && params.lengthNt > 0)) invalid('Length must be above 0 nt/bp');
   if (!(Number.isFinite(params.value) && params.value > 0)) invalid('Concentration must be above 0');
   const result = convertNucleicAcidUnits(params);
@@ -279,7 +351,7 @@ export function computeMolarity(params: {
   ];
   return {
     schemaVersion: 'oligo-cloning-calc.molarity.v1',
-    engine: { app: 'pstash', via: 'linked bio-core module' },
+    engine: linkedPstashEngine(),
     result,
     ngPerUl: measured(result.ngPerUl, 'ng/µL'),
     nM: measured(result.nM, 'nM'),
@@ -292,7 +364,7 @@ export function computeMolarity(params: {
 
 export interface DilutionPlanReport {
   schemaVersion: 'oligo-cloning-calc.dilution.v1';
-  engine: { app: 'pstash'; via: string };
+  engine: { app: 'pstash'; version: string | null; via: string };
   resuspension: OligoResuspensionResult | null;
   serialSteps: SerialDilutionStep[];
   checks: QcCheck[];
@@ -310,10 +382,14 @@ export function planDilutions(params: {
   if (params.resuspension) {
     const r = params.resuspension;
     if (!(Number.isFinite(r.yieldNmol) && r.yieldNmol > 0)) invalid('Oligo yield (nmol) must be above 0');
+    if (!(Number.isFinite(r.targetStockUm) && r.targetStockUm > 0)) invalid('Target stock concentration (µM) must be above 0');
+    if (!(Number.isFinite(r.workingStockUm) && r.workingStockUm >= 0)) invalid('Working stock concentration (µM) must be a finite non-negative number');
+    if (r.workingStockUm > r.targetStockUm) invalid('Working stock concentration cannot exceed target stock concentration');
+    if (!(Number.isFinite(r.workingTotalUl) && r.workingTotalUl > 0)) invalid('Working aliquot total volume (µL) must be above 0');
     resuspension = calculateOligoResuspension(r.yieldNmol, r.targetStockUm, r.workingStockUm, r.workingTotalUl);
     checks.push({
       id: 'resuspension_pipetting',
-      status: resuspension.workingStockTransferUl >= 0.5 ? 'pass' : 'flagged',
+      status: r.workingStockUm === 0 || resuspension.workingStockTransferUl >= 0.5 ? 'pass' : 'flagged',
       detail: `Working aliquot transfer is ${resuspension.workingStockTransferUl} µL (flag below 0.5 µL)`,
     });
   }
@@ -323,6 +399,7 @@ export function planDilutions(params: {
     const s = params.serial;
     if (!(Number.isFinite(s.startConcentration) && s.startConcentration > 0)) invalid('Start concentration must be above 0');
     if (!(Number.isFinite(s.dilutionFactor) && s.dilutionFactor > 1)) invalid('Dilution factor must be above 1');
+    if (!Number.isInteger(s.steps) || s.steps < 2 || s.steps > 64) invalid('Serial dilution steps must be an integer from 2 to 64');
     if (!(Number.isFinite(s.finalVolumePerStepUl) && s.finalVolumePerStepUl > 0)) invalid('Final volume per step must be above 0');
     serialSteps = calculateSerialDilution(s);
     const minTransfer = Math.min(...serialSteps.slice(1).map((step) => step.transferFromPrevUl));
@@ -335,7 +412,7 @@ export function planDilutions(params: {
 
   return {
     schemaVersion: 'oligo-cloning-calc.dilution.v1',
-    engine: { app: 'pstash', via: 'linked bio-core module' },
+    engine: linkedPstashEngine(),
     resuspension,
     serialSteps,
     checks,
@@ -345,7 +422,7 @@ export function planDilutions(params: {
 
 export interface AssemblyReport {
   schemaVersion: 'oligo-cloning-calc.assembly.v1';
-  engine: { app: 'pstash'; via: string };
+  engine: { app: 'pstash'; version: string | null; via: string };
   result: CloningMixResult;
   vectorPmol: Quantity;
   totalDnaPmol: Quantity;
@@ -356,20 +433,74 @@ export interface AssemblyReport {
 
 /** Delegates Gibson / Golden Gate / Ligation molar stoichiometry directly to pStash bio-core. */
 export function computeAssembly(input: CloningMixInput): AssemblyReport {
-  if (input.inserts.length === 0) invalid('Provide at least one insert fragment');
+  if (input.method !== 'gibson' && input.method !== 'golden_gate' && input.method !== 'ligation') {
+    invalid('Assembly method must be gibson, golden_gate, or ligation');
+  }
+  if (typeof input.vectorName !== 'string' || input.vectorName.trim().length === 0) {
+    invalid('Vector name must be non-empty');
+  }
+  if (!(Number.isFinite(input.vectorLengthBp) && input.vectorLengthBp > 0)) {
+    invalid('Vector length (bp) must be above 0');
+  }
+  if (!(Number.isFinite(input.vectorMassNg) && input.vectorMassNg > 0)) {
+    invalid('Vector mass (ng) must be above 0');
+  }
+  if (!(Number.isFinite(input.vectorConcentrationNgUl) && input.vectorConcentrationNgUl > 0)) {
+    invalid('Vector concentration (ng/µL) must be above 0');
+  }
+  if (input.totalReactionVolumeUl !== undefined && !(Number.isFinite(input.totalReactionVolumeUl) && input.totalReactionVolumeUl > 0)) {
+    invalid('Total reaction volume (µL) must be above 0');
+  }
+  if (input.reactionCount !== undefined && (!Number.isInteger(input.reactionCount) || input.reactionCount < 1)) {
+    invalid('Reaction count must be an integer of at least 1');
+  }
+  if (!Array.isArray(input.inserts) || input.inserts.length === 0) {
+    invalid('Provide at least one insert fragment');
+  }
+  for (let i = 0; i < input.inserts.length; i += 1) {
+    const ins = input.inserts[i]!;
+    if (typeof ins.name !== 'string' || ins.name.trim().length === 0) invalid(`Insert ${i + 1} needs a non-empty name`);
+    if (!(Number.isFinite(ins.lengthBp) && ins.lengthBp > 0)) invalid(`Insert ${ins.name} length (bp) must be above 0`);
+    if (!(Number.isFinite(ins.concentrationNgUl) && ins.concentrationNgUl > 0)) invalid(`Insert ${ins.name} concentration (ng/µL) must be above 0`);
+    if (!(Number.isFinite(ins.molarRatio) && ins.molarRatio > 0)) invalid(`Insert ${ins.name} molar ratio must be above 0`);
+  }
+
   const result = calculateCloningMix(input);
+  const nonWaterVolume = result.lines
+    .filter((l) => !/^nuclease-free water$|^water$/i.test(l.reagent.trim()))
+    .reduce((sum, l) => sum + (Number.isFinite(l.volumePerRxnUl) ? l.volumePerRxnUl : 0), 0);
+  const targetVolume = input.totalReactionVolumeUl ?? 20;
+  const volumeOverflow =
+    (Number.isFinite(targetVolume) && nonWaterVolume > targetVolume + 1e-6) ||
+    result.warnings.some((w) => /exceed.*reaction volume/i.test(w));
+
   const checks: QcCheck[] =
-    result.warnings.length === 0
+    result.warnings.length === 0 && !volumeOverflow
       ? [{ id: 'assembly_stoichiometry', status: 'pass', detail: 'All DNA masses, molar ratios, and pipetting volumes are within target limits' }]
-      : result.warnings.map((w, i) => ({ id: `assembly_warning_${i + 1}`, status: 'flagged' as const, detail: w }));
+      : result.warnings.map((w, i) => ({
+          id: `assembly_warning_${i + 1}`,
+          status: /exceed.*reaction volume/i.test(w) ? ('refused' as const) : ('flagged' as const),
+          detail: w,
+        }));
+  if (volumeOverflow && !checks.some((c) => c.status === 'refused')) {
+    checks.push({
+      id: 'reaction_volume_overflow',
+      status: 'refused',
+      detail: `DNA and master-mix volumes (${nonWaterVolume.toFixed(2)} µL) exceed total reaction volume (${targetVolume} µL)`,
+    });
+  }
+
+  const waterPerRxnUl = volumeOverflow
+    ? refused('µL', 'reagent volumes within totalReactionVolumeUl')
+    : measured(result.waterPerRxnUl, 'µL');
 
   return {
     schemaVersion: 'oligo-cloning-calc.assembly.v1',
-    engine: { app: 'pstash', via: 'linked bio-core module' },
+    engine: linkedPstashEngine(),
     result,
     vectorPmol: measured(result.vectorPmol, 'pmol'),
     totalDnaPmol: measured(result.totalDnaPmol, 'pmol'),
-    waterPerRxnUl: measured(result.waterPerRxnUl, 'µL'),
+    waterPerRxnUl,
     checks,
     qc: overallQc(checks),
   };

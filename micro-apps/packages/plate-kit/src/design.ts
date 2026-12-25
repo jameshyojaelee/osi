@@ -1,4 +1,4 @@
-import type { PlateDocument, WellRole } from './schema.ts';
+import { ID_PATTERN, type PlateDocument, type WellRole } from './schema.ts';
 import { assertPlate, PlateError } from './validate.ts';
 
 export interface DesignV1 {
@@ -22,8 +22,8 @@ const DESIGN_ROLE: Partial<Record<WellRole, DesignV1['samples'][number]['role']>
 };
 
 /**
- * Turn a plate into a design.v1 that a person has confirmed. Repeat wells of one replicateGroup point at its
- * first well, so they never add to n.
+ * Turn a plate into a design.v1 that a person has confirmed. All repeat wells and dilutions of the same biological
+ * unit in the same condition/role point `technicalRepOf` at its first well, so they never inflate biological n.
  */
 export function plateToDesign(
   plate: PlateDocument,
@@ -32,21 +32,35 @@ export function plateToDesign(
   if (!answer.confirmedByUser) {
     throw new PlateError([{ at: 'design', message: 'a person has to confirm the experimental unit first' }]);
   }
-  const first = new Map<string, string>();
+  if (typeof answer.experimentalUnit !== 'string' || !ID_PATTERN.test(answer.experimentalUnit)) {
+    throw new PlateError([
+      {
+        at: 'experimentalUnit',
+        message: 'must start with a letter and use only letters, digits, _ and - (64 at most)',
+      },
+    ]);
+  }
+  if (answer.unitVsCondition !== 'nested' && answer.unitVsCondition !== 'crossed') {
+    throw new PlateError([{ at: 'unitVsCondition', message: 'must be nested or crossed' }]);
+  }
+
+  const firstByUnitObservation = new Map<string, string>();
   const samples: DesignV1['samples'] = [];
   const conditions = new Map<string, Set<string>>();
   for (const w of assertPlate(plate).wells) {
     const role = DESIGN_ROLE[w.role];
     if (!role || !w.unitId) continue;
     const sampleId = `${plate.plateId.slice(0, 59)}_${w.well}`;
+    const bioKey = `${w.unitId}\0${w.condition!}\0${role}`;
+    const primaryId = firstByUnitObservation.get(bioKey) ?? null;
     samples.push({
       sampleId,
       unitId: w.unitId,
       condition: w.condition!,
       role,
-      technicalRepOf: first.get(w.replicateGroup!) ?? null,
+      technicalRepOf: primaryId,
     });
-    if (!first.has(w.replicateGroup!)) first.set(w.replicateGroup!, sampleId);
+    if (primaryId === null) firstByUnitObservation.set(bioKey, sampleId);
     conditions.set(w.unitId, (conditions.get(w.unitId) ?? new Set()).add(w.condition!));
   }
   if (samples.length === 0) throw new PlateError([{ at: 'design', message: 'no well names a unitId' }]);

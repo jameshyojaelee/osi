@@ -34,6 +34,7 @@ export function sigcurvePort(): EnginePort {
           fits: [{
             converged: fit.converged,
             ambiguous: fit.ambiguous,
+            illConditioned: Boolean((fit as { illConditioned?: boolean }).illConditioned),
             nPoints: fit.n,
             rSquared: fit.rSquared,
             parameters: fit.parameterList.map((p) => ({ name: p.name, value: p.estimate, ciLower: p.waldLower, ciUpper: p.waldUpper })),

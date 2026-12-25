@@ -4,12 +4,14 @@ import {
   quantityCells,
   readJson,
   readText,
+  withManifestSchemas,
   writeJson,
   writePlan,
   writeText,
   type WorkerContext,
   type WorkerResult,
 } from '@openscienceinfra/app-kit/worker';
+import manifest from '../osi-app.json';
 import {
   finishQpcr,
   prepareQpcr,
@@ -38,7 +40,7 @@ function buildInput(args: QpcrWorkerArgs, ctx: WorkerContext): QpcrInput {
   };
 }
 
-export const tools = {
+export const tools = withManifestSchemas(manifest, {
   prepare_qpcr(args: QpcrWorkerArgs, ctx: WorkerContext): WorkerResult {
     const prepared = prepareQpcr(buildInput(args, ctx));
     writePlan(ctx, args.outDir, prepared.plan);
@@ -70,4 +72,4 @@ export const tools = {
       qc: report.qc,
     };
   },
-};
+});

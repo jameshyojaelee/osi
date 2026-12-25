@@ -6,7 +6,8 @@ export type Quantity =
   | { status: 'refused'; value: null; unit: string; missing: string[] };
 
 export function refused(unit: string, ...missing: string[]): Quantity {
-  return { status: 'refused', value: null, unit, missing };
+  const reasons = missing.filter((m) => typeof m === 'string' && m.trim().length > 0);
+  return { status: 'refused', value: null, unit, missing: reasons.length > 0 ? reasons : ['an unspecified requirement'] };
 }
 
 /** A value that is not finite is refused, never replaced. */
@@ -18,10 +19,11 @@ export function bound(op: BoundOp, value: number, unit: string): Quantity {
   return Number.isFinite(value) ? { status: 'bound', value, boundOp: op, unit } : refused(unit, 'a finite limit');
 }
 
-/** Multiply by a positive factor, such as a dilution. The direction of a limit does not change. */
+/** Multiply by a positive factor, such as a dilution. Overflow to Infinity is refused rather than propagated. */
 export function scale(q: Quantity, factor: number, unit = q.unit): Quantity {
   if (!(Number.isFinite(factor) && factor > 0)) return refused(unit, 'a positive factor');
-  return q.status === 'refused' ? { ...q, unit } : { ...q, value: q.value * factor, unit };
+  if (q.status === 'refused') return refused(unit, ...q.missing);
+  return q.status === 'bound' ? bound(q.boundOp, q.value * factor, unit) : measured(q.value * factor, unit);
 }
 
 const flip = (op: BoundOp | null): BoundOp | null => (op === '>=' ? '<=' : op === '<=' ? '>=' : null);
@@ -36,24 +38,31 @@ export function ratioLimit(numerator: BoundOp | null, denominator: BoundOp | nul
   return numerator ?? below;
 }
 
-/** Mean of repeats. Limits in one direction give a limit; mixed directions or any refusal give no value. */
+/** Mean of repeats. Limits in one direction give a limit; mixed directions or ANY refusal give no value. */
 export function meanOf(items: readonly Quantity[], unit: string): Quantity {
   if (items.length === 0) return refused(unit, 'at least one value');
-  const missing = items.flatMap((q) => (q.status === 'refused' ? q.missing : []));
-  if (missing.length > 0) return refused(unit, ...new Set(missing));
+  const refusedItems = items.filter((q): q is Extract<Quantity, { status: 'refused' }> => q.status === 'refused');
+  if (refusedItems.length > 0) {
+    const reasons = [...new Set(refusedItems.flatMap((q) => (q.missing.length > 0 ? q.missing : ['a valid repeat'])))];
+    return refused(unit, ...reasons);
+  }
   const ops = new Set(items.flatMap((q) => (q.status === 'bound' ? [q.boundOp] : [])));
   if (ops.size > 1) return refused(unit, 'repeats that are limited on the same side');
+  if (items.some((q) => q.value === null || !Number.isFinite(q.value))) return refused(unit, 'a finite value');
   const mean = items.reduce((sum, q) => sum + (q.value ?? 0), 0) / items.length;
   const [op] = ops;
   return op ? bound(op, mean, unit) : measured(mean, unit);
 }
 
-/** Sample coefficient of variation in percent, or null when it has no meaning. */
+/** Sample coefficient of variation in percent, or null when it has no meaning or any input is non-finite. */
 export function cvPercent(values: readonly number[]): number | null {
-  if (values.length < 2) return null;
+  if (values.length < 2 || values.some((v) => !Number.isFinite(v))) return null;
   const mean = values.reduce((a, b) => a + b, 0) / values.length;
-  if (!(mean > 0)) return null;
-  return (Math.sqrt(values.reduce((a, v) => a + (v - mean) ** 2, 0) / (values.length - 1)) / mean) * 100;
+  if (!(Number.isFinite(mean) && mean > 0)) return null;
+  const variance = values.reduce((a, v) => a + (v - mean) ** 2, 0) / (values.length - 1);
+  if (!Number.isFinite(variance) || variance < 0) return null;
+  const cv = (Math.sqrt(variance) / mean) * 100;
+  return Number.isFinite(cv) ? cv : null;
 }
 
 export function formatQuantity(q: Quantity, digits = 4): string {
@@ -95,8 +104,9 @@ export interface QcCheck {
   subject?: string;
 }
 
-/** Only `pass` is a pass. A refusal outranks a flag. */
+/** Only `pass` is a pass. Empty check lists fail closed to `flagged`; a refusal outranks a flag. */
 export function overallQc(checks: readonly QcCheck[]): 'pass' | 'flagged' | 'refused' {
+  if (checks.length === 0) return 'flagged';
   if (checks.some((c) => c.status === 'refused')) return 'refused';
   return checks.every((c) => c.status === 'pass') ? 'pass' : 'flagged';
 }

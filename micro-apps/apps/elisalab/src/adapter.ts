@@ -67,6 +67,7 @@ function groupWells(input: ElisaInput, blankMean: number): Group[] {
     const readings = wells.map((w) => input.readings.get(w.well)!);
     // A clipped value is a lower limit. It stays in the mean as that limit, and the mean becomes a limit too.
     const raw = readings.flatMap((r) => (r.value === null ? [] : [r.value]));
+    const signals = raw.map((v) => v - blankMean);
     return {
       key,
       role: first.role,
@@ -76,10 +77,10 @@ function groupWells(input: ElisaInput, blankMean: number): Group[] {
       dilutionFactor: first.dilutionFactor,
       concentration: first.concentration,
       wells: wells.map((w) => w.well),
-      signals: raw.map((v) => v - blankMean),
+      signals,
       signal: raw.length > 0 ? mean(raw) - blankMean : Number.NaN,
       clipped: readings.some((r) => r.clipped),
-      cv: readings.some((r) => r.clipped) ? null : cvPercent(raw),
+      cv: readings.some((r) => r.clipped) ? null : cvPercent(signals),
     };
   });
 }
@@ -218,24 +219,39 @@ export function finishElisa(prepared: PreparedElisa, input: unknown): ElisaRepor
   const add = (id: string, ok: boolean, detail: string, subject?: string) =>
     checks.push({ id, status: ok ? 'pass' : 'flagged', detail, ...(subject ? { subject } : {}) });
 
-  const expected = prepared.standards.filter((g) => !g.clipped).reduce((n, g) => n + g.signals.length, 0);
+  const fitted = prepared.standards.filter((g) => !g.clipped);
+  const expected = fitted.reduce((n, g) => n + g.signals.length, 0);
   if (fit.nPoints !== expected) {
     throw new AppError('COUNT_MISMATCH', `The curve used ${String(fit.nPoints)} points, but the plate has ${expected} standard wells`);
   }
-  const usable = fit.converged === true && fit.ambiguous !== true;
+  const bottom = fitted[0]!;
+  const top = fitted.at(-1)!;
+  const flatCurve =
+    !Number.isFinite(top.signal) ||
+    !Number.isFinite(bottom.signal) ||
+    Math.abs(top.signal - bottom.signal) <= 1e-12;
+  const usable = fit.converged === true && fit.ambiguous !== true && !flatCurve;
   checks.push({
     id: 'curve_fit',
     status: usable ? 'pass' : 'refused',
-    detail: usable ? 'The standard curve converged' : 'The standard curve did not converge to one answer, so no concentration is reported',
+    detail: usable
+      ? 'The standard curve converged'
+      : flatCurve
+        ? 'The standard curve has zero signal span across standards, so no concentration is reported'
+        : 'The standard curve did not converge to one answer, so no concentration is reported',
   });
+  if (usable && fit.illConditioned === true) {
+    checks.push({
+      id: 'curve_conditioning',
+      status: 'flagged',
+      detail: 'The curve covariance matrix is ill-conditioned; parameter confidence intervals may be wide',
+    });
+  }
 
-  const fitted = prepared.standards.filter((g) => !g.clipped);
   const asked = [...fitted, ...prepared.unknowns].filter((g) => Number.isFinite(g.signal));
   const answers = readings(results.read, asked.map((g) => g.signal));
   const answerFor = new Map(asked.map((g, i) => [g.key, answers[i]!]));
 
-  const bottom = fitted[0]!;
-  const top = fitted.at(-1)!;
   const rising = top.signal > bottom.signal;
   const signals = fitted.map((g) => g.signal);
   const [minSignal, maxSignal] = [Math.min(...signals), Math.max(...signals)];
@@ -246,7 +262,9 @@ export function finishElisa(prepared: PreparedElisa, input: unknown): ElisaRepor
   const place = (g: Group): Quantity => {
     if (!usable) return refused(unit, 'a standard curve that converged');
     if (g.clipped) return rising ? above : below;
-    const { log10, extrapolated } = answerFor.get(g.key)!;
+    const read = answerFor.get(g.key);
+    if (!read) return refused(unit, 'a finite well signal');
+    const { log10, extrapolated } = read;
     if (log10 !== null && !extrapolated) return measured(10 ** log10, unit);
     if (log10 !== null) return log10 > Math.log10(top.concentration!) ? above : below;
     if (g.signal > maxSignal) return rising ? above : below;
@@ -272,6 +290,14 @@ export function finishElisa(prepared: PreparedElisa, input: unknown): ElisaRepor
     const read = answerFor.get(g.key);
     const ci = inWell.status === 'measured' && read?.ci ? read.ci : null;
     const factor = g.dilutionFactor!;
+    let ci95: [number, number] | null = null;
+    if (ci) {
+      const lo = 10 ** ci[0] * factor;
+      const hi = 10 ** ci[1] * factor;
+      if (Number.isFinite(lo) && Number.isFinite(hi)) {
+        ci95 = [lo, hi];
+      }
+    }
     if (inWell.status !== 'measured') {
       add('standard_range', false, inWell.status === 'bound'
         ? `lies ${inWell.boundOp === '>=' ? 'above the highest' : 'below the lowest'} standard, so only a limit is given`
@@ -288,7 +314,7 @@ export function finishElisa(prepared: PreparedElisa, input: unknown): ElisaRepor
       cvPercent: g.cv,
       inWell,
       inSample: scale(inWell, factor),
-      ci95: ci ? [10 ** ci[0] * factor, 10 ** ci[1] * factor] : null,
+      ci95,
     };
   });
 
