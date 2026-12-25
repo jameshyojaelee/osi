@@ -649,6 +649,17 @@ fn strict_offline_blocks_every_tool_that_returns_vault_content() {
             "osi_vault",
             json!({"action": "read_summary", "target": "Stats/x.json"}),
         ),
+        ("osi_vault", json!({"action": "provenance", "target": "."})),
+        (
+            "osi_vault",
+            json!({"action": "handoff", "target": "Stats/x.json"}),
+        ),
+        ("osi_job", json!({"action": "list"})),
+        (
+            "osi_open_gui",
+            json!({"app": "sigcurve", "target": "Stats/x.json"}),
+        ),
+        ("osi_install", json!({"app": "sigcurve"})),
     ]
     .into_iter()
     .filter(|(tool, args)| mcp.call(tool, args.clone()).is_ok())

@@ -272,7 +272,26 @@ pub struct DoctorReport {
 }
 
 fn probe_command(cmd: &str, args: &[&str]) -> RuntimeCheck {
-    match Command::new(cmd).args(args).output() {
+    let mut command = Command::new(cmd);
+    command.args(args);
+    for dangerous in [
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FRAMEWORK_PATH",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONHOME",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "RUBYOPT",
+        "PERL5OPT",
+        "JAVA_TOOL_OPTIONS",
+    ] {
+        command.env_remove(dangerous);
+    }
+    match command.output() {
         Ok(out) if out.status.success() => {
             let txt = String::from_utf8_lossy(&out.stdout).trim().to_owned();
             let ver = if txt.is_empty() {
@@ -767,13 +786,13 @@ fn inspect_pack_digests(repo_root: &Path, osi_home: Option<&Path>) -> Vec<PackDi
         } else {
             fs::read(&manifest_path).ok()
         };
-        let manifest_sha256 = manifest_bytes.as_ref().map(|b| sha256_hex(b));
+        let manifest_sha256 = manifest_bytes.as_ref().map(sha256_hex);
         let schemas_bytes = if schemas_is_symlink {
             None
         } else {
             fs::read(&schemas_path).ok()
         };
-        let schemas_sha256 = schemas_bytes.as_ref().map(|b| sha256_hex(b));
+        let schemas_sha256 = schemas_bytes.as_ref().map(sha256_hex);
 
         let manifest_parsed = manifest_bytes
             .as_deref()

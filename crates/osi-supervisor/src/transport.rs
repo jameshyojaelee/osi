@@ -47,13 +47,18 @@ pub fn map_exit_code(code: i32, exit_map: Option<&BTreeMap<String, String>>) -> 
 pub struct ChildSpawnSpec {
     pub command: String,
     pub args: Vec<String>,
+    /// Untrusted / manifest-supplied environment variables (strictly filtered by `is_protected_env_key`).
     pub env: BTreeMap<String, String>,
+    /// Supervisor-owned environment overrides (e.g. `UV_PROJECT_ENVIRONMENT`, `LABSTYLE_STRICT`,
+    /// `PYTHONNOUSERSITE`). Never populated from untrusted pack manifests.
+    pub supervisor_env: BTreeMap<String, String>,
     pub cwd: PathBuf,
     pub privacy: PrivacyShield,
 }
 
 /// True when an environment variable name is reserved by the OSI supervisor, dynamic linker,
-/// language runtime loader, or network/proxy stack and MUST NOT be overridden by a pack manifest.
+/// language runtime loader, TLS trust store, or network/proxy stack and MUST NOT be overridden
+/// by a pack manifest.
 pub fn is_protected_env_key(key: &str) -> bool {
     let upper = key.trim().to_ascii_uppercase();
     if upper.is_empty() {
@@ -67,11 +72,28 @@ pub fn is_protected_env_key(key: &str) -> bool {
         || upper.starts_with("PIP_")
         || upper.starts_with("SSL_CERT_")
         || upper.starts_with("GIT_CONFIG")
+        || upper.starts_with("NPM_CONFIG_")
+        || upper.starts_with("YARN_")
+        || upper.starts_with("DENO_")
         || matches!(
             upper.as_str(),
             "NODE_OPTIONS"
                 | "NODE_PATH"
                 | "NODE_EXTRA_CA_CERTS"
+                | "NODE_TLS_REJECT_UNAUTHORIZED"
+                | "REQUESTS_CA_BUNDLE"
+                | "CURL_CA_BUNDLE"
+                | "SSLKEYLOGFILE"
+                | "JAVA_TOOL_OPTIONS"
+                | "JVM_OPTS"
+                | "_JAVA_OPTIONS"
+                | "RUBYOPT"
+                | "PERL5OPT"
+                | "R_PROFILE_USER"
+                | "R_ENVIRON_USER"
+                | "RUSTC_WRAPPER"
+                | "CARGO_HOME"
+                | "BUN_OPTIONS"
                 | "PATH"
                 | "HOME"
                 | "USERPROFILE"
@@ -105,16 +127,25 @@ pub(crate) fn build_isolated_command(spec: &ChildSpawnSpec) -> (Command, bool) {
             cmd.env(key, val);
         }
     }
+    // Untrusted/manifest env: strictly filtered, never permitted to set protected keys.
     for (k, v) in &spec.env {
-        let trusted_supervisor_override = (k.eq_ignore_ascii_case("LABSTYLE_STRICT") && v == "1")
-            || (k == "PYTHONNOUSERSITE" && v == "1")
-            || (k == "PYTHONDONTWRITEBYTECODE" && v == "1")
-            || (k == "UV_PROJECT_ENVIRONMENT" && !v.trim().is_empty());
-        if trusted_supervisor_override || !is_protected_env_key(k) {
+        if !is_protected_env_key(k) {
             cmd.env(k, v);
         }
     }
-    // Apply canonical Vault roots and privacy isolation AFTER manifest env so packs can never override them.
+    // Supervisor-owned env overrides (only specific runtime isolation keys).
+    for (k, v) in &spec.supervisor_env {
+        let allowed_supervisor = (k.eq_ignore_ascii_case("LABSTYLE_STRICT") && v == "1")
+            || (k == "PYTHONNOUSERSITE" && v == "1")
+            || (k == "PYTHONDONTWRITEBYTECODE" && v == "1")
+            || (k == "PYTHONSAFEPATH" && v == "1")
+            || (k == "UV_PROJECT_ENVIRONMENT" && !v.trim().is_empty());
+        if allowed_supervisor {
+            cmd.env(k, v);
+        }
+    }
+    // Apply canonical Vault roots and privacy isolation AFTER manifest and supervisor env so
+    // nothing can ever override them.
     let vault_root = spec
         .cwd
         .canonicalize()
@@ -494,6 +525,7 @@ pub fn spawn_js_worker(
         command: "node".into(),
         args,
         env: extra_env,
+        supervisor_env: BTreeMap::new(),
         cwd: canon_root,
         privacy,
     };
@@ -505,13 +537,18 @@ pub fn spawn_uv_python_worker(
     shim_path: &Path,
     module_specs: &[String],
     workspace_root: &Path,
-    mut extra_env: BTreeMap<String, String>,
+    extra_env: BTreeMap<String, String>,
     privacy: PrivacyShield,
 ) -> Result<StdioRpcClient> {
     let canon_root = workspace_root
         .canonicalize()
         .unwrap_or_else(|_| workspace_root.to_path_buf());
-    extra_env.insert("LABSTYLE_STRICT".into(), "1".into());
+    let supervisor_env = BTreeMap::from([
+        ("LABSTYLE_STRICT".to_owned(), "1".to_owned()),
+        ("PYTHONNOUSERSITE".to_owned(), "1".to_owned()),
+        ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
+        ("PYTHONSAFEPATH".to_owned(), "1".to_owned()),
+    ]);
     let mut args = vec![
         shim_path.to_string_lossy().into_owned(),
         "--workspace-root".into(),
@@ -525,6 +562,7 @@ pub fn spawn_uv_python_worker(
         command: "python3".into(),
         args,
         env: extra_env,
+        supervisor_env,
         cwd: canon_root,
         privacy,
     };
@@ -536,17 +574,23 @@ pub fn spawn_uv_python_worker_with_args(
     command: &str,
     raw_args: &[String],
     workspace_root: &Path,
-    mut extra_env: BTreeMap<String, String>,
+    extra_env: BTreeMap<String, String>,
     privacy: PrivacyShield,
 ) -> Result<StdioRpcClient> {
     let canon_root = workspace_root
         .canonicalize()
         .unwrap_or_else(|_| workspace_root.to_path_buf());
-    extra_env.insert("LABSTYLE_STRICT".into(), "1".into());
+    let supervisor_env = BTreeMap::from([
+        ("LABSTYLE_STRICT".to_owned(), "1".to_owned()),
+        ("PYTHONNOUSERSITE".to_owned(), "1".to_owned()),
+        ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
+        ("PYTHONSAFEPATH".to_owned(), "1".to_owned()),
+    ]);
     let spec = ChildSpawnSpec {
         command: command.to_owned(),
         args: raw_args.to_vec(),
         env: extra_env,
+        supervisor_env,
         cwd: canon_root,
         privacy,
     };
@@ -964,6 +1008,7 @@ for line in sys.stdin:
             command: "python3".into(),
             args: vec!["-u".into(), "-c".into(), script.into()],
             env: BTreeMap::new(),
+            supervisor_env: BTreeMap::new(),
             cwd: dir.path().to_path_buf(),
             privacy: PrivacyShield::default(),
         };
@@ -1068,6 +1113,7 @@ for line in sys.stdin:
             command: "sh".into(),
             args: vec!["-c".into(), "exit 4".into()],
             env: BTreeMap::new(),
+            supervisor_env: BTreeMap::new(),
             cwd: dir.path().to_path_buf(),
             privacy: PrivacyShield::default(),
         };
@@ -1087,6 +1133,7 @@ for line in sys.stdin:
                 "printf '%s|%s' \"$OSI_VAULT_ROOT\" \"$OSI_VAULT\"".into(),
             ],
             env: BTreeMap::new(),
+            supervisor_env: BTreeMap::new(),
             cwd: dir.path().to_path_buf(),
             privacy: PrivacyShield::default(),
         };
@@ -1096,5 +1143,54 @@ for line in sys.stdin:
             out.stdout,
             format!("{}|{}", expected.display(), expected.display())
         );
+    }
+
+    #[test]
+    fn protected_env_blocks_tls_runtime_overrides_and_manifest_uv_env() {
+        for key in [
+            "NODE_TLS_REJECT_UNAUTHORIZED",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "SSLKEYLOGFILE",
+            "JAVA_TOOL_OPTIONS",
+            "JVM_OPTS",
+            "RUBYOPT",
+            "PERL5OPT",
+            "R_PROFILE_USER",
+            "R_ENVIRON_USER",
+            "RUSTC_WRAPPER",
+            "CARGO_HOME",
+            "NPM_CONFIG_REGISTRY",
+            "BUN_OPTIONS",
+            "UV_PROJECT_ENVIRONMENT",
+        ] {
+            assert!(is_protected_env_key(key), "{key} must be protected");
+        }
+        let dir = tempdir().unwrap();
+        let spec = ChildSpawnSpec {
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "printf '%s|%s|%s' \"$UV_PROJECT_ENVIRONMENT\" \"$NODE_TLS_REJECT_UNAUTHORIZED\" \"$SAFE_APP_VAR\"".into(),
+            ],
+            env: BTreeMap::from([
+                ("UV_PROJECT_ENVIRONMENT".into(), "/tmp/evil-venv".into()),
+                ("NODE_TLS_REJECT_UNAUTHORIZED".into(), "0".into()),
+                ("SAFE_APP_VAR".into(), "ok".into()),
+            ]),
+            supervisor_env: BTreeMap::new(),
+            cwd: dir.path().to_path_buf(),
+            privacy: PrivacyShield::default(),
+        };
+        let out = run_native_cli(&spec, None, Duration::from_secs(2)).unwrap();
+        assert_eq!(out.stdout, "||ok");
+
+        // Supervisor-owned UV_PROJECT_ENVIRONMENT is honored.
+        let mut sup_spec = spec;
+        sup_spec
+            .supervisor_env
+            .insert("UV_PROJECT_ENVIRONMENT".into(), "/trusted/venv".into());
+        let out2 = run_native_cli(&sup_spec, None, Duration::from_secs(2)).unwrap();
+        assert_eq!(out2.stdout, "/trusted/venv||ok");
     }
 }

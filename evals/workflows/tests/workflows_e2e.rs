@@ -8,7 +8,7 @@ use osi_conformance::{
     Bundle, Host, Mcp, Sandbox, capability, copy_dir, manifest, publish_registry, read_json,
     write_json,
 };
-use osi_core::canonical::{canonical_sha256, sha256_hex};
+use osi_core::canonical::sha256_hex;
 use osi_core::design::validate_design;
 use osi_supervisor::JobStore;
 use serde_json::{Value, json};
@@ -922,9 +922,10 @@ impl Store<'_> {
         let mut args = json!({"app": "elisalab", "version": version});
         let asked = self.mcp.call("osi_install", args.clone())?;
         assert_eq!(asked["status"], "approval_required");
+        let sha = asked["argsSha256"].as_str().unwrap();
         let token = JobStore::open(&self.sandbox.vault())
             .unwrap()
-            .issue_approval("osi_install", &canonical_sha256(&args).unwrap(), None, 60)
+            .issue_approval("osi_install", sha, None, 60)
             .unwrap();
         args["approvalToken"] = json!(token);
         self.mcp.call("osi_install", args)

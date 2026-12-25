@@ -20,6 +20,15 @@ use toml_edit::{Array as TomlArray, DocumentMut, Item, Table, value as toml_valu
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// `tools/list` of the 8 Meta-MCP tools is a few KiB; a longer line is not a usable server.
 const MAX_HANDSHAKE_LINE_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum AI client config file size read during `connect`/`doctor` (4 MiB).
+const MAX_CONFIG_FILE_BYTES: usize = 4 * 1024 * 1024;
+const OSI_OWNED_ENV_KEYS: [&str; 5] = [
+    "OSI_VAULT_ROOT",
+    "OSI_PRIVACY_TIER",
+    "OSI_PINNED_APPS",
+    "OSI_HOME",
+    "OSI_REPO_ROOT",
+];
 
 const REQUIRED_META_TOOLS: [&str; 8] = [
     "osi_inspect",
@@ -161,6 +170,8 @@ pub struct ConnectOptions {
     pub privacy: PrivacyTier,
     pub pinned_slugs: Vec<String>,
     pub repo_root: PathBuf,
+    pub include_repo_arg: bool,
+    pub osi_home_override: Option<PathBuf>,
     pub mcpb_out: Option<PathBuf>,
     pub home_override: Option<PathBuf>,
     pub claude_config_dir_override: Option<PathBuf>,
@@ -184,6 +195,8 @@ impl ConnectOptions {
             privacy: PrivacyTier::SummaryOnly,
             pinned_slugs: parse_pinned_slugs(None),
             repo_root,
+            include_repo_arg: false,
+            osi_home_override: None,
             mcpb_out: None,
             home_override: None,
             claude_config_dir_override: None,
@@ -307,6 +320,14 @@ impl ConnectOptions {
             "--privacy".to_owned(),
             privacy_str(self.privacy).to_owned(),
         ];
+        if self.include_repo_arg {
+            args.push("--repo".to_owned());
+            args.push(self.repo_root.to_string_lossy().into_owned());
+        }
+        if let Some(ref home) = self.osi_home_override {
+            args.push("--osi-home".to_owned());
+            args.push(home.to_string_lossy().into_owned());
+        }
         if !self.pinned_slugs.is_empty() {
             args.push("--pin".to_owned());
             args.push(self.pinned_slugs.join(","));
@@ -324,6 +345,15 @@ impl ConnectOptions {
             "OSI_PRIVACY_TIER".into(),
             privacy_str(self.privacy).to_owned(),
         );
+        if self.include_repo_arg {
+            env.insert(
+                "OSI_REPO_ROOT".into(),
+                self.repo_root.to_string_lossy().into_owned(),
+            );
+        }
+        if let Some(ref home) = self.osi_home_override {
+            env.insert("OSI_HOME".into(), home.to_string_lossy().into_owned());
+        }
         if !self.pinned_slugs.is_empty() {
             env.insert("OSI_PINNED_APPS".into(), self.pinned_slugs.join(","));
         }
@@ -525,8 +555,159 @@ fn inspect_client_backups(
     (backups, issues)
 }
 
+/// Read a regular file with `O_NOFOLLOW | O_NONBLOCK` and a strict byte cap so FIFOs, devices,
+/// symlinks, or huge files can never hang or OOM `connect` / `doctor`.
+pub fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
+    reject_symlinks_in_path(path)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|e| {
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return OsiError::new(
+                ErrorCode::PathTraversal,
+                "Refusing to follow symlink while reading config file",
+            );
+        }
+        OsiError::from(e)
+    })?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Refusing to read non-regular config file (FIFO, device, or directory)",
+        ));
+    }
+    let mut buf = Vec::new();
+    let limit = max_bytes as u64;
+    file.take(limit.saturating_add(1)).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Config file exceeds maximum allowed size",
+        ));
+    }
+    Ok(buf)
+}
+
+/// Strip `//` line comments, `/* ... */` block comments, and trailing commas outside string
+/// literals so VS Code / Cursor / Gemini CLI JSONC configs parse cleanly.
+fn strip_jsonc(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut no_comments = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            no_comments.push(b);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            no_comments.push(b);
+            i += 1;
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    no_comments.push(b'\n');
+                }
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            } else {
+                i = bytes.len();
+            }
+        } else {
+            no_comments.push(b);
+            i += 1;
+        }
+    }
+
+    // Second pass: drop trailing commas before `}` or `]` outside string literals.
+    let mut cleaned = Vec::with_capacity(no_comments.len());
+    let mut j = 0usize;
+    in_string = false;
+    escaped = false;
+    while j < no_comments.len() {
+        let b = no_comments[j];
+        if in_string {
+            cleaned.push(b);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            j += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            cleaned.push(b);
+            j += 1;
+        } else if b == b',' {
+            let mut k = j + 1;
+            while k < no_comments.len() && matches!(no_comments[k], b' ' | b'\t' | b'\r' | b'\n') {
+                k += 1;
+            }
+            if k < no_comments.len() && matches!(no_comments[k], b'}' | b']') {
+                j += 1;
+            } else {
+                cleaned.push(b);
+                j += 1;
+            }
+        } else {
+            cleaned.push(b);
+            j += 1;
+        }
+    }
+    String::from_utf8_lossy(&cleaned).into_owned()
+}
+
+fn ensure_toml_table<'a>(item: &'a mut Item, err_msg: &'static str) -> Result<&'a mut Table> {
+    if item.is_none() {
+        *item = Item::Table(Table::new());
+    } else if item.is_inline_table() {
+        let old = std::mem::replace(item, Item::None);
+        let inline = match old.into_value() {
+            Ok(toml_edit::Value::InlineTable(t)) => t,
+            _ => return Err(OsiError::invalid(err_msg)),
+        };
+        *item = Item::Table(inline.into_table());
+    }
+    item.as_table_mut()
+        .ok_or_else(|| OsiError::invalid(err_msg))
+}
+
 fn is_target_configured(target: AgentTarget, path: &Path) -> bool {
-    let Ok(raw) = fs::read_to_string(path) else {
+    let Ok(bytes) = read_regular_file_bounded(path, MAX_CONFIG_FILE_BYTES) else {
+        return false;
+    };
+    let Ok(raw) = String::from_utf8(bytes) else {
         return false;
     };
     if target == AgentTarget::Codex {
@@ -535,12 +716,14 @@ fn is_target_configured(target: AgentTarget, path: &Path) -> bool {
             .ok()
             .and_then(|d| {
                 d.get("mcp_servers")
+                    .and_then(Item::as_table_like)
                     .and_then(|s| s.get("openscienceinfra"))
                     .map(|_| true)
             })
             .unwrap_or(false);
     }
-    let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+    let stripped = strip_jsonc(&raw);
+    let Ok(doc) = serde_json::from_str::<Value>(&stripped) else {
         return false;
     };
     let root_key = if target == AgentTarget::Vscode {
@@ -598,7 +781,8 @@ pub fn reject_symlinks_in_path(path: &Path) -> Result<()> {
             Component::Normal(seg) => {
                 cur.push(seg);
                 normal_depth += 1;
-                let is_os_root_link = cfg!(target_os = "macos")
+                let is_os_root_link = path.is_absolute()
+                    && cfg!(target_os = "macos")
                     && normal_depth == 1
                     && matches!(seg.to_str(), Some("var" | "tmp" | "etc"));
                 if is_os_root_link {
@@ -638,13 +822,16 @@ fn atomic_write_0600(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut f = opts.open(&tmp)?;
     let res = (|| -> Result<()> {
         f.write_all(bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         f.sync_all()?;
         drop(f);
         fs::rename(&tmp, path)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
             File::open(parent)?.sync_all()?;
         }
         Ok(())
@@ -656,10 +843,10 @@ fn atomic_write_0600(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 fn backup_existing_0600(path: &Path) -> Result<Option<PathBuf>> {
-    if !path.try_exists()? {
+    if fs::symlink_metadata(path).is_err() {
         return Ok(None);
     }
-    let raw = fs::read(path)?;
+    let raw = read_regular_file_bounded(path, MAX_CONFIG_FILE_BYTES)?;
     let stamp = OffsetDateTime::now_utc()
         .format(format_description!(
             "[year][month][day]T[hour][minute][second]Z"
@@ -683,7 +870,14 @@ fn merge_json_config(
     opts: &ConnectOptions,
 ) -> Result<Vec<u8>> {
     let mut root: Value = match existing {
-        Some(text) if !text.trim().is_empty() => serde_json::from_str(text)?,
+        Some(text) if !text.trim().is_empty() => {
+            let cleaned = strip_jsonc(text);
+            if cleaned.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&cleaned)?
+            }
+        }
         _ => json!({}),
     };
     let root_obj = root
@@ -725,14 +919,18 @@ fn merge_json_config(
         ),
     );
 
-    // Preserve existing env keys, filling defaults only where absent.
+    // Preserve non-OSI user env keys, while always updating/pruning OSI-owned keys so privacy
+    // tightening, vault moves, and unpinning take effect immediately on reconnect.
     let mut merged_env = existing_entry
         .get("env")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    for owned in OSI_OWNED_ENV_KEYS {
+        merged_env.remove(owned);
+    }
     for (k, v) in opts.default_env() {
-        merged_env.entry(k).or_insert(Value::String(v));
+        merged_env.insert(k, Value::String(v));
     }
     entry.insert("env".into(), Value::Object(merged_env));
 
@@ -756,16 +954,15 @@ fn merge_codex_toml(existing: Option<&str>, opts: &ConnectOptions) -> Result<Vec
     if !doc.as_table().contains_key("mcp_servers") {
         doc["mcp_servers"] = Item::Table(Table::new());
     }
-    let mcp_servers = doc["mcp_servers"]
-        .as_table_mut()
-        .ok_or_else(|| OsiError::invalid("Codex mcp_servers is not a TOML table"))?;
+    let mcp_servers = ensure_toml_table(&mut doc["mcp_servers"], "Codex mcp_servers is not a TOML table")?;
 
     if !mcp_servers.contains_key("openscienceinfra") {
         mcp_servers.insert("openscienceinfra", Item::Table(Table::new()));
     }
-    let entry = mcp_servers["openscienceinfra"]
-        .as_table_mut()
-        .ok_or_else(|| OsiError::invalid("Codex mcp_servers.openscienceinfra is not a table"))?;
+    let entry = ensure_toml_table(
+        &mut mcp_servers["openscienceinfra"],
+        "Codex mcp_servers.openscienceinfra is not a TOML table",
+    )?;
 
     entry["command"] = toml_value(opts.command.clone());
     let mut args_arr = TomlArray::new();
@@ -774,16 +971,19 @@ fn merge_codex_toml(existing: Option<&str>, opts: &ConnectOptions) -> Result<Vec
     }
     entry["args"] = toml_value(args_arr);
 
-    // Preserve existing env keys & timeout / startup_timeout_sec / tool_timeout_sec keys
+    // Preserve non-OSI user env keys & timeout keys; always update/prune OSI-owned keys.
     if !entry.contains_key("env") {
         entry.insert("env", Item::Table(Table::new()));
     }
-    if let Some(env_table) = entry["env"].as_table_mut() {
-        for (k, v) in opts.default_env() {
-            if !env_table.contains_key(&k) {
-                env_table[&k] = toml_value(v);
-            }
-        }
+    let env_table = ensure_toml_table(
+        &mut entry["env"],
+        "Codex mcp_servers.openscienceinfra.env is not a TOML table",
+    )?;
+    for owned in OSI_OWNED_ENV_KEYS {
+        env_table.remove(owned);
+    }
+    for (k, v) in opts.default_env() {
+        env_table[&k] = toml_value(v);
     }
 
     Ok(doc.to_string().into_bytes())
@@ -814,7 +1014,12 @@ struct HandshakeProbe {
 }
 
 impl HandshakeProbe {
-    fn spawn(command: &str, args: &[String], cwd: &Path) -> Result<Self> {
+    fn spawn(
+        command: &str,
+        args: &[String],
+        cwd: &Path,
+        extra_env: &BTreeMap<String, String>,
+    ) -> Result<Self> {
         let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
         let mut cmd = Command::new(command);
         cmd.args(args)
@@ -838,6 +1043,9 @@ impl HandshakeProbe {
             if let Some(val) = std::env::var_os(key) {
                 cmd.env(key, val);
             }
+        }
+        for (k, v) in extra_env {
+            cmd.env(k, v);
         }
         #[cfg(unix)]
         {
@@ -948,7 +1156,16 @@ pub fn verify_live_mcp_handshake(
     args: &[String],
     cwd: &Path,
 ) -> Result<HandshakeProof> {
-    let mut probe = HandshakeProbe::spawn(command, args, cwd)?;
+    verify_live_mcp_handshake_with_env(command, args, cwd, &BTreeMap::new())
+}
+
+fn verify_live_mcp_handshake_with_env(
+    command: &str,
+    args: &[String],
+    cwd: &Path,
+    extra_env: &BTreeMap<String, String>,
+) -> Result<HandshakeProof> {
+    let mut probe = HandshakeProbe::spawn(command, args, cwd, extra_env)?;
     probe.request(
         1,
         "initialize",
@@ -1010,14 +1227,16 @@ struct ConfigChange {
 impl ConfigChange {
     /// Put the previous file back, or remove the one that was added.
     fn undo(&self) -> Result<()> {
+        reject_symlinks_in_path(&self.path)?;
         // An AI client may have saved its own settings during the handshake. Those must survive.
-        if fs::read(&self.path)? != self.written {
+        if read_regular_file_bounded(&self.path, MAX_CONFIG_FILE_BYTES)? != self.written {
             return Err(OsiError::invalid("Config changed after it was written"));
         }
         match &self.previous {
             Some((backup, permissions)) => {
+                reject_symlinks_in_path(backup)?;
+                fs::set_permissions(backup, permissions.clone())?;
                 fs::rename(backup, &self.path)?;
-                fs::set_permissions(&self.path, permissions.clone())?;
             }
             None => fs::remove_file(&self.path)?,
         }
@@ -1054,10 +1273,15 @@ fn install_and_verify(
         let config_path = opts.resolve_config_path(target)?;
         reject_symlinks_in_path(&config_path)?;
 
-        let existing = if config_path.try_exists()? {
-            Some(fs::read_to_string(&config_path)?)
-        } else {
-            None
+        let existing = match fs::symlink_metadata(&config_path) {
+            Ok(_) => {
+                let bytes = read_regular_file_bounded(&config_path, MAX_CONFIG_FILE_BYTES)?;
+                Some(String::from_utf8(bytes).map_err(|_| {
+                    OsiError::invalid("Existing AI client config file is not valid UTF-8")
+                })?)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
         };
 
         let next_bytes = if target == AgentTarget::Codex {
@@ -1111,7 +1335,11 @@ fn install_and_verify(
     } else {
         osi_core::vault::Vault::new(&opts.vault_root)?;
         let args = opts.build_mcp_args();
-        verify_live_mcp_handshake(&opts.command, &args, &opts.vault_root)?
+        let mut probe_env = opts.default_env();
+        probe_env
+            .entry("OSI_REPO_ROOT".into())
+            .or_insert_with(|| opts.repo_root.to_string_lossy().into_owned());
+        verify_live_mcp_handshake_with_env(&opts.command, &args, &opts.vault_root, &probe_env)?
     };
 
     Ok(ConnectReport {

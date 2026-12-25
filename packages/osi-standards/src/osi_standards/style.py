@@ -17,7 +17,9 @@ import itertools
 import math
 import os
 import secrets
+import sys
 import textwrap
+from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 import matplotlib
@@ -47,7 +49,8 @@ GREY = "#6b6b6b"
 INK, MUTED, RULE = "#222222", "#666666", "#dddddd"
 TARGET = "#888888"
 
-# ---------------------------------------------------------------- sizes (inches)
+# ---------------------------------------------------------------- sizes (inches) & journal presets (mm)
+MM_PER_INCH = 25.4
 SIZES = {
     "single": (3.5, 2.6),
     "double": (7.0, 2.6),
@@ -55,6 +58,29 @@ SIZES = {
     "full": (7.0, 4.8),
     "image": (3.5, 3.0),
 }
+JOURNAL_PRESETS: dict[str, dict[str, float]] = {
+    "nature": {"single_mm": 89.0, "one_and_half_mm": 120.0, "double_mm": 183.0, "max_height_mm": 247.0},
+    "science": {"single_mm": 55.0, "one_and_half_mm": 120.0, "double_mm": 175.0, "max_height_mm": 230.0},
+    "cell": {"single_mm": 85.0, "one_and_half_mm": 114.0, "double_mm": 174.0, "max_height_mm": 230.0},
+    "pnas": {"single_mm": 87.0, "one_and_half_mm": 114.0, "double_mm": 178.0, "max_height_mm": 230.0},
+    "acs": {"single_mm": 82.5, "one_and_half_mm": 114.0, "double_mm": 177.8, "max_height_mm": 240.0},
+    "elife": {"single_mm": 89.0, "one_and_half_mm": 120.0, "double_mm": 180.0, "max_height_mm": 235.0},
+}
+
+
+def journal_size(preset: str, column: str = "single", height_mm: float = 70.0) -> tuple[float, float]:
+    """Return ``(width_in, height_in)`` for a publication journal preset and column width."""
+    key = preset.strip().lower()
+    if key not in JOURNAL_PRESETS:
+        raise ValueError(f"Unknown journal preset {preset!r}; expected one of {sorted(JOURNAL_PRESETS)}")
+    col_map = {"single": "single_mm", "1.5": "one_and_half_mm", "one_and_half": "one_and_half_mm", "double": "double_mm"}
+    col_key = col_map.get(column.strip().lower())
+    if col_key is None:
+        raise ValueError(f"Unknown column width {column!r}; expected single, 1.5, or double")
+    spec = JOURNAL_PRESETS[key]
+    if not math.isfinite(height_mm) or height_mm <= 0 or height_mm > spec["max_height_mm"]:
+        raise ValueError(f"height_mm={height_mm} must be in (0, {spec['max_height_mm']}] for preset {key!r}")
+    return (spec[col_key] / MM_PER_INCH, float(height_mm) / MM_PER_INCH)
 MAX_W, MAX_H = 7.2, 9.0
 MIN_FONT = 7.0
 MIN_DELTA_E = 12.0
@@ -592,12 +618,41 @@ def forget(outdir: str | os.PathLike[str]) -> None:
         del _SAVED[stem]
 
 
-def _atomic_write_file(path: str, payload: bytes, mode: int = 0o600) -> None:
+def _reject_symlink_ancestors(path: str) -> str:
+    is_abs = os.path.isabs(path)
+    if not is_abs:
+        cur_rel = ""
+        for part in Path(path).parts:
+            if part == ".":
+                continue
+            if part == "..":
+                raise ValueError("refusing parent traversal (..) in figure output path")
+            cur_rel = os.path.join(cur_rel, part) if cur_rel else part
+            if os.path.islink(cur_rel):
+                raise ValueError(f"refusing to write figure output through symlink: {part}")
     target = os.path.abspath(path)
+    parts = Path(target).parts
+    cur = parts[0] if parts else ""
+    for depth, part in enumerate(parts[1:], start=1):
+        cur = os.path.join(cur, part)
+        is_macos_root_link = (
+            sys.platform == "darwin"
+            and is_abs
+            and depth == 1
+            and part in ("var", "tmp", "etc")
+        )
+        if is_macos_root_link:
+            continue
+        if os.path.islink(cur):
+            raise ValueError(f"refusing to write figure output through symlink: {part}")
+    return target
+
+
+def _atomic_write_file(path: str, payload: bytes, mode: int = 0o600) -> None:
+    target = _reject_symlink_ancestors(path)
     parent = os.path.dirname(target)
-    if os.path.islink(target) or (parent and os.path.islink(parent)):
-        raise ValueError(f"refusing to write figure output through symlink: {os.path.basename(target)}")
     os.makedirs(parent, exist_ok=True)
+    _reject_symlink_ancestors(parent)
     tmp_path = os.path.join(parent, f".{os.path.basename(target)}.tmp.{os.getpid()}.{secrets.token_hex(6)}")
     fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
@@ -628,11 +683,11 @@ def save(
 ) -> list[str]:
     """Write ``<stem>.pdf`` (+ ``.png``, + ``.caption.txt``) after checking against FIGURES.md.
 
-    When ``LABSTYLE_STRICT=1`` is set in the environment, ``strict`` and ``require_caption``
-    cannot be bypassed by passing ``False``.
+    When ``LABSTYLE_STRICT=1`` (or ``true``) is set in the environment, ``strict`` and
+    ``require_caption`` cannot be bypassed by passing ``False``.
     """
     stem_str = os.fspath(stem)
-    env_strict = os.environ.get("LABSTYLE_STRICT", "").strip() == "1"
+    env_strict = os.environ.get("LABSTYLE_STRICT", "").strip().lower() in ("1", "true", "yes")
     strict = True if env_strict else (bool(strict) if strict is not None else False)
     must_have_caption = True if env_strict else (strict if require_caption is None else bool(require_caption))
     issues = check(fig)
@@ -647,7 +702,8 @@ def save(
         if not quiet:
             print("FIGURE WARNING", msg)
     pdf_buf = io.BytesIO()
-    fig.savefig(pdf_buf, format="pdf")
+    with plt.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42}):
+        fig.savefig(pdf_buf, format="pdf")
     _atomic_write_file(stem_str + ".pdf", pdf_buf.getvalue())
     if png:
         png_buf = io.BytesIO()
@@ -673,10 +729,12 @@ __all__ = [
     "GREEN",
     "GREY",
     "INK",
+    "JOURNAL_PRESETS",
     "MAX_H",
     "MAX_W",
     "MIN_DELTA_E",
     "MIN_FONT",
+    "MM_PER_INCH",
     "MUTED",
     "OKABE_ITO",
     "ORANGE",
@@ -696,6 +754,7 @@ __all__ = [
     "figure",
     "forget",
     "group_axis",
+    "journal_size",
     "panel_label",
     "save",
     "saved",

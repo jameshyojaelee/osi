@@ -511,7 +511,7 @@ fn replace_simultaneous(input: &str, pairs: &[(&str, &str)]) -> String {
         .copied()
         .filter(|(needle, _)| !needle.is_empty())
         .collect();
-    ordered.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    ordered.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
     let mut out = String::with_capacity(input.len() + 64);
     let mut idx = 0;
@@ -1331,7 +1331,7 @@ fn run_adapter_discovery_smoke(
     let mut idx = 0usize;
     let mut resolved_args: Vec<String> = Vec::with_capacity(str_args.len());
     if ep_cmd == "uv" {
-        if str_args.get(0).copied() == Some("run") {
+        if str_args.first().copied() == Some("run") {
             resolved_args.push("run".into());
             idx += 1;
             if matches!(str_args.get(idx).copied(), Some("python3" | "python")) {
@@ -1444,28 +1444,40 @@ fn run_adapter_discovery_smoke(
     let mut cmd = Command::new(ep_cmd);
     cmd.args(&resolved_args)
         .current_dir(&canon_app_dir)
+        .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    for dangerous in [
-        "NODE_OPTIONS",
-        "NODE_PATH",
-        "PYTHONSTARTUP",
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "LD_PRELOAD",
-        "DYLD_INSERT_LIBRARIES",
-        "DYLD_LIBRARY_PATH",
-        "OSI_CYTOCOUNT_ENGINE_PATH",
+    for key in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
     ] {
-        cmd.env_remove(dangerous);
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
     }
     for (k, val) in safe_env {
-        cmd.env(k, val);
+        if !osi_supervisor::transport::is_protected_env_key(&k) {
+            cmd.env(k, val);
+        }
     }
+    cmd.env("PYTHONNOUSERSITE", "1")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("PYTHONSAFEPATH", "1");
     if manifest.runtime == "uv-python" || ep_cmd != "node" {
         cmd.env("LABSTYLE_STRICT", "1");
+    }
+    for (k, v) in osi_core::privacy::PrivacyShield::new(osi_core::privacy::PrivacyTier::StrictOffline)
+        .child_env()
+    {
+        cmd.env(k, v);
     }
 
     let mut child = cmd

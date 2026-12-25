@@ -233,6 +233,84 @@ impl LoadedPack {
             capabilities_by_tool,
         })
     }
+}
+
+const VERIFIED_CORE_PACKS: &[&str] = &[
+    "bondsmith",
+    "cytocount",
+    "figsmith",
+    "flowcyto",
+    "lab-skills",
+    "pixelogy",
+    "pstash",
+    "sigcurve",
+];
+
+pub fn is_verified_core_pack(slug: &str) -> bool {
+    VERIFIED_CORE_PACKS.contains(&slug)
+}
+
+/// True when a pack capability produces inferential statistical claims that require a confirmed
+/// `design.v1` before execution (enforced inside `Broker::run` for all entry points).
+pub fn is_inferential_capability(app: &str, tool: &str, schemas_doc: &Value) -> bool {
+    let matches_known = matches!(
+        (app, tool),
+        (
+            "sigcurve",
+            "run_hypothesis_test"
+                | "run_anova_reml"
+                | "run_survival"
+                | "compare_models"
+                | "auto_analyze_study"
+        ) | (
+            "flowcyto",
+            "cohort_stats" | "cohort_highdim" | "compare_samples"
+        )
+    ) || matches!(
+        tool,
+        "cohort_stats"
+            | "run_hypothesis_test"
+            | "run_anova_reml"
+            | "run_survival"
+            | "compare_groups"
+            | "ttest"
+            | "anova"
+            | "one_way_anova"
+            | "two_way_anova"
+            | "mann_whitney"
+            | "kruskal_wallis"
+    );
+    if matches_known {
+        return true;
+    }
+    schemas_doc
+        .pointer("/defaults/requireDesignV1ForInferentialPValues")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && (tool.contains("hypothesis") || tool.contains("anova") || tool.contains("compare"))
+}
+
+/// True when a pack consumes spatial image calibration (`um_per_px`) and the capability declares
+/// calibration arguments (`um_per_px` / `px_per_um`).
+pub fn capability_requires_calibration(pack: &LoadedPack, cap: &Capability) -> bool {
+    let consumes_requires_cal = pack.manifest.consumes.iter().any(|c| {
+        c.get("requires")
+            .and_then(Value::as_array)
+            .is_some_and(|reqs| reqs.iter().any(|r| r == "um_per_px"))
+    });
+    let schema_has_cal = cap
+        .input_schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|props| props.contains_key("um_per_px") || props.contains_key("px_per_um"));
+    consumes_requires_cal && schema_has_cal
+}
+
+impl LoadedPack {
+    /// True only for bundled first-party core packs (never user-installed or untrusted packs).
+    pub fn is_verified_first_party(&self) -> bool {
+        !self.installed_from_home && is_verified_core_pack(&self.manifest.id)
+    }
 
     pub fn capability(&self, tool: &str) -> Result<&Capability> {
         self.capabilities_by_tool.get(tool).ok_or_else(|| {
@@ -815,19 +893,36 @@ impl PackCatalog {
                 best_cap_score = 1.0;
                 best_cap_tool = idx.caps.first().map(|c| c.tool.clone());
             } else {
+                let is_first_party = pack.is_verified_first_party();
+                // Only verified first-party packs (or exact single-slug app ID matches) may
+                // receive the +120 exact-name boost; otherwise any third-party pack could hijack
+                // arbitrary multi-word queries by setting `manifest.name` to the query text.
                 let exact_id_match = pack.manifest.id.eq_ignore_ascii_case(&q_raw)
-                    || pack.manifest.name.eq_ignore_ascii_case(&q_raw);
+                    || (is_first_party && pack.manifest.name.eq_ignore_ascii_case(&q_raw));
 
                 for cap in &idx.caps {
                     let mut cap_score = if exact_id_match { 120.0 } else { 0.0 };
                     let mut matched_query_tokens = 0usize;
                     let mut tool_hit_tokens = 0usize;
                     let mut desc_hit_tokens = 0usize;
+                    let mut id_tool_overlap_tokens = 0usize;
                     let mut min_freq = usize::MAX;
 
                     for (q_tok, q_stem) in &meaningful {
                         let t_hit = cap.tool_tokens.match_strength(q_tok, q_stem) * 32.0;
-                        let id_hit = idx.app_id_tokens.match_strength(q_tok, q_stem) * 32.0;
+                        let id_raw = idx.app_id_tokens.match_strength(q_tok, q_stem);
+                        if t_hit > 0.0 && id_raw > 0.0 {
+                            id_tool_overlap_tokens += 1;
+                        }
+                        // Do not allow third-party packs to stack `app.id` keyword-stuffing on top
+                        // of `tool` hits; only credit `app.id` modestly when `tool` did not match.
+                        let id_hit = if is_first_party {
+                            id_raw * 32.0
+                        } else if t_hit > 0.0 {
+                            0.0
+                        } else {
+                            id_raw * 12.0
+                        };
 
                         let d_raw = cap.desc_tokens.match_strength(q_tok, q_stem);
                         let freq = idx.desc_token_pack_freq.get(q_stem).copied().unwrap_or(1);
@@ -841,7 +936,10 @@ impl PackCatalog {
                         let schema_hit = cap.schema_tokens.match_strength(q_tok, q_stem) * 10.0;
                         let name_raw = idx.app_name_tokens.match_strength(q_tok, q_stem);
                         // Do not credit stuffed app.name when no tool name or unstuffed description matches
-                        let name_hit = if name_raw > 0.0 && (t_hit > 0.0 || (d_raw > 0.0 && freq <= 3) || id_hit > 0.0) {
+                        let name_hit = if name_raw > 0.0
+                            && (is_first_party || t_hit == 0.0)
+                            && (t_hit > 0.0 || (d_raw > 0.0 && freq <= 3) || id_hit > 0.0)
+                        {
                             name_raw * 8.0
                         } else {
                             0.0
@@ -877,12 +975,16 @@ impl PackCatalog {
                     if tool_hit_tokens >= 1 && desc_hit_tokens >= 1 {
                         cap_score += 12.0;
                     }
-                    // Tier tie-breaker for equally matched real studio capabilities
-                    cap_score += match pack.manifest.tier.as_str() {
-                        "A" => 15.0,
-                        "B" => 8.0,
-                        _ => 0.0,
-                    };
+                    // Derive ranking trust strictly from host-verified provenance (never from
+                    // self-declared manifest.tier, which any third-party pack can set to "A").
+                    if is_first_party && coverage >= 0.5 {
+                        cap_score += 45.0;
+                    }
+                    // Dampen non-first-party single/few-tool packs that mirror multiple query
+                    // tokens across both `app.id` and `tool` (targeted typosquat / lure pattern).
+                    if !is_first_party && !exact_id_match && id_tool_overlap_tokens >= 2 {
+                        cap_score *= 0.72;
+                    }
 
                     // Penalize capabilities with zero tool hits when all description matches are repeated across many tools
                     if tool_hit_tokens == 0 && min_freq >= 8 {
@@ -1186,6 +1288,7 @@ impl ToolExecutor for LiveExecutor {
                     command: cmd_raw,
                     args: raw_args,
                     env,
+                    supervisor_env: BTreeMap::new(),
                     cwd: workspace_root.to_path_buf(),
                     privacy,
                 };
@@ -1215,6 +1318,7 @@ impl ToolExecutor for LiveExecutor {
                     command: cmd_raw,
                     args: raw_args,
                     env,
+                    supervisor_env: BTreeMap::new(),
                     cwd: workspace_root.to_path_buf(),
                     privacy,
                 };
@@ -1295,29 +1399,97 @@ fn substitute_placeholders(
     s
 }
 
+fn classify_status_token(raw: &str) -> Option<(AttemptStatus, &'static str)> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "refused" => Some((AttemptStatus::Refused, "QC_REFUSED")),
+        "fail" | "failed" | "error" | "reject" | "rejected" | "invalid" => {
+            Some((AttemptStatus::Error, "QC_FAILED"))
+        }
+        "flagged" | "qc_flagged" | "warn" | "warning" | "caution" | "partial" | "incomplete"
+        | "insufficient_coverage" | "mutations_detected" | "mutation_detected" | "mismatch"
+        | "needs_review" | "review" => Some((AttemptStatus::Flagged, "QC_FLAGGED")),
+        _ => None,
+    }
+}
+
 fn parse_worker_json(val: Value) -> WorkerExecutionResult {
     let simulated = val.get("mode").and_then(Value::as_str) == Some("stub")
         || val.get("simulated").and_then(Value::as_bool) == Some(true)
         || val.pointer("/data/mode").and_then(Value::as_str) == Some("stub")
         || val.pointer("/data/simulated").and_then(Value::as_bool) == Some(true);
-    let explicit_qc = val
-        .get("qc")
-        .and_then(|q| q.as_str().or_else(|| q.get("auto").and_then(Value::as_str)));
-    let mut status = match explicit_qc {
-        Some("flagged") => AttemptStatus::Flagged,
-        Some("failed") => AttemptStatus::Error,
-        Some("refused") => AttemptStatus::Refused,
-        _ => match val.get("status").and_then(Value::as_str) {
-            Some("refused") => AttemptStatus::Refused,
-            Some("failed") | Some("error") => AttemptStatus::Error,
-            Some("flagged") | Some("qc_flagged") => AttemptStatus::Flagged,
-            _ if val.get("feasible").and_then(Value::as_bool) == Some(false) => {
-                AttemptStatus::Refused
+
+    // Never pass raw free-text worker strings into `qc_findings` (they could carry PHI under
+    // summary_only); only emit fixed broker-controlled finding codes.
+    let mut qc_findings: Vec<String> = Vec::new();
+
+    let status_candidates: [(&str, Option<&str>); 6] = [
+        (
+            "qc",
+            val.get("qc").and_then(|q| {
+                q.as_str()
+                    .or_else(|| q.get("auto").and_then(Value::as_str))
+                    .or_else(|| q.get("status").and_then(Value::as_str))
+            }),
+        ),
+        ("verdict", val.get("verdict").and_then(Value::as_str)),
+        ("qcStatus", val.get("qcStatus").and_then(Value::as_str)),
+        (
+            "overallStatus",
+            val.get("overallStatus").and_then(Value::as_str),
+        ),
+        ("status", val.get("status").and_then(Value::as_str)),
+        (
+            "summary.verdict",
+            val.pointer("/summary/verdict").and_then(Value::as_str),
+        ),
+    ];
+
+    let mut status = AttemptStatus::Ok;
+    for (field, maybe_tok) in status_candidates {
+        if let Some(tok) = maybe_tok {
+            if let Some((mapped, code)) = classify_status_token(tok) {
+                status = mapped;
+                if field != "qc" && mapped != AttemptStatus::Ok && !qc_findings.iter().any(|f| f == code) {
+                    qc_findings.push(code.to_owned());
+                }
+                break;
             }
-            _ => AttemptStatus::Ok,
-        },
-    };
-    let mut qc_findings = Vec::new();
+        }
+    }
+
+    if val.get("feasible").and_then(Value::as_bool) == Some(false) {
+        status = AttemptStatus::Refused;
+    } else if val.get("ok").and_then(Value::as_bool) == Some(false) {
+        if status == AttemptStatus::Ok {
+            status = AttemptStatus::Error;
+        }
+        if !qc_findings.iter().any(|f| f == "WORKER_OK_FALSE") {
+            qc_findings.push("WORKER_OK_FALSE".to_owned());
+        }
+    }
+    if val.get("pass").and_then(Value::as_bool) == Some(false)
+        || val.get("passed").and_then(Value::as_bool) == Some(false)
+    {
+        if status == AttemptStatus::Ok {
+            status = AttemptStatus::Flagged;
+        }
+        if !qc_findings.iter().any(|f| f == "WORKER_PASS_FALSE") {
+            qc_findings.push("WORKER_PASS_FALSE".to_owned());
+        }
+    }
+    if val
+        .get("insufficientCoverage")
+        .or_else(|| val.get("insufficient_coverage"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        if status == AttemptStatus::Ok {
+            status = AttemptStatus::Flagged;
+        }
+        if !qc_findings.iter().any(|f| f == "INSUFFICIENT_COVERAGE") {
+            qc_findings.push("INSUFFICIENT_COVERAGE".to_owned());
+        }
+    }
     if simulated {
         qc_findings.push("SIMULATED_STUB_OUTPUT".to_owned());
         if status == AttemptStatus::Ok {
@@ -1587,10 +1759,18 @@ impl<E: ToolExecutor> Broker<E> {
         );
         shield.check_client(req.host_launched, req.attested_local_model)?;
 
+        // Automatic scientific safety gates: derive inferential & spatial calibration requirements
+        // directly in the broker so NO entry point (CLI, MCP, recipe, or detached job) can bypass them.
+        let effective_inferential = req.inferential
+            || req.design.is_some()
+            || is_inferential_capability(&req.app, &req.tool, &pack.schemas_doc);
+        let effective_require_calibration =
+            req.require_calibration || (capability_requires_calibration(pack, cap) && !req.dry_run);
+
         // Design gate
         if let Some(ref design_val) = req.design {
-            validate_design(design_val, req.inferential)?;
-        } else if req.inferential {
+            validate_design(design_val, effective_inferential)?;
+        } else if effective_inferential {
             return Err(OsiError::new(
                 ErrorCode::DesignUnconfirmed,
                 "Confirmed design.v1 is required before inferential analysis",
@@ -1615,7 +1795,7 @@ impl<E: ToolExecutor> Broker<E> {
             .or_else(|| req.args.get("pxPerUm"))
             .and_then(Value::as_f64);
         let pre_cal = Calibration::from_units(arg_um, arg_px)?;
-        if req.require_calibration && pre_cal.status == Status::Refused {
+        if effective_require_calibration && pre_cal.status == Status::Refused {
             self.record_attempt(
                 &req.app,
                 &req.tool,
@@ -1680,7 +1860,7 @@ impl<E: ToolExecutor> Broker<E> {
                 } else {
                     pre_cal
                 };
-                if req.require_calibration && cal.status == Status::Refused {
+                if effective_require_calibration && cal.status == Status::Refused {
                     self.record_attempt(
                         &req.app,
                         &req.tool,
@@ -2921,6 +3101,7 @@ fn nested_segments_safe_for_summary(segments: &[String], output_schemas: &[&Valu
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_nested_metric_key(
     segments: &[String],
     tier: u8,

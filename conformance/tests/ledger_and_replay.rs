@@ -106,6 +106,19 @@ fn any_edit_to_the_ledger_is_detected() {
     }
     fs::write(&ledger, &original).unwrap();
     assert_eq!(check().unwrap()["ledgerEntries"], 4);
+
+    // Deleting or rolling back Ledger/.attempts.head must also be detected.
+    let head = sandbox.vault().join("Ledger/.attempts.head");
+    let head_orig = fs::read_to_string(&head).unwrap();
+    fs::remove_file(&head).unwrap();
+    assert!(check().is_err(), "deleted .attempts.head went unnoticed");
+    let entry2: Value = serde_json::from_str(lines[1]).unwrap();
+    let rolled_back = format!("2 {}", entry2["entryHash"].as_str().unwrap());
+    assert_ne!(rolled_back, head_orig.trim());
+    fs::write(&head, &rolled_back).unwrap();
+    assert!(check().is_err(), "rolled-back .attempts.head went unnoticed");
+    fs::write(&head, &head_orig).unwrap();
+    assert_eq!(check().unwrap()["ledgerEntries"], 4);
 }
 
 #[test]

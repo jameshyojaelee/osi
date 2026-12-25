@@ -188,7 +188,8 @@ mod tests {
 
     #[test]
     fn every_kind_of_escalation_requires_reconsent() {
-        let changes: [(&str, fn(&mut PermissionSet)); 6] = [
+        type Mutator = (&'static str, fn(&mut PermissionSet));
+        let changes: [Mutator; 6] = [
             ("read", |p| p.vault_read.extend(["Imaging/**".into()])),
             ("write", |p| p.vault_write.extend(["Raw/**".into()])),
             ("network", |p| {

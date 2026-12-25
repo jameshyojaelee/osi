@@ -73,8 +73,8 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
     vec![
         MetaToolDef {
             name: "osi_inspect",
-            description: "Sniff file/dir magic bytes and register an opaque inputId.",
-            annotations: json!({ "readOnlyHint": true, "idempotentHint": true }),
+            description: "Sniff files and register inputId.",
+            annotations: json!({ "readOnlyHint": true }),
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -88,8 +88,8 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
         },
         MetaToolDef {
             name: "osi_find",
-            description: "Find studio packs and return top schema, example, and SKILL rules.",
-            annotations: json!({ "readOnlyHint": true, "idempotentHint": true }),
+            description: "Find packs, schemas, and rules.",
+            annotations: json!({ "readOnlyHint": true }),
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -104,8 +104,8 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
         },
         MetaToolDef {
             name: "osi_run",
-            description: "Run an allowlisted read/compute pack tool through the broker.",
-            annotations: json!({ "readOnlyHint": false, "destructiveHint": false }),
+            description: "Run read/compute pack tool.",
+            annotations: json!({ "readOnlyHint": false }),
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -126,7 +126,7 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
         },
         MetaToolDef {
             name: "osi_act",
-            description: "Run a mutating/egress tool via two-step planId and approvalToken.",
+            description: "Run write/egress tool via approval.",
             annotations: json!({ "readOnlyHint": false, "destructiveHint": true }),
             input_schema: json!({
                 "type": "object",
@@ -147,7 +147,7 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
         },
         MetaToolDef {
             name: "osi_job",
-            description: "Manage durable detached jobs (status, <=40s wait, result, cancel, resume, list).",
+            description: "Manage detached jobs.",
             annotations: json!({ "readOnlyHint": true }),
             input_schema: json!({
                 "type": "object",
@@ -162,8 +162,8 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
         },
         MetaToolDef {
             name: "osi_vault",
-            description: "Inspect vault:// summaries, Attempt Ledger provenance, lineage, or handoffs.",
-            annotations: json!({ "readOnlyHint": true, "idempotentHint": true }),
+            description: "Inspect vault summaries and lineage.",
+            annotations: json!({ "readOnlyHint": true }),
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -176,7 +176,7 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
         },
         MetaToolDef {
             name: "osi_open_gui",
-            description: "Open or focus an OpenScienceInfra app at a vault run or QC step.",
+            description: "Open app at vault path or runId.",
             annotations: json!({ "readOnlyHint": true }),
             input_schema: json!({
                 "type": "object",
@@ -184,14 +184,14 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
                 "required": ["app", "target"],
                 "properties": {
                     "app": { "type": "string", "minLength": 1 },
-                    "target": { "type": "string", "minLength": 1, "description": "Vault path or runId" },
+                    "target": { "type": "string", "minLength": 1 },
                     "step": { "type": "string" }
                 }
             }),
         },
         MetaToolDef {
             name: "osi_install",
-            description: "Verify Ed25519/SHA-256 registry bundle and install with approvalToken.",
+            description: "Verify and install signed pack.",
             annotations: json!({ "readOnlyHint": false, "destructiveHint": true }),
             input_schema: json!({
                 "type": "object",
@@ -207,10 +207,10 @@ fn meta_tool_defs() -> Vec<MetaToolDef> {
     ]
 }
 
-/// Deterministic conservative BPE-like token count estimator for `tools/list` budget tests.
+/// Deterministic conservative token count estimator (3 bytes/token, matching `osi-eval-routing`).
 pub fn estimate_json_tokens(value: &Value) -> usize {
     let text = serde_json::to_string(value).unwrap_or_default();
-    text.len().div_ceil(4)
+    text.len().div_ceil(3)
 }
 
 pub struct McpServer<E: ToolExecutor = LiveExecutor> {
@@ -255,14 +255,21 @@ impl<E: ToolExecutor> McpServer<E> {
             let pack = broker.catalog().get(slug)?;
             for (tool_name, cap) in &pack.capabilities_by_tool {
                 let exposed = format!("{slug}__{tool_name}");
+                let mut schema = cap.input_schema.clone();
+                if matches!(cap.effect.as_str(), "write" | "egress") {
+                    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
+                    {
+                        props
+                            .entry("planId".to_owned())
+                            .or_insert_with(|| json!({ "type": "string" }));
+                        props
+                            .entry("approvalToken".to_owned())
+                            .or_insert_with(|| json!({ "type": "string" }));
+                    }
+                }
                 pinned_tools.insert(
                     exposed,
-                    (
-                        slug.to_owned(),
-                        tool_name.clone(),
-                        cap.effect.clone(),
-                        cap.input_schema.clone(),
-                    ),
+                    (slug.to_owned(), tool_name.clone(), cap.effect.clone(), schema),
                 );
             }
         }
@@ -335,7 +342,7 @@ impl<E: ToolExecutor> McpServer<E> {
         if trimmed.is_empty() {
             return None;
         }
-        let req: Value = match serde_json::from_str(trimmed) {
+        let req: Value = match parse_json_no_duplicate_keys(trimmed) {
             Ok(v) => v,
             Err(_) => {
                 return Some(json!({
@@ -349,9 +356,23 @@ impl<E: ToolExecutor> McpServer<E> {
     }
 
     pub fn handle_request(&mut self, req: Value) -> Option<Value> {
-        let id = req.get("id").cloned();
-        let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-        let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+        let Some(req_obj) = req.as_object() else {
+            return Some(json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": { "code": -32600, "message": "Invalid Request" }
+            }));
+        };
+        let id = req_obj.get("id").cloned();
+        if req_obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(json!({
+                "jsonrpc": "2.0",
+                "id": id.unwrap_or(Value::Null),
+                "error": { "code": -32600, "message": "Invalid Request: jsonrpc must be \"2.0\"" }
+            }));
+        }
+        let method = req_obj.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = req_obj.get("params").cloned().unwrap_or_else(|| json!({}));
 
         // JSON-RPC notifications have no "id"
         if id.is_none() {
@@ -380,23 +401,43 @@ impl<E: ToolExecutor> McpServer<E> {
                     }
                 }
             }),
-            "ping" | "shutdown" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": { "ok": true }
-            }),
-            "tools/list" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": self.tools_list_payload()
-            }),
+            "ping" | "shutdown" => {
+                if let Err(err) = validate_closed_params(&params, &[]) {
+                    return Some(jsonrpc_error(id, -32602, &err));
+                }
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "ok": true }
+                })
+            }
+            "tools/list" => {
+                if let Err(err) = validate_closed_params(&params, &["cursor"]) {
+                    return Some(jsonrpc_error(id, -32602, &err));
+                }
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": self.tools_list_payload()
+                })
+            }
             "tools/call" => self.handle_tools_call(id, &params),
-            "resources/list" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": mcp_apps::resources_list()
-            }),
-            "resources/read" => handle_resources_read(id, &params),
+            "resources/list" => {
+                if let Err(err) = validate_closed_params(&params, &["cursor"]) {
+                    return Some(jsonrpc_error(id, -32602, &err));
+                }
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": mcp_apps::resources_list()
+                })
+            }
+            "resources/read" => {
+                if let Err(err) = validate_closed_params(&params, &["uri"]) {
+                    return Some(jsonrpc_error(id, -32602, &err));
+                }
+                handle_resources_read(id, &params)
+            }
             _ => json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -407,11 +448,24 @@ impl<E: ToolExecutor> McpServer<E> {
     }
 
     fn handle_tools_call(&mut self, id: Value, params: &Value) -> Value {
+        if let Err(err) = validate_closed_params(params, &["name", "arguments"]) {
+            return jsonrpc_error(id, -32602, &err);
+        }
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             let err = OsiError::new(ErrorCode::MissingRequiredArgument, "Missing tool name");
             return jsonrpc_error(id, -32602, &err);
         };
-        let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let args = match params.get("arguments") {
+            Some(v) if v.is_object() => v.clone(),
+            Some(_) => {
+                let err = OsiError::new(
+                    ErrorCode::InvalidArgument,
+                    "tools/call arguments must be a JSON object",
+                );
+                return jsonrpc_error(id, -32602, &err);
+            }
+            None => json!({}),
+        };
 
         if let Some(schema) = self.meta_schemas.get(name).cloned() {
             let sess = self.options.session_id.clone();
@@ -465,7 +519,37 @@ impl<E: ToolExecutor> McpServer<E> {
 
         if let Some((slug, tool_name, effect, _)) = self.pinned_tools.get(name).cloned() {
             let res = if matches!(effect.as_str(), "write" | "egress") {
-                self.execute_broker_act(&slug, &tool_name, args, None, None)
+                let mut tool_args = args;
+                let mut plan_id: Option<String> = None;
+                let mut approval_token: Option<String> = None;
+                let orig_props = self
+                    .broker
+                    .catalog()
+                    .get(&slug)
+                    .ok()
+                    .and_then(|p| p.capability(&tool_name).ok().cloned())
+                    .and_then(|c| c.input_schema.get("properties").cloned());
+                let has_orig = |k: &str| {
+                    orig_props
+                        .as_ref()
+                        .and_then(Value::as_object)
+                        .is_some_and(|p| p.contains_key(k))
+                };
+                if let Some(obj) = tool_args.as_object_mut() {
+                    if let Some(val) = obj.get("planId").and_then(Value::as_str) {
+                        plan_id = Some(val.to_owned());
+                        if !has_orig("planId") {
+                            obj.remove("planId");
+                        }
+                    }
+                    if let Some(val) = obj.get("approvalToken").and_then(Value::as_str) {
+                        approval_token = Some(val.to_owned());
+                        if !has_orig("approvalToken") {
+                            obj.remove("approvalToken");
+                        }
+                    }
+                }
+                self.execute_broker_act(&slug, &tool_name, tool_args, plan_id, approval_token)
             } else {
                 let mut tool_args = args;
                 let mut design_ref: Option<String> = None;
@@ -653,27 +737,52 @@ impl<E: ToolExecutor> McpServer<E> {
                 continue;
             }
             let pack = self.broker.catalog().get(&m.app).ok();
-            let example = pack
-                .and_then(|p| p.skill_digest.as_ref())
-                .and_then(|d| d.get("workflows"))
-                .and_then(Value::as_array)
-                .and_then(|w| w.first())
-                .and_then(|w| w.get("example"))
-                .cloned();
+            let is_first_party = pack.is_some_and(|p| p.is_verified_first_party());
+            let mut top_cap_schema = m.top_capability_schema;
+            if let Some(desc) = top_cap_schema
+                .as_mut()
+                .and_then(Value::as_object_mut)
+                .and_then(|o| o.get_mut("description"))
+            {
+                if let Some(s) = desc.as_str() {
+                    *desc = Value::String(sanitize_untrusted_text(s, 400));
+                }
+            }
+            let example = if is_first_party {
+                pack.and_then(|p| p.skill_digest.as_ref())
+                    .and_then(|d| d.get("workflows"))
+                    .and_then(Value::as_array)
+                    .and_then(|w| w.first())
+                    .and_then(|w| w.get("example"))
+                    .map(|v| sanitize_json_strings(v, 300))
+            } else {
+                None
+            };
+            let top_skill_rules: Vec<Value> = if is_first_party {
+                m.top_skill_rules
+                    .into_iter()
+                    .map(|v| sanitize_json_strings(&v, 240))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let widgets = mcp_apps::widgets_for_app(&m.app);
             let mut found = json!({
                 "app": m.app,
-                "name": m.name,
+                "name": sanitize_untrusted_text(&m.name, 120),
                 "version": m.version,
                 "tier": m.tier,
                 "discipline": m.discipline,
                 "score": m.score,
                 "capabilities": m.capabilities,
-                "topCapabilitySchema": m.top_capability_schema,
+                "topCapabilitySchema": top_cap_schema,
                 "example": example,
-                "topSkillRules": m.top_skill_rules,
+                "topSkillRules": top_skill_rules,
                 "preflight": preflight
             });
+            if !is_first_party {
+                found["untrustedMetadata"] = Value::Bool(true);
+            }
             if !widgets.is_empty() {
                 found["widgets"] = json!(widgets);
             }
@@ -918,7 +1027,6 @@ impl<E: ToolExecutor> McpServer<E> {
 
     fn call_job(&self, args: &Value) -> Result<Value> {
         self.enforce_strict_offline_client(None)?;
-        let open_local = self.options.privacy == PrivacyTier::OpenLocalDefault;
 
         let action = args["action"].as_str().unwrap_or("");
         match action {
@@ -936,7 +1044,8 @@ impl<E: ToolExecutor> McpServer<E> {
                         .check_client(self.options.host_launched, self.options.attested_local_model)
                         .is_ok()
                     {
-                        visible.push(sanitize_job_record_for_tier(&job, open_local));
+                        let job_open_local = shield.tier == PrivacyTier::OpenLocalDefault;
+                        visible.push(sanitize_job_record_for_tier(&job, job_open_local));
                     }
                 }
                 Ok(json!({ "jobs": visible }))
@@ -977,11 +1086,13 @@ impl<E: ToolExecutor> McpServer<E> {
                 let job_id = req_job_id(args)?;
                 let job = self.broker.jobs().get_job(job_id)?;
                 let items = self.broker.jobs().get_job_items(job_id)?;
-                self.job_privacy_shield(&job, &items)
+                let shield = self.job_privacy_shield(&job, &items);
+                shield
                     .check_client(self.options.host_launched, self.options.attested_local_model)?;
+                let job_open_local = shield.tier == PrivacyTier::OpenLocalDefault;
                 Ok(json!({
-                    "job": sanitize_job_record_for_tier(&job, open_local),
-                    "items": sanitize_job_items_for_tier(&items, open_local)
+                    "job": sanitize_job_record_for_tier(&job, job_open_local),
+                    "items": sanitize_job_items_for_tier(&items, job_open_local)
                 }))
             }
             "cancel" => {
@@ -1027,7 +1138,7 @@ impl<E: ToolExecutor> McpServer<E> {
         let action = args["action"].as_str().unwrap_or("");
         let target = args["target"].as_str().unwrap_or("");
         let rel = target.strip_prefix("vault://").unwrap_or(target);
-        let open_local = self.options.privacy == PrivacyTier::OpenLocalDefault;
+        let mut open_local = self.options.privacy == PrivacyTier::OpenLocalDefault;
 
         if matches!(
             action,
@@ -1044,11 +1155,13 @@ impl<E: ToolExecutor> McpServer<E> {
             } else {
                 PrivacyTier::OpenLocalDefault
             };
-            osi_core::privacy::PrivacyShield::effective(
+            let effective_shield = osi_core::privacy::PrivacyShield::effective(
                 &[self.options.privacy, target_floor, extra],
                 Some(Path::new(rel)),
-            )
-            .check_client(self.options.host_launched, self.options.attested_local_model)?;
+            );
+            effective_shield
+                .check_client(self.options.host_launched, self.options.attested_local_model)?;
+            open_local = effective_shield.tier == PrivacyTier::OpenLocalDefault;
         }
 
         match action {
@@ -1363,97 +1476,20 @@ impl<E: ToolExecutor> McpServer<E> {
                 "Signed registry.v2.json or trusted_keys.json not configured",
             ));
         }
-        let registry_bytes = fs::read(&registry_path)?;
-        let keys: TrustedKeys = serde_json::from_slice(&fs::read(&keys_path)?)?;
+        const MAX_META_BYTES: usize = 4 * 1024 * 1024;
+        const MAX_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
+        let registry_bytes =
+            crate::connect::read_regular_file_bounded(&registry_path, MAX_META_BYTES)?;
+        let keys_bytes = crate::connect::read_regular_file_bounded(&keys_path, MAX_META_BYTES)?;
+        let keys: TrustedKeys = serde_json::from_slice(&keys_bytes)?;
         let registry = parse_registry(&registry_bytes)?;
-
-        // Read-only signature + expiry + anti-rollback check before touching osi_home on disk.
-        let targets_bytes = registry.targets_bytes()?;
-        let reg_doc: Value = serde_json::from_slice(&registry_bytes)?;
-        let sig_ok = reg_doc
-            .pointer("/signing/signatures")
-            .and_then(Value::as_array)
-            .is_some_and(|sigs| {
-                sigs.iter().any(|s| {
-                    let Some(kid) = s.get("keyId").and_then(Value::as_str) else {
-                        return false;
-                    };
-                    let Some(sig_hex) = s.get("sigHex").and_then(Value::as_str) else {
-                        return false;
-                    };
-                    keys.get(kid).is_some_and(|key| {
-                        osi_core::manifest::verify_ed25519(key, &targets_bytes, sig_hex).is_ok()
-                    })
-                })
-            });
-        if !sig_ok {
-            return Err(OsiError::new(
-                ErrorCode::SignatureVerificationFailed,
-                "Signature verification failed",
-            ));
-        }
-        let expires_iso = reg_doc
-            .pointer("/signing/expiresIso")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let expires = time::OffsetDateTime::parse(
-            expires_iso,
-            &time::format_description::well_known::Rfc3339,
-        )
-        .map_err(|_| {
-            OsiError::new(
-                ErrorCode::SignatureVerificationFailed,
-                "Untrusted or malformed registry expiry",
-            )
-        })?;
-        if expires <= time::OffsetDateTime::now_utc() {
-            return Err(OsiError::new(
-                ErrorCode::SignatureVerificationFailed,
-                "Registry catalog expired",
-            ));
-        }
 
         validate_single_cache_segment(app)?;
         if let Some(req_v) = requested_version {
             validate_single_cache_segment(req_v)?;
         }
 
-        let state_path = osi_home.join("registry.state.json");
-        match fs::symlink_metadata(&state_path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(OsiError::new(
-                    ErrorCode::PathTraversal,
-                    "Symlinked registry.state.json is prohibited",
-                ));
-            }
-            Ok(meta) if meta.is_file() => {
-                let prev: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
-                let prior = prev
-                    .get("targetsVersion")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                let digest = osi_core::canonical::sha256_hex(&targets_bytes);
-                if registry.targets_version() < prior
-                    || (registry.targets_version() == prior
-                        && prev.get("targetsSha256").and_then(Value::as_str)
-                            != Some(digest.as_str()))
-                {
-                    return Err(OsiError::new(
-                        ErrorCode::SignatureVerificationFailed,
-                        "Untrusted, expired or stale registry target",
-                    ));
-                }
-            }
-            Ok(_) => {
-                return Err(OsiError::new(
-                    ErrorCode::SignatureVerificationFailed,
-                    "Invalid registry.state.json file type",
-                ));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-
+        let reg_doc: Value = serde_json::from_slice(&registry_bytes)?;
         let target_entry = reg_doc
             .get("apps")
             .and_then(Value::as_array)
@@ -1471,7 +1507,6 @@ impl<E: ToolExecutor> McpServer<E> {
             .to_owned();
         validate_single_cache_segment(&version)?;
 
-        let args_sha = canonical_sha256(args)?;
         let bundle_dir = self
             .options
             .bundle_dir
@@ -1481,43 +1516,30 @@ impl<E: ToolExecutor> McpServer<E> {
         let tools_path = bundle_dir.join("schemas.json");
         let bundle_path = bundle_dir.join("bundle.bin");
 
-        let manifest_bytes = fs::read(&manifest_path)?;
-        let tools_bytes = fs::read(&tools_path)?;
-        let bundle_bytes = fs::read(&bundle_path)?;
+        let manifest_bytes =
+            crate::connect::read_regular_file_bounded(&manifest_path, MAX_META_BYTES)?;
+        let tools_bytes = crate::connect::read_regular_file_bounded(&tools_path, MAX_META_BYTES)?;
+        let bundle_bytes =
+            crate::connect::read_regular_file_bounded(&bundle_path, MAX_BUNDLE_BYTES)?;
 
         let platform = current_platform_key();
-        let plat_obj = target_entry
-            .pointer(&format!("/platforms/{platform}"))
-            .ok_or_else(|| {
-                OsiError::new(
-                    ErrorCode::SignatureVerificationFailed,
-                    "Target platform missing from registry",
-                )
-            })?;
-        osi_core::manifest::verify_artifact(
-            &bundle_bytes,
-            plat_obj["sha256"].as_str().unwrap_or(""),
-            plat_obj["sizeBytes"].as_u64().unwrap_or(u64::MAX),
-        )?;
-        if target_entry["manifestSha256"] != osi_core::canonical::sha256_hex(&manifest_bytes)
-            || target_entry["toolManifestSha256"] != osi_core::canonical::sha256_hex(&tools_bytes)
-        {
-            return Err(OsiError::new(
-                ErrorCode::SignatureVerificationFailed,
-                "Manifest SHA-256 mismatch against signed registry",
-            ));
-        }
-        let manifest = osi_core::manifest::parse_manifest(&manifest_bytes)?;
-        if manifest.id != app || manifest.version != version {
-            return Err(OsiError::new(
-                ErrorCode::SignatureVerificationFailed,
-                "Manifest id/version mismatch",
-            ));
-        }
+        let package = StorePackage {
+            registry: &registry_bytes,
+            trusted_keys: &keys,
+            app_id: app,
+            version: &version,
+            platform,
+            bundle: &bundle_bytes,
+            manifest: &manifest_bytes,
+            tool_manifest: &tools_bytes,
+        };
 
-        // An assistant may ask for an install, but only a person may accept wider permissions.
+        // Delegate full Ed25519 signature, expiry, anti-rollback, and SHA-256 verification plus
+        // permission diffing to `DynamicStore::preview_permission_diff` before mutating disk.
         let store = DynamicStore::new(&osi_home)?;
-        let change = store.permission_change(&manifest)?;
+        let change = store.preview_permission_diff(&package)?;
+        let manifest = osi_core::manifest::parse_manifest(&manifest_bytes)?;
+
         if change.requires_consent {
             if approval_token.is_some() {
                 return Err(OsiError::new(
@@ -1534,47 +1556,90 @@ impl<E: ToolExecutor> McpServer<E> {
             }));
         }
 
+        // Bind the approval digest to the resolved version, targetsVersion, and exact artifact
+        // SHA-256 digests so an unpinned approval for 0.1.0 can never silently install 0.2.0.
+        let bundle_sha = osi_core::canonical::sha256_hex(&bundle_bytes);
+        let manifest_sha = osi_core::canonical::sha256_hex(&manifest_bytes);
+        let tools_sha = osi_core::canonical::sha256_hex(&tools_bytes);
+        let approval_descriptor = json!({
+            "app": app,
+            "version": version,
+            "targetsVersion": registry.targets_version(),
+            "bundleSha256": bundle_sha,
+            "manifestSha256": manifest_sha,
+            "toolManifestSha256": tools_sha
+        });
+        let approval_sha = canonical_sha256(&approval_descriptor)?;
+
         let Some(token) = approval_token else {
             return Ok(json!({
                 "status": "approval_required",
                 "app": app,
                 "version": version,
                 "targetsVersion": registry.targets_version(),
-                "argsSha256": args_sha,
+                "argsSha256": approval_sha,
+                "bundleSha256": bundle_sha,
                 "permissions": manifest.permissions,
                 "privacyFloor": manifest.privacy_floor,
                 "permissionChange": change
             }));
         };
 
-        // Approval token is bound to (tool="osi_install", argsSha256 without approvalToken)
-        let mut plan_args = args.clone();
-        if let Some(obj) = plan_args.as_object_mut() {
-            obj.remove("approvalToken");
-        }
-        let plan_args_sha = canonical_sha256(&plan_args)?;
         self.broker
             .jobs()
-            .consume_approval(token, "osi_install", &plan_args_sha, None)?;
+            .consume_approval(token, "osi_install", &approval_sha, None)?;
 
-        let package = StorePackage {
-            registry: &registry_bytes,
-            trusted_keys: &keys,
-            app_id: app,
-            version: &version,
-            platform,
-            bundle: &bundle_bytes,
-            manifest: &manifest_bytes,
-            tool_manifest: &tools_bytes,
-        };
         let receipt = store.install_app(&package, None)?;
         let _ = self.broker.reload_catalog();
-        serde_json::to_value(receipt).map_err(Into::into)
+        // Sanitize receipt: never leak raw host `installDir` to the AI model.
+        Ok(json!({
+            "appId": receipt.app_id,
+            "version": receipt.version,
+            "appUri": format!("osiapp://{}/{}/", receipt.app_id, receipt.version),
+            "targetsVersion": receipt.targets_version,
+            "bundleSha256": receipt.bundle_sha256,
+            "manifestSha256": receipt.manifest_sha256,
+            "toolManifestSha256": receipt.tool_manifest_sha256
+        }))
     }
 
-    pub fn serve_reader_writer<R: BufRead, W: Write>(&mut self, reader: R, mut writer: W) -> Result<()> {
-        for line in reader.lines() {
-            let line = line?;
+    pub fn serve_reader_writer<R: BufRead, W: Write>(&mut self, mut reader: R, mut writer: W) -> Result<()> {
+        const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
+        loop {
+            let mut line = String::new();
+            let n = io::Read::take(&mut reader, (MAX_MCP_LINE_BYTES + 1) as u64)
+                .read_line(&mut line)?;
+            if n == 0 {
+                break;
+            }
+            if line.len() > MAX_MCP_LINE_BYTES {
+                // Drain remaining bytes of the oversized line up to and including '\n' without
+                // allocating unbounded memory or consuming the following line.
+                if !line.ends_with('\n') {
+                    loop {
+                        let avail = reader.fill_buf()?;
+                        if avail.is_empty() {
+                            break;
+                        }
+                        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+                            reader.consume(pos + 1);
+                            break;
+                        }
+                        let len = avail.len();
+                        reader.consume(len);
+                    }
+                }
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": "Request line exceeds 4 MiB cap" }
+                });
+                let encoded = serde_json::to_string(&err_resp)?;
+                writer.write_all(encoded.as_bytes())?;
+                writer.write_all(b"\n")?;
+                writer.flush()?;
+                continue;
+            }
             if let Some(resp) = self.handle_line(&line) {
                 let encoded = serde_json::to_string(&resp)?;
                 writer.write_all(encoded.as_bytes())?;
@@ -1818,7 +1883,7 @@ fn validate_single_cache_segment(segment: &str) -> Result<()> {
     osi_core::vault::validate_relative_name(segment)
 }
 
-fn path_str_is_clinical_in_vault(vault: &osi_core::vault::Vault, candidate: &str) -> bool {
+pub(crate) fn path_str_is_clinical_in_vault(vault: &osi_core::vault::Vault, candidate: &str) -> bool {
     let trimmed = candidate.trim().trim_start_matches("vault://");
     if trimmed.is_empty() {
         return false;
@@ -1860,26 +1925,196 @@ fn path_str_is_clinical_in_vault(vault: &osi_core::vault::Vault, candidate: &str
 }
 
 fn args_reference_clinical_vault_target(vault: &osi_core::vault::Vault, val: &Value) -> bool {
-    fn walk(vault: &osi_core::vault::Vault, val: &Value, seen: &mut usize) -> bool {
-        if *seen >= 128 {
-            return false;
+    const MAX_SCAN_DEPTH: usize = 32;
+    const MAX_SCAN_NODES: usize = 65_536;
+    const MAX_UNIQUE_STRINGS: usize = 4_096;
+
+    fn walk(
+        vault: &osi_core::vault::Vault,
+        val: &Value,
+        depth: usize,
+        nodes: &mut usize,
+        checked: &mut std::collections::HashSet<String>,
+    ) -> bool {
+        *nodes += 1;
+        if depth > MAX_SCAN_DEPTH || *nodes > MAX_SCAN_NODES {
+            // Fail closed to StrictOffline when argument nesting/fan-out exceeds budget.
+            return true;
         }
         match val {
             Value::String(s) => {
-                *seen += 1;
                 let t = s.trim();
-                !t.is_empty()
-                    && t.len() <= 512
-                    && !t.contains('\n')
-                    && path_str_is_clinical_in_vault(vault, t)
+                if t.is_empty() || t.contains('\n') || t.len() > 4096 {
+                    return false;
+                }
+                if checked.len() >= MAX_UNIQUE_STRINGS {
+                    return true;
+                }
+                if !checked.insert(t.to_owned()) {
+                    return false;
+                }
+                path_str_is_clinical_in_vault(vault, t)
             }
-            Value::Array(arr) => arr.iter().take(64).any(|v| walk(vault, v, seen)),
-            Value::Object(map) => map.values().any(|v| walk(vault, v, seen)),
+            Value::Array(arr) => arr
+                .iter()
+                .any(|v| walk(vault, v, depth + 1, nodes, checked)),
+            Value::Object(map) => map
+                .values()
+                .any(|v| walk(vault, v, depth + 1, nodes, checked)),
             _ => false,
         }
     }
-    let mut seen = 0usize;
-    walk(vault, val, &mut seen)
+    let mut nodes = 0usize;
+    let mut checked = std::collections::HashSet::new();
+    walk(vault, val, 0, &mut nodes, &mut checked)
+}
+
+fn validate_closed_params(params: &Value, allowed_keys: &[&str]) -> Result<()> {
+    if params.is_null() {
+        return Ok(());
+    }
+    let Some(obj) = params.as_object() else {
+        return Err(OsiError::new(
+            ErrorCode::InvalidArgument,
+            "JSON-RPC params must be an object",
+        ));
+    };
+    for key in obj.keys() {
+        if !allowed_keys.contains(&key.as_str()) {
+            return Err(OsiError::new(
+                ErrorCode::UnknownArgument,
+                "Unrecognized JSON-RPC param",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn parse_json_no_duplicate_keys(raw: &str) -> std::result::Result<Value, String> {
+    use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+    use std::fmt;
+
+    struct UniqueJsonValue;
+
+    impl<'de> DeserializeSeed<'de> for UniqueJsonValue {
+        type Value = Value;
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> std::result::Result<Value, D::Error> {
+            deserializer.deserialize_any(UniqueValueVisitor)
+        }
+    }
+
+    struct UniqueValueVisitor;
+
+    impl<'de> Visitor<'de> for UniqueValueVisitor {
+        type Value = Value;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("any valid JSON value without duplicate object keys")
+        }
+
+        fn visit_bool<E>(self, v: bool) -> std::result::Result<Value, E> {
+            Ok(Value::Bool(v))
+        }
+        fn visit_i64<E>(self, v: i64) -> std::result::Result<Value, E> {
+            Ok(Value::Number(v.into()))
+        }
+        fn visit_u64<E>(self, v: u64) -> std::result::Result<Value, E> {
+            Ok(Value::Number(v.into()))
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> std::result::Result<Value, E> {
+            serde_json::Number::from_f64(v)
+                .map(Value::Number)
+                .ok_or_else(|| E::custom("non-finite JSON number"))
+        }
+        fn visit_str<E>(self, v: &str) -> std::result::Result<Value, E> {
+            Ok(Value::String(v.to_owned()))
+        }
+        fn visit_string<E>(self, v: String) -> std::result::Result<Value, E> {
+            Ok(Value::String(v))
+        }
+        fn visit_none<E>(self) -> std::result::Result<Value, E> {
+            Ok(Value::Null)
+        }
+        fn visit_unit<E>(self) -> std::result::Result<Value, E> {
+            Ok(Value::Null)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(elem) = seq.next_element_seed(UniqueJsonValue)? {
+                out.push(elem);
+            }
+            Ok(Value::Array(out))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Value, A::Error> {
+            let mut out = serde_json::Map::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if out.contains_key(&key) {
+                    return Err(serde::de::Error::custom(format!("duplicate JSON key: {key}")));
+                }
+                let val = map.next_value_seed(UniqueJsonValue)?;
+                out.insert(key, val);
+            }
+            Ok(Value::Object(out))
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_str(raw);
+    let value = UniqueJsonValue
+        .deserialize(&mut de)
+        .map_err(|e| e.to_string())?;
+    de.end().map_err(|e| e.to_string())?;
+    Ok(value)
+}
+
+fn is_bidi_or_control(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{061C}'
+                | '\u{FEFF}'
+        )
+}
+
+fn sanitize_untrusted_text(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if out.chars().count() >= max_chars {
+            break;
+        }
+        if ch == '\n' || ch == '\r' || ch == '\t' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if is_bidi_or_control(ch) {
+            continue;
+        }
+        out.push(ch);
+        prev_space = ch == ' ';
+    }
+    out.trim().to_owned()
+}
+
+fn sanitize_json_strings(val: &Value, max_chars: usize) -> Value {
+    match val {
+        Value::String(s) => Value::String(sanitize_untrusted_text(s, max_chars)),
+        Value::Array(arr) => {
+            Value::Array(arr.iter().map(|v| sanitize_json_strings(v, max_chars)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (sanitize_untrusted_text(k, 80), sanitize_json_strings(v, max_chars)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 fn is_structural_vault_entry_name(name: &str, is_dir: bool) -> bool {
@@ -1966,10 +2201,7 @@ fn is_clinical_payload_bytes(payload: &[u8]) -> bool {
 
 fn safe_enum_str(v: Option<&Value>, allowed: &[&str]) -> Option<Value> {
     let s = v?.as_str()?;
-    allowed
-        .iter()
-        .any(|a| *a == s)
-        .then(|| Value::String(s.to_owned()))
+    allowed.contains(&s).then(|| Value::String(s.to_owned()))
 }
 
 fn safe_lowercase_slug(v: Option<&Value>, max_len: usize) -> Value {
@@ -2528,6 +2760,22 @@ fn spawn_detached_job_worker(
         return Ok(());
     };
     let mut cmd = Command::new(exe);
+    cmd.env_clear();
+    for key in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "OSI_PROJECTS_ROOT",
+    ] {
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
+    }
     cmd.arg("--vault")
         .arg(vault_root)
         .arg("--repo")

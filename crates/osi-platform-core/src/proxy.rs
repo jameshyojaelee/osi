@@ -168,7 +168,7 @@ impl ProxyState {
                 "Requested eLabFTW server differs from the approved one",
             )),
             (Some(pin), _) => Ok(pin),
-            (None, Some(req)) => Ok(req),
+            (None, Some(_)) => Err(blocked("No approved eLabFTW server is pinned")),
             (None, None) => Err(OsiError::invalid(
                 "eLabFTW needs a user-approved HTTPS base URL",
             )),
@@ -214,8 +214,11 @@ pub fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
     }
     let s = ip.segments();
     let v4 = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
-    // Transition formats that carry an IPv4 address: compatible, NAT64 and 6to4.
-    if s[..6] == [0; 6] || (s[..2] == [0x64, 0xff9b] && s[2..6] == [0; 4]) {
+    // Transition formats that carry an IPv4 address: compatible, SIIT (::ffff:0:0:0/96), NAT64 and 6to4.
+    if s[..6] == [0; 6]
+        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
+        || (s[..2] == [0x64, 0xff9b] && s[2..6] == [0; 4])
+    {
         return is_disallowed_ipv4(v4(s[6], s[7]));
     }
     if s[0] == 0x2002 {
@@ -224,7 +227,10 @@ pub fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
     (s[0] & 0xfe00) == 0xfc00 // unique local
         || (s[0] & 0xffc0) == 0xfe80 // link local
         || (s[0] & 0xffc0) == 0xfec0 // site local
+        || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // RFC 6666 discard-only
         || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+        || (s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0) // RFC 5180 benchmarking
+        || (s[0] == 0x2001 && ((s[1] & 0xfff0) == 0x0010 || (s[1] & 0xfff0) == 0x0020)) // ORCHID / ORCHIDv2
         || (s[0] == 0x2001 && s[1] == 0) // Teredo
         || (s[0] == 0x64 && s[1] == 0xff9b) // locally assigned NAT64
 }
@@ -507,6 +513,7 @@ pub fn validate_http_method(raw: &str) -> Result<String> {
 }
 
 pub fn validate_headers(headers: &BTreeMap<String, String>) -> Result<Headers> {
+    let mut seen = std::collections::BTreeSet::new();
     headers
         .iter()
         .map(|(name, value)| {
@@ -523,6 +530,9 @@ pub fn validate_headers(headers: &BTreeMap<String, String>) -> Result<Headers> {
             }
             if FORBIDDEN_PROXY_HEADERS.contains(&name.as_str()) {
                 return Err(blocked("Request header is set by the proxy itself"));
+            }
+            if !seen.insert(name.clone()) {
+                return Err(OsiError::invalid("Duplicate request header"));
             }
             Ok((name, value.clone()))
         })

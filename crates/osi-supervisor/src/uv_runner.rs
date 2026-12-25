@@ -204,7 +204,8 @@ impl UvRunner {
         let spec = ChildSpawnSpec {
             command: command.program.to_string_lossy().into_owned(),
             args: command.args.clone(),
-            env: command.env.clone(),
+            env: BTreeMap::new(),
+            supervisor_env: command.env.clone(),
             cwd: cwd.to_path_buf(),
             privacy: self.privacy,
         };

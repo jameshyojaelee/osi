@@ -320,6 +320,7 @@ impl Process {
             command: spec.command.to_string_lossy().into_owned(),
             args: spec.args.clone(),
             env: spec.env.clone(),
+            supervisor_env: BTreeMap::new(),
             cwd: cwd.to_path_buf(),
             privacy,
         });

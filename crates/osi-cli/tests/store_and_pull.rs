@@ -109,10 +109,24 @@ fn an_assistant_cannot_accept_new_permissions_for_the_user() {
     })
     .unwrap();
     let mut install = |arguments: Value| {
-        let approval = arguments.as_object().unwrap().get("approve").is_some();
+        let approve_sha = arguments
+            .as_object()
+            .unwrap()
+            .get("approveSha")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let approve_fallback = arguments.as_object().unwrap().get("approve").is_some();
         let mut arguments = arguments;
         arguments.as_object_mut().unwrap().remove("approve");
-        if approval {
+        arguments.as_object_mut().unwrap().remove("approveSha");
+        if let Some(sha) = approve_sha {
+            let token = server
+                .broker()
+                .jobs()
+                .issue_approval("osi_install", &sha, None, 60)
+                .unwrap();
+            arguments["approvalToken"] = token.into();
+        } else if approve_fallback {
             let sha = canonical_sha256(&arguments).unwrap();
             let token = server
                 .broker()
@@ -129,8 +143,9 @@ fn an_assistant_cannot_accept_new_permissions_for_the_user() {
     let asked = install(json!({"app": "sigcurve"}));
     assert_eq!(asked["status"], "approval_required");
     assert_eq!(asked["permissionChange"]["firstInstall"], true);
+    let resolved_sha = asked["argsSha256"].as_str().unwrap().to_owned();
     assert_eq!(
-        install(json!({"app": "sigcurve", "approve": true}))["version"],
+        install(json!({"app": "sigcurve", "approveSha": resolved_sha}))["version"],
         "0.3.2"
     );
 

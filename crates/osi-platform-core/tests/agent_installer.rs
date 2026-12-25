@@ -187,3 +187,151 @@ fn an_explicit_home_ignores_the_config_folders_of_the_real_user() {
         "the decoy folder was written to"
     );
 }
+
+#[test]
+fn reconnect_overwrites_stale_osi_env_prunes_pins_and_handles_jsonc_codex_inline_fifo_and_rel_tmp() {
+    use osi_core::privacy::PrivacyTier;
+    use osi_platform_core::agent_installer::{
+        inspect_all_clients_with_home, reject_symlinks_in_path,
+    };
+
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    fs::create_dir_all(home.join(".cursor")).unwrap();
+    fs::create_dir_all(home.join(".codex")).unwrap();
+
+    // Seed VS Code / Cursor JSONC with comments, trailing commas, and a string containing `//`
+    let cursor_path = home.join(".cursor/mcp.json");
+    fs::write(
+        &cursor_path,
+        r#"{
+  // leading comment
+  "mcpServers": {
+    /* keep sibling server */
+    "other": {
+      "command": "node",
+      "args": ["https://example.invalid//path"],
+    },
+    "openscienceinfra": {
+      "command": "old",
+      "args": [],
+      "env": {
+        "USER_CUSTOM": "keep-me",
+        "OSI_PRIVACY_TIER": "open_local_default",
+        "OSI_PINNED_APPS": "sigcurve",
+        "OSI_VAULT_ROOT": "/old/vault",
+      },
+    },
+  },
+}
+"#,
+    )
+    .unwrap();
+
+    // Seed Codex TOML with inline tables for mcp_servers and env
+    let codex_path = home.join(".codex/config.toml");
+    fs::write(
+        &codex_path,
+        r#"mcp_servers = { other = { command = "echo", args = ["hi"] }, openscienceinfra = { command = "old", args = [], env = { USER_CUSTOM = "keep-toml", OSI_PRIVACY_TIER = "open_local_default", OSI_PINNED_APPS = "sigcurve" } } }
+"#,
+    )
+    .unwrap();
+
+    let new_vault = dir.path().join("vault_new");
+    let custom_osi_home = dir.path().join("osi_home_custom");
+    let mut opts = ConnectOptions::for_targets(
+        vec![AgentTarget::Cursor, AgentTarget::Codex],
+        new_vault.clone(),
+        dir.path().to_path_buf(),
+    );
+    opts.home_override = Some(home.clone());
+    opts.codex_home_override = Some(home.join(".codex"));
+    opts.privacy = PrivacyTier::StrictOffline;
+    opts.pinned_slugs = Vec::new();
+    opts.include_repo_arg = true;
+    opts.osi_home_override = Some(custom_osi_home.clone());
+    opts.dry_run = false;
+    // Use scripted server for handshake
+    let script = server(dir.path(), "", TOOLS);
+    let command = dir.path().join("openscienceinfra");
+    fs::write(&command, format!("#!/bin/sh\nexec sh '{script}'\n")).unwrap();
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+    opts.command = command.to_string_lossy().into_owned();
+
+    let report = run_connect(&opts).unwrap();
+    assert!(report.ok && report.handshake.verified);
+
+    // Cursor JSONC parsed, sibling kept, USER_CUSTOM kept, stale OSI_* overwritten/pruned
+    let cursor_doc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&cursor_path).unwrap()).unwrap();
+    assert_eq!(
+        cursor_doc["mcpServers"]["other"]["args"][0],
+        "https://example.invalid//path"
+    );
+    let c_env = &cursor_doc["mcpServers"]["openscienceinfra"]["env"];
+    assert_eq!(c_env["USER_CUSTOM"], "keep-me");
+    assert_eq!(c_env["OSI_PRIVACY_TIER"], "strict_offline");
+    assert_eq!(c_env["OSI_VAULT_ROOT"], new_vault.to_string_lossy().as_ref());
+    assert_eq!(
+        c_env["OSI_HOME"],
+        custom_osi_home.to_string_lossy().as_ref()
+    );
+    assert!(
+        c_env.get("OSI_PINNED_APPS").is_none(),
+        "stale OSI_PINNED_APPS must be removed when unpinned"
+    );
+    let c_args = cursor_doc["mcpServers"]["openscienceinfra"]["args"]
+        .as_array()
+        .unwrap();
+    assert!(c_args.iter().any(|v| v == "--osi-home"));
+    assert!(c_args.iter().any(|v| v == "--repo"));
+
+    // Codex inline TOML converted cleanly, sibling + USER_CUSTOM preserved, OSI_* written & pruned
+    let codex_raw = fs::read_to_string(&codex_path).unwrap();
+    let codex_doc: toml_edit::DocumentMut = codex_raw.parse().unwrap();
+    assert!(codex_doc["mcp_servers"].get("other").is_some());
+    let t_env = codex_doc["mcp_servers"]["openscienceinfra"]["env"]
+        .as_table()
+        .expect("env must be a valid TOML table");
+    assert_eq!(t_env["USER_CUSTOM"].as_str(), Some("keep-toml"));
+    assert_eq!(t_env["OSI_PRIVACY_TIER"].as_str(), Some("strict_offline"));
+    assert!(t_env.get("OSI_PINNED_APPS").is_none());
+
+    // Relative `./tmp` symlink must be rejected even on macOS
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.yaml"), "ok").unwrap();
+    let cwd_dir = dir.path().join("cwd");
+    fs::create_dir_all(&cwd_dir).unwrap();
+    std::os::unix::fs::symlink(&outside, cwd_dir.join("tmp")).unwrap();
+    let orig_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&cwd_dir).unwrap();
+    let rel_err = reject_symlinks_in_path(Path::new("tmp/secret.yaml")).unwrap_err();
+    std::env::set_current_dir(&orig_cwd).unwrap();
+    assert_eq!(rel_err.code, ErrorCode::PathTraversal);
+
+    // FIFO at ~/.cursor/mcp.json must NOT hang connect or doctor inspection
+    let fifo_home = dir.path().join("fifo_home");
+    fs::create_dir_all(fifo_home.join(".cursor")).unwrap();
+    let fifo_path = fifo_home.join(".cursor/mcp.json");
+    let mkfifo_status = Command::new("mkfifo").arg(&fifo_path).status().unwrap();
+    assert!(mkfifo_status.success());
+
+    let mut fifo_opts = ConnectOptions::for_targets(
+        vec![AgentTarget::Cursor],
+        dir.path().join("vault_fifo"),
+        dir.path().to_path_buf(),
+    );
+    fifo_opts.home_override = Some(fifo_home.clone());
+    fifo_opts.dry_run = true;
+    let err = run_connect(&fifo_opts).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+
+    let statuses = inspect_all_clients_with_home(
+        &dir.path().join("vault_fifo"),
+        dir.path(),
+        Some(&fifo_home),
+    );
+    let cursor_st = statuses.iter().find(|s| s.target == "cursor").unwrap();
+    assert!(!cursor_st.configured);
+}

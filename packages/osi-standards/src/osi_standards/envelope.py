@@ -20,6 +20,8 @@ import mimetypes
 import os
 import re
 import secrets
+import stat
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -103,23 +105,61 @@ def clean(obj: Any) -> Any:
 
 
 def _reject_symlink_path(path: str | os.PathLike[str]) -> str:
-    target = os.path.abspath(os.fspath(path))
-    parent = os.path.dirname(target)
-    if os.path.islink(target):
-        raise SkillError("INVALID_ARGUMENT", f"refusing to access symlink target: {os.path.basename(target)}")
-    if parent and os.path.islink(parent):
-        raise SkillError("INVALID_ARGUMENT", f"refusing to access symlink directory: {os.path.basename(parent)}")
+    raw = os.fspath(path)
+    is_abs = os.path.isabs(raw)
+    if not is_abs:
+        # Walk relative components first so relative `./tmp/evil` cannot slip past macOS `/tmp` allowance.
+        cur_rel = ""
+        for part in Path(raw).parts:
+            if part == ".":
+                continue
+            if part == "..":
+                raise SkillError("INVALID_ARGUMENT", "refusing parent traversal (..) in path")
+            cur_rel = os.path.join(cur_rel, part) if cur_rel else part
+            if os.path.islink(cur_rel):
+                raise SkillError("INVALID_ARGUMENT", f"refusing to access symlink component: {part}")
+
+    target = os.path.abspath(raw)
+    parts = Path(target).parts
+    cur = parts[0] if parts else ""
+    for depth, part in enumerate(parts[1:], start=1):
+        cur = os.path.join(cur, part)
+        is_macos_root_link = (
+            sys.platform == "darwin"
+            and is_abs
+            and depth == 1
+            and part in ("var", "tmp", "etc")
+        )
+        if is_macos_root_link:
+            continue
+        if os.path.islink(cur):
+            raise SkillError("INVALID_ARGUMENT", f"refusing to access symlink component: {part}")
     return target
 
 
+def _open_regular_read(path: str | os.PathLike[str], *, mode: str = "rb"):
+    target = _reject_symlink_path(path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(target, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SkillError("INVALID_ARGUMENT", f"refusing non-regular file: {os.path.basename(target)}")
+    except BaseException:
+        os.close(fd)
+        raise
+    if "b" in mode:
+        return os.fdopen(fd, mode)
+    return os.fdopen(fd, mode, encoding="utf-8")
+
+
 def dump(obj: Any, path: str | os.PathLike[str]) -> None:
-    """Atomically write JSON with 0o600 permissions while refusing symlink targets/parents."""
+    """Atomically write JSON with 0o600 permissions while refusing symlink targets/ancestors."""
     target = _reject_symlink_path(path)
     parent = os.path.dirname(target)
     if parent:
         os.makedirs(parent, exist_ok=True)
-        if os.path.islink(parent):
-            raise SkillError("INVALID_ARGUMENT", f"refusing to write inside symlink directory: {os.path.basename(parent)}")
+        _reject_symlink_path(parent)
     if os.path.islink(target):
         raise SkillError("INVALID_ARGUMENT", f"refusing to overwrite symlink target: {os.path.basename(target)}")
     payload = (json.dumps(clean(obj), indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
@@ -150,9 +190,8 @@ def normalize_media_type(filename_or_type: str) -> str:
 
 
 def sha256(path: str | os.PathLike[str]) -> str:
-    _reject_symlink_path(path)
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with _open_regular_read(path, mode="rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
@@ -231,21 +270,42 @@ def check_design(d: dict[str, Any], *, require_inferential: bool = False) -> dic
                 raise bad(f"sample {sid!r} technicalRepOf cannot reference itself")
             if rep not in seen_samples:
                 raise bad(f"sample {sid!r} technicalRepOf references unknown sampleId {rep!r}")
+            if seen_samples[rep]["role"] == "excluded":
+                raise bad(f"sample {sid!r} technicalRepOf cannot reference excluded sample {rep!r}")
             if seen_samples[rep]["unitId"] != s["unitId"]:
                 raise bad(f"sample {sid!r} technicalRepOf {rep!r} belongs to a different unitId")
+            visited = {sid}
+            cur = rep
+            while cur is not None:
+                if cur in visited:
+                    raise bad(f"sample {sid!r} technicalRepOf contains a cycle")
+                visited.add(cur)
+                cur = seen_samples.get(cur, {}).get("technicalRepOf")
 
     if d["unitVsCondition"] == "nested" and any(len(c) > 1 for c in conditions.values()):
         raise bad("a unit appears under more than one condition; use crossed or fix unitId", "DESIGN_CROSSED_CONFLICT")
 
     n_units = len(conditions)
     n_samples = sum(s["role"] != "excluded" for s in samples)
+    active_conditions = {c for conds in conditions.values() for c in conds}
     if n_samples == 0 or n_units == 0:
         raise bad("all samples are excluded; at least one active experimental unit is required")
-    if require_inferential and n_units < 2:
-        raise bad(
-            "inferential comparison requires at least 2 independent experimental units",
-            "DESIGN_INSUFFICIENT_UNITS",
-        )
+    if require_inferential:
+        if d["source"] != "user_confirmed":
+            raise bad(
+                "inferential comparison requires a user_confirmed design (not inferred_from_filename)",
+                "DESIGN_UNCONFIRMED",
+            )
+        if n_units < 2:
+            raise bad(
+                "inferential comparison requires at least 2 independent experimental units",
+                "DESIGN_INSUFFICIENT_UNITS",
+            )
+        if len(active_conditions) < 2:
+            raise bad(
+                "inferential comparison requires at least 2 distinct conditions",
+                "DESIGN_INSUFFICIENT_CONDITIONS",
+            )
 
     return dict(
         experimentalUnit=exp_unit,
@@ -298,7 +358,7 @@ def build_calibration(
         um_v = float(number(um_per_px, "um_per_px", positive=True))
         px_v = float(number(px_per_um, "px_per_um", positive=True))
         converted = 1.0 / px_v
-        if abs(um_v - converted) / max(um_v, converted) > 0.01:
+        if abs(um_v - converted) / max(um_v, converted) > 1e-4:
             raise SkillError(
                 "CALIBRATION_CONFLICT",
                 f"Conflicting um_per_px={um_v} and px_per_um={px_v} (1/px_per_um={converted})",
@@ -379,9 +439,7 @@ class OsiRunEnvelope:
         cfg = cfg or {}
         self.app = app
         self.tool = tool
-        raw_outdir = os.path.abspath(os.fspath(outdir))
-        if os.path.islink(raw_outdir):
-            raise SkillError("INVALID_ARGUMENT", f"refusing symlinked output directory: {os.path.basename(raw_outdir)}")
+        raw_outdir = _reject_symlink_path(outdir)
         self.outdir = raw_outdir
         self.journal_preset = journal_preset
         self.state = study_state(cfg)
@@ -397,9 +455,9 @@ class OsiRunEnvelope:
         if os.path.islink(existing_osi):
             raise SkillError("INVALID_ARGUMENT", "refusing symlinked run.osi.json in output directory")
         try:
-            with open(existing_osi, encoding="utf-8") as fh:
+            with _open_regular_read(existing_osi, mode="r") as fh:
                 self.attempt = int(json.load(fh)["attemptIndex"]) + 1
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, SkillError):
             self.attempt = 1
         style.forget(self.outdir)
 
@@ -453,8 +511,12 @@ class OsiRunEnvelope:
             raise ValueError(f"claimType must be one of {CLAIMS}, got {claim!r}")
         if isinstance(value, (bool, np.bool_)):
             raise SkillError("INVALID_ARGUMENT", f"metric {name}: boolean value is not a valid measurement")
+        if value is not None and not isinstance(value, (int, float, np.number)):
+            raise SkillError("INVALID_ARGUMENT", f"metric {name}: expected numeric value or None, got {type(value).__name__}")
         if isinstance(denominator, (bool, np.bool_)):
             raise SkillError("INVALID_ARGUMENT", f"metric {name}: boolean denominator is not valid")
+        if denominator is not None and not isinstance(denominator, (int, float, np.number)):
+            raise SkillError("INVALID_ARGUMENT", f"metric {name}: expected numeric denominator or None, got {type(denominator).__name__}")
         cleaned_value = clean(value)
         cleaned_denom = clean(denominator)
         missing_list = [str(m) for m in missing if str(m)]
@@ -513,10 +575,20 @@ class OsiRunEnvelope:
     def _artifacts(self, files: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Emit vault:// URIs only when outdir is strictly inside OSI_VAULT_ROOT without symlinks."""
         root = os.environ.get("OSI_VAULT_ROOT")
-        if not root or os.path.islink(root) or os.path.islink(self.outdir):
+        if not root:
+            return []
+        try:
+            _reject_symlink_path(root)
+            _reject_symlink_path(self.outdir)
+        except SkillError:
             return []
         real_root = os.path.realpath(root)
         real_out = os.path.realpath(self.outdir)
+        try:
+            if os.path.commonpath([real_root, real_out]) != real_root:
+                return []
+        except ValueError:
+            return []
         rel = os.path.relpath(real_out, real_root)
         rel_parts = rel.split(os.sep)
         if rel_parts[0] in (".", ".."):
@@ -534,8 +606,12 @@ class OsiRunEnvelope:
                 f_cur = os.path.join(f_cur, seg)
                 if os.path.islink(f_cur):
                     raise SkillError("INVALID_ARGUMENT", f'refusing symlinked artifact inside vault: {f["file"]}')
-            if os.path.exists(f_cur) and not os.path.realpath(f_cur).startswith(real_root + os.sep):
-                continue
+            if os.path.exists(f_cur):
+                try:
+                    if os.path.commonpath([real_root, os.path.realpath(f_cur)]) != real_root:
+                        continue
+                except ValueError:
+                    continue
             out.append(
                 dict(
                     artifactId=uuid7(),

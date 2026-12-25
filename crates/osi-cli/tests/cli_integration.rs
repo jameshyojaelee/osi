@@ -9,7 +9,7 @@ use osi_cli::mcp_server::{
 };
 use osi_cli::scaffold::{ScaffoldOptions, scaffold_app};
 use osi_cli::{doctor_report_with_options, verify_packs_with_osi_home};
-use osi_core::canonical::{canonical_json, canonical_sha256, sha256_hex};
+use osi_core::canonical::{canonical_json, sha256_hex};
 use osi_core::manifest::TrustedKeys;
 use osi_core::privacy::PrivacyTier;
 use osi_core::vault::Vault;
@@ -494,14 +494,17 @@ fn mcp_install_verifies_ed25519_and_consumes_single_use_approval() {
         "approval_required"
     );
 
-    let args_sha = canonical_sha256(&json!({ "app": "demo-app", "version": "1.0.0" })).unwrap();
+    let args_sha = step1["result"]["structuredContent"]["argsSha256"]
+        .as_str()
+        .expect("approval_required must include resolved argsSha256")
+        .to_owned();
     let token = srv
         .broker()
         .jobs()
         .issue_approval("osi_install", &args_sha, None, 60)
         .unwrap();
 
-    // Step 2: installs atomically into ~/.osi/apps/demo-app/1.0.0/
+    // Step 2: installs atomically into ~/.osi/apps/demo-app/1.0.0/ without leaking host installDir
     let step2 = srv
         .handle_request(json!({
             "jsonrpc": "2.0",
@@ -514,6 +517,14 @@ fn mcp_install_verifies_ed25519_and_consumes_single_use_approval() {
         }))
         .unwrap();
     assert_eq!(step2["result"]["isError"], false);
+    assert!(
+        step2["result"]["structuredContent"].get("installDir").is_none(),
+        "MCP osi_install receipt must not leak raw host installDir"
+    );
+    assert_eq!(
+        step2["result"]["structuredContent"]["appUri"],
+        "osiapp://demo-app/1.0.0/"
+    );
     assert!(osi_home.join("apps/demo-app/1.0.0/osi-app.json").is_file());
 
     // Immediately visible to osi_find (with installedOnly: true) in the same session

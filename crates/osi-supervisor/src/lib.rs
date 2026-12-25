@@ -16,6 +16,7 @@ pub mod transport;
 pub mod uv_runner;
 
 pub use broker::{
+    capability_requires_calibration, is_inferential_capability, is_verified_core_pack,
     pixelogy_privacy_arg, ActOutcome, ActRequest, Broker, FindMatch, LiveExecutor, LoadedPack,
     PackCatalog, PreflightReport, PreflightStatus, RunRequest, ToolExecutor, WorkerExecutionResult,
 };

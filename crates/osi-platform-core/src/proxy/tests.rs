@@ -180,6 +180,13 @@ fn private_loopback_and_embedded_addresses_are_blocked() {
         "::ffff:127.0.0.1",
         "::ffff:10.0.0.1",
         "::ffff:169.254.169.254",
+        "::ffff:0:127.0.0.1",
+        "::ffff:0:10.0.0.1",
+        "::ffff:0:169.254.169.254",
+        "100::1",
+        "2001:2::1",
+        "2001:10::1",
+        "2001:20::1",
         "::127.0.0.1",
         "::10.0.0.1",
         "64:ff9b::127.0.0.1",
@@ -317,14 +324,17 @@ fn elabftw_stays_on_the_approved_server_and_path() {
         assert!(validate_elabftw_url(bad, &base).is_err(), "{bad:?}");
     }
 
-    // Without an approved base nothing is sent; a pinned one cannot be replaced by a request.
+    // Without a host-pinned base nothing is sent — even if the request supplies approvedBaseUrl.
     let state = online();
     let mut request = eln(ElnProvider::ElabFtw, "GET", "https://evil.org/api");
     let mock = Mock::new(vec![json_reply(200, "{}")]);
     let err = run(execute_eln_request(&state, &mock, &request)).unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
-    state.pin_elabftw_base("https://eln.uni.edu/lab").unwrap();
     request.approved_base_url = Some("https://evil.org".into());
+    let err = run(execute_eln_request(&state, &mock, &request)).unwrap_err();
+    assert_eq!(err.code, ErrorCode::PrivacyDenied);
+    assert_eq!(mock.lookups(), 0);
+    state.pin_elabftw_base("https://eln.uni.edu/lab").unwrap();
     let err = run(execute_eln_request(&state, &mock, &request)).unwrap_err();
     assert_eq!(err.code, ErrorCode::PrivacyDenied);
     assert_eq!(mock.lookups(), 0);
@@ -441,6 +451,14 @@ fn methods_headers_and_bodies_are_checked_before_any_lookup() {
     assert!(one("x-a", "b\r\nHost: evil").is_err());
     assert!(one("x a", "b").is_err());
     assert!(one("", "b").is_err());
+    let dup = BTreeMap::from([
+        ("Authorization".to_owned(), "Bearer a".to_owned()),
+        ("authorization".to_owned(), "Bearer b".to_owned()),
+    ]);
+    assert_eq!(
+        validate_headers(&dup).unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
 
     assert_eq!(decode_request_body(None, None).unwrap(), None);
     assert_eq!(

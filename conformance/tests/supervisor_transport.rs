@@ -314,21 +314,33 @@ fn pinned_tools_pass_the_same_design_gate() {
     assert_eq!(error["code"], "DESIGN_UNCONFIRMED");
 }
 
-/// pStash answers `{"ok": true, "tm": {"tm": 67.49, ...}}`. An empty "pass" hides that answer.
+/// pStash answers `{"ok": true, "secondary": {"hairpin": {"tm": 50.7}}, "tm": {"tm": 67.49, ...}}`.
+/// Primary primer `tm` must preserve its semantic value (67.49) and never be stolen by hairpin `tm`.
 #[test]
 fn a_nested_studio_result_is_not_an_empty_pass() {
     let sandbox = Sandbox::new();
-    let body = json!({"ok": true, "tm": {"tm": 67.49, "gcPercent": 50.0}});
+    let body = json!({
+        "ok": true,
+        "secondary": {
+            "hairpin": {"tm": 50.7, "deltaG": -0.95},
+            "selfDimer": {"tm": 51.4, "deltaG": -12.94}
+        },
+        "tm": {"tm": 67.49, "deltaG": -24.07, "gcPercent": 50.0}
+    });
     let host = mcp_studio(
         &sandbox,
         Some(json!({"content": [], "structuredContent": body})),
     );
     let mut mcp = Mcp::start(&sandbox, BIN, host.root(), &[], &[]);
     let result = mcp.run("studio", "go", json!({})).unwrap();
+    let metrics = result["data"]["metrics"].as_object().expect("metrics object");
     assert!(
-        result["data"].to_string().contains("67.49") || result["qc"]["auto"] != "pass",
-        "{result}"
+        metrics.values().any(|v| v.as_f64() == Some(67.49)),
+        "expected primer tm 67.49 in metrics: {result}"
     );
+    if let Some(top_tm) = metrics.get("tm").and_then(Value::as_f64) {
+        assert_eq!(top_tm, 67.49, "secondary hairpin tm stole top-level tm: {result}");
+    }
 }
 
 /// Pixelogy's pack names `pixelogy-hpc` as a helper for batch work beside its MCP server.

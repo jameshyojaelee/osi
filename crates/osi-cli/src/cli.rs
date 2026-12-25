@@ -609,11 +609,13 @@ pub fn execute(cli: Cli) -> Result<CliOutput> {
             let mut broker = open_broker_with_osi_home(&vault_root, &repo_root, privacy, osi_home.as_deref())?;
             let parsed_args = load_args_value(args.args.as_deref())?;
             let design = if let Some(ref design_path) = args.design {
-                let bytes = fs::read(design_path)?;
+                crate::connect::reject_symlinks_in_path(design_path)?;
+                let bytes = crate::connect::read_regular_file_bounded(design_path, 4 * 1024 * 1024)?;
                 Some(serde_json::from_slice::<Value>(&bytes)?)
             } else {
                 None
             };
+            let target_path = crate::mcp_server::extract_target_path_for_privacy(&parsed_args);
             let env = broker.run(RunRequest {
                 session_id: format!("cli_{}", uuid_v7()),
                 app: args.app,
@@ -626,7 +628,7 @@ pub fn execute(cli: Cli) -> Result<CliOutput> {
                 dry_run: args.dry_run,
                 host_launched: true,
                 attested_local_model: false,
-                target_path: None,
+                target_path,
             })?;
             Ok(CliOutput {
                 value: serde_json::to_value(env)?,
@@ -728,6 +730,9 @@ pub fn execute(cli: Cli) -> Result<CliOutput> {
             let mut opts = ConnectOptions::for_targets(targets, vault_root, repo_root);
             opts.dry_run = cargs.dry_run;
             opts.privacy = privacy;
+            opts.include_repo_arg =
+                cli.repo.is_some() || std::env::var_os("OSI_REPO_ROOT").is_some();
+            opts.osi_home_override = osi_home;
             if let Some(pin) = cargs.pin.as_deref() {
                 opts.pinned_slugs = parse_pinned_slugs(Some(pin));
             }
@@ -777,12 +782,7 @@ pub fn execute(cli: Cli) -> Result<CliOutput> {
             })
         }
         Commands::Models(margs) => {
-            let resolved_home = osi_home.unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join(".openscienceinfra")
-            });
+            let resolved_home = osi_home.map_or_else(default_osi_home, Ok)?;
             let value = handle_models(&resolved_home, margs.action)?;
             Ok(CliOutput {
                 value,
@@ -823,6 +823,40 @@ pub fn execute(cli: Cli) -> Result<CliOutput> {
                 exit_code: 0,
             })
         }
+    }
+}
+
+fn resolve_batch_item_path_key(
+    broker: &Broker<impl osi_supervisor::ToolExecutor>,
+    app: &str,
+    tool: &str,
+) -> String {
+    const CANDIDATES: &[&str] = &[
+        "image_path",
+        "filePath",
+        "file_path",
+        "inputPath",
+        "input_path",
+        "slidePath",
+        "slide_path",
+        "imagePath",
+        "path",
+    ];
+    if let Ok(pack) = broker.catalog().get(app) {
+        if let Ok(cap) = pack.capability(tool) {
+            if let Some(props) = cap.input_schema.get("properties").and_then(Value::as_object) {
+                for &cand in CANDIDATES {
+                    if props.contains_key(cand) {
+                        return cand.to_owned();
+                    }
+                }
+            }
+        }
+    }
+    if app == "cytocount" {
+        "image_path".to_owned()
+    } else {
+        "filePath".to_owned()
     }
 }
 
@@ -963,22 +997,24 @@ fn run_job_worker(
 
         let mut item_args = base_args.clone();
         if item.item_key != "__single__" {
+            let path_key = resolve_batch_item_path_key(&broker, &job.app, &job.tool);
             if let Some(obj) = item_args.as_object_mut() {
                 for array_key in ["filePaths", "files", "items"] {
                     obj.remove(array_key);
                 }
-                if job.app == "cytocount" {
-                    obj.insert("image_path".into(), Value::String(item.item_key.clone()));
-                } else {
-                    obj.insert("filePath".into(), Value::String(item.item_key.clone()));
-                }
+                obj.insert(path_key, Value::String(item.item_key.clone()));
             }
         }
 
         let target_path = crate::mcp_server::extract_target_path_for_privacy(&item_args);
         let item_clinical = target_path
             .as_deref()
-            .is_some_and(crate::mcp_server::is_clinical_wsi_extension);
+            .is_some_and(crate::mcp_server::is_clinical_wsi_extension)
+            || (item.item_key != "__single__"
+                && crate::mcp_server::path_str_is_clinical_in_vault(
+                    broker.vault(),
+                    &item.item_key,
+                ));
         if item_clinical && !attested_local_model {
             let err = OsiError::new(
                 ErrorCode::StrictOfflineBlocked,

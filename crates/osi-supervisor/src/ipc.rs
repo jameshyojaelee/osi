@@ -266,13 +266,13 @@ fn check_unix_peer(stream: &UnixStream, claimed_pid: u32) -> Result<()> {
                 &mut len,
             )
         };
-        return validate_unix_peer_creds(
+        validate_unix_peer_creds(
             uid_rc,
             my_uid,
             peer_uid as u32,
             Some((pid_rc, len as usize, expected_len, peer_pid as i32)),
             claimed_pid,
-        );
+        )
     }
 
     #[cfg(any(

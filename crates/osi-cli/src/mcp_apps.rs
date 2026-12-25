@@ -1491,7 +1491,7 @@ fn histogram(value: &Value) -> Filtered<Value> {
         .ok_or(Refused::Invalid)?;
     let min = value["min"].as_f64().filter(|v| v.is_finite()).ok_or(Refused::Invalid)?;
     let max = value["max"].as_f64().filter(|v| v.is_finite()).ok_or(Refused::Invalid)?;
-    if !(max > min) {
+    if max <= min {
         return Err(Refused::Invalid);
     }
     Ok(json!({ "min": value["min"], "max": value["max"], "counts": counts }))
@@ -1709,8 +1709,7 @@ fn is_spatial_metric_name_or_unit(key: &str, unit: Option<&str>) -> bool {
         let u_low = u
             .trim()
             .to_ascii_lowercase()
-            .replace('\u{3bc}', "u")
-            .replace('µ', "u");
+            .replace(['\u{3bc}', 'µ'], "u");
         if u_low.contains("um")
             || u_low.contains("mm")
             || u_low.contains("/ml")

@@ -267,21 +267,32 @@ pub fn model_preferences_path(osi_home: &Path) -> PathBuf {
 }
 
 pub fn load_model_preferences(osi_home: &Path) -> Result<ModelPreferences> {
+    crate::agent_installer::reject_symlinks_in_path(osi_home)?;
     let path = model_preferences_path(osi_home);
-    if !path.exists() {
-        return Ok(ModelPreferences {
-            schema_version: 1,
-            models: BTreeMap::new(),
-        });
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(OsiError::new(
+                    ErrorCode::PathTraversal,
+                    "Refusing non-regular or symlinked model preferences file",
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ModelPreferences {
+                schema_version: 1,
+                models: BTreeMap::new(),
+            });
+        }
+        Err(e) => return Err(e.into()),
     }
-    let meta = fs::symlink_metadata(&path)?;
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        return Err(OsiError::new(
-            ErrorCode::PathTraversal,
-            "Refusing non-regular or symlinked model preferences file",
-        ));
-    }
-    let raw = fs::read_to_string(&path)?;
+    let bytes = crate::agent_installer::read_regular_file_bounded(&path, 64 * 1024)?;
+    let raw = String::from_utf8(bytes).map_err(|_| {
+        OsiError::new(
+            ErrorCode::InvalidArgument,
+            "Malformed model preferences UTF-8",
+        )
+    })?;
     let parsed: ModelPreferences = serde_json::from_str(&raw).map_err(|_| {
         OsiError::new(
             ErrorCode::InvalidArgument,
@@ -293,16 +304,10 @@ pub fn load_model_preferences(osi_home: &Path) -> Result<ModelPreferences> {
 
 /// Atomically persist model preferences with strict `0600` owner-only permissions.
 pub fn save_model_preferences(osi_home: &Path, prefs: &ModelPreferences) -> Result<PathBuf> {
+    crate::agent_installer::reject_symlinks_in_path(osi_home)?;
     fs::create_dir_all(osi_home)?;
     let target = model_preferences_path(osi_home);
-    if let Ok(meta) = fs::symlink_metadata(&target) {
-        if meta.file_type().is_symlink() {
-            return Err(OsiError::new(
-                ErrorCode::PathTraversal,
-                "Refusing symlink at model preferences path",
-            ));
-        }
-    }
+    crate::agent_installer::reject_symlinks_in_path(&target)?;
     let mut rendered = serde_json::to_string_pretty(prefs)?;
     rendered.push('\n');
 
@@ -316,21 +321,16 @@ pub fn save_model_preferences(osi_home: &Path, prefs: &ModelPreferences) -> Resu
     }
     let mut file = opts.open(&tmp)?;
     file.write_all(rendered.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
     file.flush()?;
     file.sync_all()?;
     drop(file);
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    }
     fs::rename(&tmp, &target)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
-    }
     Ok(target)
 }
 
