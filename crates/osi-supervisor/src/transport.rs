@@ -234,11 +234,23 @@ impl StdioRpcClient {
 
         let (stdout_tx, stdout_rx) = mpsc::channel::<std::io::Result<String>>();
         let stdout_thread = thread::spawn(move || {
+            const MAX_STDIO_LINE_BYTES: u64 = 16 * 1024 * 1024;
             let mut reader = BufReader::new(stdout);
             loop {
                 let mut line = String::new();
-                match reader.read_line(&mut line) {
+                match reader
+                    .by_ref()
+                    .take(MAX_STDIO_LINE_BYTES + 1)
+                    .read_line(&mut line)
+                {
                     Ok(0) => break,
+                    Ok(_) if (line.len() as u64) > MAX_STDIO_LINE_BYTES => {
+                        let _ = stdout_tx.send(Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "child stdio line exceeds 16 MiB cap",
+                        )));
+                        break;
+                    }
                     Ok(_) => {
                         if stdout_tx.send(Ok(line)).is_err() {
                             break;
@@ -723,7 +735,16 @@ fn has_origin_prefix(origin: &str, prefix: &str) -> bool {
     let Some(rest) = origin.strip_prefix(prefix) else {
         return false;
     };
-    rest.is_empty() || rest.starts_with(':') || rest.starts_with('/')
+    if rest.is_empty() || rest == "/" {
+        return true;
+    }
+    if let Some(port_part) = rest.strip_prefix(':') {
+        let port_str = port_part.strip_suffix('/').unwrap_or(port_part);
+        return !port_str.is_empty()
+            && port_str.bytes().all(|b| b.is_ascii_digit())
+            && port_str.parse::<u16>().is_ok_and(|p| p >= 1);
+    }
+    false
 }
 
 fn valid_origin(origin: &str) -> bool {
@@ -751,9 +772,19 @@ where
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
 
+    const MAX_HTTP_LINE_BYTES: u64 = 16 * 1024;
+    const MAX_HTTP_HEADERS: usize = 64;
+
     let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
+    let req_n = reader
+        .by_ref()
+        .take(MAX_HTTP_LINE_BYTES + 1)
+        .read_line(&mut request_line)?;
+    if req_n == 0 {
         return Ok(());
+    }
+    if (request_line.len() as u64) > MAX_HTTP_LINE_BYTES {
+        return write_http_response(&mut stream, 431, r#"{"error":"request line too large"}"#);
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
@@ -766,20 +797,40 @@ where
     let mut origin_hdr: Option<String> = None;
     let mut auth_hdr: Option<String> = None;
     let mut content_len: usize = 0;
+    let mut header_count: usize = 0;
 
     loop {
         let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
+        let n = reader
+            .by_ref()
+            .take(MAX_HTTP_LINE_BYTES + 1)
+            .read_line(&mut line)?;
         if n == 0 || line == "\r\n" || line == "\n" {
             break;
         }
+        if (line.len() as u64) > MAX_HTTP_LINE_BYTES || header_count >= MAX_HTTP_HEADERS {
+            return write_http_response(&mut stream, 431, r#"{"error":"header too large"}"#);
+        }
+        header_count += 1;
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim().to_owned();
             match key.as_str() {
-                "host" => host_hdr = Some(val),
-                "origin" => origin_hdr = Some(val),
-                "authorization" => auth_hdr = Some(val),
+                "host" => {
+                    if host_hdr.replace(val).is_some() {
+                        return write_http_response(&mut stream, 400, r#"{"error":"duplicate host"}"#);
+                    }
+                }
+                "origin" => {
+                    if origin_hdr.replace(val).is_some() {
+                        return write_http_response(&mut stream, 403, r#"{"error":"duplicate origin"}"#);
+                    }
+                }
+                "authorization" => {
+                    if auth_hdr.replace(val).is_some() {
+                        return write_http_response(&mut stream, 401, r#"{"error":"duplicate authorization"}"#);
+                    }
+                }
                 "content-length" => content_len = val.parse().unwrap_or(usize::MAX),
                 _ => {}
             }
@@ -985,8 +1036,15 @@ for line in sys.stdin:
         .unwrap();
         assert_eq!(status, 403);
 
-        // Origin subdomain spoofing & "null" origin -> 403
-        for bad_origin in ["http://localhost.evil.com", "http://127.0.0.1.evil.com", "null"] {
+        // Origin subdomain/userinfo/path spoofing & "null" origin -> 403
+        for bad_origin in [
+            "http://localhost.evil.com",
+            "http://127.0.0.1.evil.com",
+            "http://localhost:80@evil.com",
+            "http://localhost/evil",
+            "http://127.0.0.1:99999",
+            "null",
+        ] {
             let (status, _) = http_mcp_call(
                 server.addr(),
                 server.bearer_token(),

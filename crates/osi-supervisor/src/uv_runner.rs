@@ -115,13 +115,12 @@ impl UvRunner {
 
         let snapshot = match &spec.lock {
             UvLock::Requirements { file } => vec![("requirements.txt", read_lock_file(file)?)],
-            UvLock::Project { dir } => vec![
-                ("uv.lock", read_lock_file(&dir.join("uv.lock"))?),
-                (
-                    "pyproject.toml",
-                    read_lock_file(&dir.join("pyproject.toml"))?,
-                ),
-            ],
+            UvLock::Project { dir } => {
+                let uv_lock = read_lock_file(&dir.join("uv.lock"))?;
+                let pyproject = read_lock_file(&dir.join("pyproject.toml"))?;
+                check_pyproject_toml(&pyproject)?;
+                vec![("uv.lock", uv_lock), ("pyproject.toml", pyproject)]
+            }
         };
         let lock_sha256 = sha256_hex(&snapshot[0].1);
         if spec
@@ -149,6 +148,7 @@ impl UvRunner {
         let mut env = spec.env.clone();
         env.insert("PYTHONNOUSERSITE".into(), "1".into());
         env.insert("PYTHONDONTWRITEBYTECODE".into(), "1".into());
+        env.insert("PYTHONSAFEPATH".into(), "1".into());
         Ok(UvPlan {
             lock_sha256,
             package_count,
@@ -292,14 +292,57 @@ fn venv_python(environment_dir: &Path) -> PathBuf {
     }
 }
 
+#[cfg(unix)]
+fn apply_nofollow_nonblock(opts: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        opts.custom_flags(0x0100 | 0x0004); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64"
+        )
+    ))]
+    {
+        opts.custom_flags(0x20000 | 0x0800); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm")
+    ))]
+    {
+        opts.custom_flags(0x8000 | 0x0800); // O_NOFOLLOW | O_NONBLOCK
+    }
+}
+
 fn lock_environment(dir: &Path) -> Result<File> {
     let path = dir.join("build.lock");
     reject_link(&path)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = opts.open(path).map_err(|e| {
+        if matches!(e.raw_os_error(), Some(62 | 40)) {
+            OsiError::new(
+            ErrorCode::PathTraversal,
+            "Refusing symlink or non-regular lock file",
+        )
+        } else {
+            e.into()
+        }
+    })?;
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::new(ErrorCode::PathTraversal, "Refusing symlink or non-regular lock file"));
+    }
     FileExt::lock_exclusive(&file)?;
     Ok(file)
 }
@@ -326,18 +369,63 @@ fn is_python_version(version: &str) -> bool {
 
 fn read_lock_file(path: &Path) -> Result<Vec<u8>> {
     reject_link(path)?;
-    let file = File::open(path).map_err(|_| {
-        OsiError::new(
-            ErrorCode::NotFound,
-            "A hash-locked requirements.txt or uv.lock project is required",
-        )
-    })?;
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        apply_nofollow_nonblock(&mut opts);
+    }
+    let file = match opts.open(path) {
+        Ok(f) => f,
+        Err(e) if matches!(e.raw_os_error(), Some(62 | 40)) => return Err(OsiError::new(ErrorCode::PathTraversal, "Refusing symlink or non-regular lock file")),
+        Err(_) => {
+            return Err(OsiError::new(
+                ErrorCode::NotFound,
+                "A hash-locked requirements.txt or uv.lock project is required",
+            ));
+        }
+    };
+    if !file.metadata()?.is_file() {
+        return Err(OsiError::new(ErrorCode::PathTraversal, "Refusing symlink or non-regular lock file"));
+    }
     let mut bytes = Vec::new();
     file.take(MAX_LOCK_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_LOCK_BYTES {
         return Err(OsiError::invalid("Lock file is too large"));
     }
     Ok(bytes)
+}
+
+fn check_pyproject_toml(bytes: &[u8]) -> Result<()> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| OsiError::invalid("pyproject.toml is not UTF-8 text"))?;
+    let doc = text
+        .parse::<DocumentMut>()
+        .map_err(|_| OsiError::invalid("pyproject.toml is not valid TOML"))?;
+    if let Some(uv_tbl) = doc
+        .get("tool")
+        .and_then(Item::as_table_like)
+        .and_then(|t| t.get("uv"))
+        .and_then(Item::as_table_like)
+    {
+        for forbidden in [
+            "index",
+            "index-url",
+            "extra-index-url",
+            "find-links",
+            "sources",
+            "allow-insecure-host",
+            "no-binary",
+            "no-build-isolation",
+        ] {
+            if uv_tbl.get(forbidden).is_some() {
+                return Err(OsiError::invalid(
+                    "pyproject.toml [tool.uv] index, source or binary overrides are not allowed in a locked project",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_strong_hash(hash: &str) -> bool {
@@ -355,15 +443,22 @@ fn is_strong_hash(hash: &str) -> bool {
 
 /// Accepts only `name[extras]==version ; marker --hash=...` entries. Returns how many there are.
 fn check_requirements(text: &str) -> Result<usize> {
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\r')
+    {
+        return Err(OsiError::invalid(
+            "Control characters and tabs are not allowed in a locked requirements file",
+        ));
+    }
     let mut entries = 0;
     let mut entry = String::new();
-    for line in text.lines().chain([""]) {
-        let line = line.trim();
-        // A comment starts the line or follows a space; `#` inside a URL is not one.
-        let line = if line.starts_with('#') {
+    for raw_line in text.lines().chain([""]) {
+        let trimmed = raw_line.trim();
+        let line = if trimmed.starts_with('#') {
             ""
         } else {
-            line.split(" #").next().unwrap_or("").trim_end()
+            strip_inline_comment(trimmed)
         };
         if let Some(part) = line.strip_suffix('\\') {
             entry.push_str(part);
@@ -383,45 +478,221 @@ fn check_requirements(text: &str) -> Result<usize> {
     Ok(entries)
 }
 
+/// Strip `# ...` comments only when `#` occurs outside quotes and is preceded by ASCII whitespace.
+fn strip_inline_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'\'' || b == b'"' => quote = Some(b),
+            None if b == b'#' && idx > 0 && bytes[idx - 1].is_ascii_whitespace() => {
+                return line[..idx].trim_end();
+            }
+            None => {}
+        }
+    }
+    line.trim_end()
+}
+
+/// Split an unquoted requirement line into `(requirement_and_marker, cli_option_tokens)` where
+/// any `-` outside quotes preceded by ASCII whitespace or `;` begins CLI options.
+fn split_requirement_and_options(entry: &str) -> Result<(&str, Vec<&str>)> {
+    let bytes = entry.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut option_starts = Vec::new();
+
+    for (idx, &b) in bytes.iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'\'' || b == b'"' => quote = Some(b),
+            None if b == b'-'
+                && idx > 0
+                && (bytes[idx - 1].is_ascii_whitespace() || bytes[idx - 1] == b';') =>
+            {
+                option_starts.push(idx);
+            }
+            None => {}
+        }
+    }
+
+    if quote.is_some() {
+        return Err(OsiError::invalid(
+            "Unclosed quote in locked requirements entry",
+        ));
+    }
+
+    if option_starts.is_empty() {
+        return Ok((entry, Vec::new()));
+    }
+
+    let first = option_starts[0];
+    let req_part = entry[..first].trim_end();
+    let mut opts = Vec::with_capacity(option_starts.len());
+    for (pos, &start) in option_starts.iter().enumerate() {
+        let end = option_starts
+            .get(pos + 1)
+            .copied()
+            .unwrap_or(entry.len());
+        opts.push(entry[start..end].trim());
+    }
+    Ok((req_part, opts))
+}
+
+fn is_valid_pep508_marker(marker: &str) -> bool {
+    let bytes = marker.as_bytes();
+    let mut i = 0usize;
+    let mut paren_depth = 0i32;
+    let mut saw_token = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'(' {
+            paren_depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b')' {
+            paren_depth -= 1;
+            if paren_depth < 0 {
+                return false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            let q = b;
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i] != q {
+                if bytes[i].is_ascii_control() || bytes[i] == b'\\' {
+                    return false;
+                }
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return false;
+            }
+            let _literal = &marker[start..i];
+            i += 1;
+            saw_token = true;
+            continue;
+        }
+        if let Some(op_len) = ["===", "==", "!=", "<=", ">=", "~=", "<", ">"]
+            .iter()
+            .find(|op| marker[i..].starts_with(*op))
+            .map(|op| op.len())
+        {
+            i += op_len;
+            saw_token = true;
+            continue;
+        }
+        if b.is_ascii_alphabetic() {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &marker[start..i];
+            let valid_ident = matches!(
+                ident,
+                "python_version"
+                    | "python_full_version"
+                    | "os_name"
+                    | "sys_platform"
+                    | "platform_release"
+                    | "platform_system"
+                    | "platform_version"
+                    | "platform_machine"
+                    | "platform_python_implementation"
+                    | "implementation_name"
+                    | "implementation_version"
+                    | "extra"
+                    | "and"
+                    | "or"
+                    | "not"
+                    | "in"
+            );
+            if !valid_ident {
+                return false;
+            }
+            saw_token = true;
+            continue;
+        }
+        return false;
+    }
+
+    saw_token && paren_depth == 0
+}
+
 fn check_requirement(entry: &str) -> Result<()> {
     if entry.starts_with('-') {
         return Err(OsiError::invalid(
             "Options, includes and editable installs are not allowed in a locked requirements file",
         ));
     }
-    let mut parts = entry.split(" --");
-    let requirement = parts.next().unwrap_or_default();
+    let (requirement, options) = split_requirement_and_options(entry)?;
     let mut hashes = 0;
-    for option in parts {
-        match option.trim().strip_prefix("hash=") {
-            Some(hash) if is_strong_hash(hash) => hashes += 1,
-            Some(_) => return Err(unverified("Package hash must be sha256, sha384 or sha512")),
-            None => {
-                return Err(OsiError::invalid(
-                    "Only --hash may follow a locked requirement",
-                ));
-            }
+    for option in options {
+        let Some(hash) = option.strip_prefix("--hash=") else {
+            return Err(OsiError::invalid(
+                "Only --hash may follow a locked requirement",
+            ));
+        };
+        if hash.bytes().any(|b| b.is_ascii_whitespace() || b == b';') {
+            return Err(OsiError::invalid(
+                "Only --hash may follow a locked requirement",
+            ));
+        }
+        if is_strong_hash(hash) {
+            hashes += 1;
+        } else {
+            return Err(unverified("Package hash must be sha256, sha384 or sha512"));
         }
     }
-    let (pinned, marker) = requirement.split_once(';').unwrap_or((requirement, ""));
-    let is_pinned = !marker.contains(" -")
-        && pinned
-            .trim()
-            .split_once("==")
-            .is_some_and(|(name, version)| {
-                let (name, extras) = match name.split_once('[') {
-                    Some((name, rest)) => (name, rest.strip_suffix(']')),
-                    None => (name, Some("")),
-                };
-                is_package_name(name)
-                    && extras.is_some_and(|e| {
-                        e.is_empty() || e.split(',').all(|x| is_package_name(x.trim()))
-                    })
-                    && !version.is_empty()
-                    && version
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b".!+_-".contains(&b))
-            });
+
+    let (pinned, marker_opt) = match requirement.split_once(';') {
+        Some((p, m)) => {
+            if m.contains(';') {
+                return Err(OsiError::invalid(
+                    "Malformed environment marker in locked requirement",
+                ));
+            }
+            (p, Some(m.trim()))
+        }
+        None => (requirement, None),
+    };
+
+    if let Some(marker) = marker_opt
+        && (marker.is_empty() || !is_valid_pep508_marker(marker))
+    {
+        return Err(OsiError::invalid(
+            "Invalid or unsafe PEP 508 environment marker in locked requirement",
+        ));
+    }
+
+    let is_pinned = pinned
+        .trim()
+        .split_once("==")
+        .is_some_and(|(name, version)| {
+            let (name, extras) = match name.split_once('[') {
+                Some((name, rest)) => (name, rest.strip_suffix(']')),
+                None => (name, Some("")),
+            };
+            is_package_name(name)
+                && extras.is_some_and(|e| {
+                    e.is_empty() || e.split(',').all(|x| is_package_name(x.trim()))
+                })
+                && !version.is_empty()
+                && version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".!+_-".contains(&b))
+        });
     if !is_pinned {
         return Err(OsiError::invalid(
             "Every requirement must be pinned as name==version",
@@ -479,29 +750,57 @@ fn check_uv_lock(text: &str) -> Result<usize> {
     Ok(count)
 }
 
-fn check_locked_files(package: &dyn TableLike) -> Result<()> {
-    let hash_ok = |file: Option<&str>| file.is_some_and(is_strong_hash);
-    let mut files = 0;
-    if let Some(sdist) = package.get("sdist") {
-        files += 1;
-        if !hash_ok(sdist.get("hash").and_then(Item::as_str)) {
-            return Err(unverified("uv.lock has a package file without a hash"));
+fn verify_locked_dist_table(tbl: &dyn TableLike) -> Result<()> {
+    if tbl.get("path").is_some() || tbl.get("git").is_some() || tbl.get("editable").is_some() {
+        return Err(unverified(
+            "uv.lock has a local path, editable or git distribution that no index hash covers",
+        ));
+    }
+    if let Some(url_item) = tbl.get("url") {
+        let Some(url) = url_item.as_str() else {
+            return Err(OsiError::invalid("uv.lock distribution url must be a string"));
+        };
+        if !url.starts_with("https://") {
+            return Err(OsiError::invalid(
+                "uv.lock package file URL must use HTTPS",
+            ));
         }
     }
-    for wheel in package
-        .get("wheels")
-        .and_then(Item::as_array)
-        .into_iter()
-        .flatten()
-    {
+    let hash_ok = tbl
+        .get("hash")
+        .and_then(Item::as_str)
+        .is_some_and(is_strong_hash);
+    if !hash_ok {
+        return Err(unverified("uv.lock has a package file without a hash"));
+    }
+    Ok(())
+}
+
+fn check_locked_files(package: &dyn TableLike) -> Result<()> {
+    let mut files = 0;
+    if let Some(sdist_item) = package.get("sdist") {
+        let Some(sdist_tbl) = sdist_item.as_table_like() else {
+            return Err(unverified("uv.lock has a malformed sdist entry"));
+        };
         files += 1;
-        if !hash_ok(
-            wheel
-                .as_inline_table()
-                .and_then(|w| w.get("hash"))
-                .and_then(|h| h.as_str()),
-        ) {
-            return Err(unverified("uv.lock has a package file without a hash"));
+        verify_locked_dist_table(sdist_tbl)?;
+    }
+    if let Some(wheels_item) = package.get("wheels") {
+        if let Some(arr) = wheels_item.as_array() {
+            for wheel in arr {
+                let Some(wheel_tbl) = wheel.as_inline_table() else {
+                    return Err(unverified("uv.lock has a malformed wheel entry"));
+                };
+                files += 1;
+                verify_locked_dist_table(wheel_tbl)?;
+            }
+        } else if let Some(tables) = wheels_item.as_array_of_tables() {
+            for wheel_tbl in tables {
+                files += 1;
+                verify_locked_dist_table(wheel_tbl)?;
+            }
+        } else {
+            return Err(unverified("uv.lock has a malformed wheels entry"));
         }
     }
     if files == 0 {

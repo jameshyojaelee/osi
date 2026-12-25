@@ -40,6 +40,7 @@ fn parses_all_13_cli_subcommands() {
         &["openscienceinfra", "run", "cytocount", "cytocount_plan_workflow", "--dry-run", "--json"],
         &["openscienceinfra", "act", "flowcyto", "gate", "--plan", "--json"],
         &["openscienceinfra", "vault", "init", "--json"],
+        &["openscienceinfra", "recipe", "inspect", "osi.yaml", "--json"],
         &["openscienceinfra", "recipe", "check", "osi.yaml", "--json"],
         &["openscienceinfra", "store", "install", "sigcurve", "--consent", "abc", "--json"],
         &["openscienceinfra", "connect", "--target", "all", "--dry-run", "--json"],
@@ -1816,4 +1817,139 @@ outputs:
         "DESIGN_UNCONFIRMED"
     );
     assert!(!osi_home.exists(), "osi_home must not be created unnecessarily");
+}
+
+#[test]
+fn cli_recipe_inspect_validates_dag_bindings_pins_calibration_design_and_symlinks() {
+    let repo = repo_root();
+    let tmp = tempdir().unwrap();
+    let vault_dir = tmp.path().join("vault");
+    fs::create_dir_all(&vault_dir).unwrap();
+
+    // 1. Valid recipe passes `recipe inspect --json` with exit_code == 0
+    let confirmed_design = tmp.path().join("design.json");
+    fs::write(
+        &confirmed_design,
+        serde_json::to_vec(&json!({
+            "schemaVersion": "design.v1",
+            "experimentalUnit": "well",
+            "unitVsCondition": "nested",
+            "source": "user_confirmed",
+            "samples": [
+                { "sampleId": "s1", "unitId": "u1", "condition": "ctrl", "role": "control_baseline" },
+                { "sampleId": "s2", "unitId": "u2", "condition": "drug", "role": "test" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let good_recipe = tmp.path().join("good.yaml");
+    fs::write(
+        &good_recipe,
+        r#"
+osi: 1
+project: { id: "good-study", title: "Good Study" }
+engines:
+  cytocount: "2.5.0"
+  sigcurve: "0.3.2"
+inputs:
+  imgs: { type: "image/tiff", refs: "Raw/imgs/osi-refs.json" }
+steps:
+  - id: "infer"
+    op: "sigcurve.run_hypothesis_test/1"
+    in: { tableName: "${quant.counts}" }
+    out: { stats: "osi.table/1" }
+  - id: "quant"
+    op: "cytocount.analyze_slide/1"
+    foreach: "imgs"
+    in: { image_path: "inputs.imgs" }
+    with: { viability_available: true, um_per_px: 0.65 }
+    out: { counts: "osi.table/1" }
+outputs: ["infer.stats"]
+"#,
+    )
+    .unwrap();
+
+    let ok_out = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "recipe",
+        "inspect",
+        good_recipe.to_str().unwrap(),
+        "--design",
+        confirmed_design.to_str().unwrap(),
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(ok_out.exit_code, 0, "unexpected findings: {}", ok_out.value);
+    assert_eq!(ok_out.value["ok"], true);
+    assert_eq!(ok_out.value["executionOrder"], json!(["quant", "infer"]));
+
+    // 2. Without --design AND without um_per_px, `recipe inspect --json` exits 1 with both flags!
+    let missing_gates = tmp.path().join("missing_gates.yaml");
+    fs::write(
+        &missing_gates,
+        r#"
+osi: 1
+project: { id: "uncalibrated-study", title: "Missing Gates" }
+engines:
+  cytocount: "2.5.0"
+  sigcurve: "0.3.2"
+inputs:
+  imgs: { type: "image/tiff", refs: "Raw/imgs/osi-refs.json" }
+steps:
+  - id: "quant"
+    op: "cytocount.analyze_slide/1"
+    in: { image_path: "inputs.imgs" }
+    with: { viability_available: false }
+    out: { counts: "osi.table/1" }
+  - id: "infer"
+    op: "sigcurve.run_hypothesis_test/1"
+    in: { tableName: "quant.counts" }
+    out: { stats: "osi.table/1" }
+outputs: ["infer.stats"]
+"#,
+    )
+    .unwrap();
+
+    let bad_out = execute(Cli::parse_from([
+        "openscienceinfra",
+        "--vault",
+        vault_dir.to_str().unwrap(),
+        "--repo",
+        repo.to_str().unwrap(),
+        "recipe",
+        "inspect",
+        missing_gates.to_str().unwrap(),
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(bad_out.exit_code, 1);
+    assert_eq!(bad_out.value["ok"], false);
+    assert_eq!(bad_out.value["stepsMissingCalibration"], json!(["quant"]));
+    assert_eq!(bad_out.value["stepsMissingDesign"], json!(["infer"]));
+
+    // 3. Symlinked recipe file is rejected with PathTraversal
+    #[cfg(unix)]
+    {
+        let sym = tmp.path().join("symlink_recipe.yaml");
+        std::os::unix::fs::symlink(&good_recipe, &sym).unwrap();
+        let sym_err = execute(Cli::parse_from([
+            "openscienceinfra",
+            "--vault",
+            vault_dir.to_str().unwrap(),
+            "--repo",
+            repo.to_str().unwrap(),
+            "recipe",
+            "inspect",
+            sym.to_str().unwrap(),
+            "--json",
+        ]))
+        .unwrap_err();
+        assert_eq!(sym_err.code, ErrorCode::PathTraversal);
+    }
 }

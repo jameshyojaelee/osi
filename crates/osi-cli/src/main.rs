@@ -24,7 +24,8 @@ fn wants_json(cli: &Cli) -> bool {
             },
         },
         Commands::Recipe(a) => match &a.action {
-            osi_cli::cli::RecipeSubcommand::Check { json, .. }
+            osi_cli::cli::RecipeSubcommand::Inspect { json, .. }
+            | osi_cli::cli::RecipeSubcommand::Check { json, .. }
             | osi_cli::cli::RecipeSubcommand::Export { json, .. }
             | osi_cli::cli::RecipeSubcommand::Run { json, .. }
             | osi_cli::cli::RecipeSubcommand::Pull { json, .. } => *json,
@@ -52,11 +53,20 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let json_mode = wants_json(&cli);
     let is_mcp = matches!(cli.command, Commands::Mcp(_));
+    let human_recipe_inspect = matches!(
+        &cli.command,
+        Commands::Recipe(a) if matches!(a.action, osi_cli::cli::RecipeSubcommand::Inspect { json: false, .. })
+    );
 
     match execute(cli) {
         Ok(out) => {
             if !is_mcp && !out.value.is_null() {
-                let text = if json_mode {
+                let text = if human_recipe_inspect
+                    && let Ok(report) =
+                        serde_json::from_value::<osi_core::recipe::RecipeInspection>(out.value.clone())
+                {
+                    osi_core::recipe::format_recipe_inspection_human(&report)
+                } else if json_mode {
                     serde_json::to_string_pretty(&out.value).unwrap_or_else(|_| "{}".into())
                 } else {
                     serde_json::to_string_pretty(&out.value).unwrap_or_else(|_| "{}".into())

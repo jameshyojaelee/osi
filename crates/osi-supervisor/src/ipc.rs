@@ -212,55 +212,91 @@ fn random_nonce_hex() -> String {
     hex::encode(b)
 }
 
+fn validate_unix_peer_creds(
+    uid_rc: i32,
+    my_uid: u32,
+    peer_uid: u32,
+    pid_check: Option<(i32, usize, usize, i32)>,
+    claimed_pid: u32,
+) -> Result<()> {
+    if uid_rc != 0 {
+        return Err(auth_err(
+            "Failed to query Unix socket peer UID credentials",
+        ));
+    }
+    if peer_uid != my_uid {
+        return Err(auth_err("IPC peer UID mismatch"));
+    }
+    if let Some((pid_rc, actual_len, expected_len, peer_pid)) = pid_check {
+        if pid_rc != 0 || actual_len != expected_len || peer_pid <= 0 {
+            return Err(auth_err(
+                "Failed to query Unix socket peer PID credentials",
+            ));
+        }
+        if peer_pid as u32 != claimed_pid {
+            return Err(auth_err("IPC peer PID mismatch"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn check_unix_peer(stream: &UnixStream, claimed_pid: u32) -> Result<()> {
     if !is_pid_alive(claimed_pid) {
         return Err(auth_err("Claimed peer PID is not alive"));
     }
     let fd = stream.as_raw_fd();
-    let my_uid = unsafe { libc::geteuid() };
+    let my_uid = unsafe { libc::geteuid() } as u32;
 
-    // glibc has no getpeereid. Linux reads the same credentials through SO_PEERCRED below.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        let mut peer_uid: libc::uid_t = u32::MAX;
+        let mut peer_gid: libc::gid_t = u32::MAX;
+        let uid_rc = unsafe { libc::getpeereid(fd, &mut peer_uid, &mut peer_gid) };
+
+        let mut peer_pid: libc::pid_t = 0;
+        let expected_len = std::mem::size_of::<libc::pid_t>();
+        let mut len = expected_len as libc::socklen_t;
+        let pid_rc = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                (&mut peer_pid as *mut libc::pid_t).cast(),
+                &mut len,
+            )
+        };
+        return validate_unix_peer_creds(
+            uid_rc,
+            my_uid,
+            peer_uid as u32,
+            Some((pid_rc, len as usize, expected_len, peer_pid as i32)),
+            claimed_pid,
+        );
+    }
+
     #[cfg(any(
-        target_os = "macos",
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd",
         target_os = "dragonfly"
     ))]
     {
-        let mut peer_uid: libc::uid_t = 0;
-        let mut peer_gid: libc::gid_t = 0;
-        let rc = unsafe { libc::getpeereid(fd, &mut peer_uid, &mut peer_gid) };
-        if rc == 0 && peer_uid != my_uid {
-            return Err(auth_err("IPC peer UID mismatch"));
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    unsafe {
-        let mut peer_pid: libc::pid_t = 0;
-        let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
-        let rc = libc::getsockopt(
-            fd,
-            libc::SOL_LOCAL,
-            libc::LOCAL_PEERPID,
-            (&mut peer_pid as *mut libc::pid_t).cast(),
-            &mut len,
-        );
-        if rc == 0 && peer_pid > 0 && peer_pid as u32 != claimed_pid {
-            return Err(auth_err("IPC peer PID mismatch"));
-        }
+        let mut peer_uid: libc::uid_t = u32::MAX;
+        let mut peer_gid: libc::gid_t = u32::MAX;
+        let uid_rc = unsafe { libc::getpeereid(fd, &mut peer_uid, &mut peer_gid) };
+        return validate_unix_peer_creds(uid_rc, my_uid, peer_uid as u32, None, claimed_pid);
     }
 
     #[cfg(target_os = "linux")]
     unsafe {
         let mut cred = libc::ucred {
             pid: 0,
-            uid: 0,
-            gid: 0,
+            uid: u32::MAX,
+            gid: u32::MAX,
         };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let expected_len = std::mem::size_of::<libc::ucred>();
+        let mut len = expected_len as libc::socklen_t;
         let rc = libc::getsockopt(
             fd,
             libc::SOL_SOCKET,
@@ -268,16 +304,35 @@ fn check_unix_peer(stream: &UnixStream, claimed_pid: u32) -> Result<()> {
             (&mut cred as *mut libc::ucred).cast(),
             &mut len,
         );
-        if rc == 0 {
-            if cred.uid != my_uid {
-                return Err(auth_err("IPC peer UID mismatch"));
-            }
-            if cred.pid > 0 && cred.pid as u32 != claimed_pid {
-                return Err(auth_err("IPC peer PID mismatch"));
-            }
+        if rc != 0 || (len as usize) != expected_len {
+            return Err(auth_err(
+                "Failed to query Unix socket SO_PEERCRED credentials",
+            ));
         }
+        return validate_unix_peer_creds(
+            0,
+            my_uid,
+            cred.uid as u32,
+            Some((0, len as usize, expected_len, cred.pid as i32)),
+            claimed_pid,
+        );
     }
-    Ok(())
+
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "linux"
+    )))]
+    {
+        let _ = fd;
+        Err(auth_err(
+            "Unix socket peer credential verification unsupported on this OS",
+        ))
+    }
 }
 
 #[cfg(unix)]
@@ -454,9 +509,7 @@ impl IpcConnection {
         let hello_val = read_json_line(&mut reader)?;
         let hello: ServerHello =
             serde_json::from_value(hello_val).map_err(|_| auth_err("Invalid server hello"))?;
-        if !is_pid_alive(hello.server_pid) {
-            return Err(auth_err("Server PID is not alive"));
-        }
+        check_unix_peer(&writer, hello.server_pid)?;
 
         let client_nonce = random_nonce_hex();
         let client_pid = std::process::id();
@@ -592,7 +645,9 @@ fn write_json_line<W: Write>(writer: &mut W, value: &Value) -> Result<()> {
 
 fn read_json_line<R: BufRead>(reader: &mut R) -> Result<Value> {
     let mut line = String::new();
-    let n = reader.read_line(&mut line)?;
+    let n = reader
+        .take((MAX_IPC_LINE_BYTES + 1) as u64)
+        .read_line(&mut line)?;
     if n == 0 || line.len() > MAX_IPC_LINE_BYTES {
         return Err(auth_err("IPC connection closed or oversized frame"));
     }
@@ -790,5 +845,92 @@ mod tests {
             .unwrap();
         assert_eq!(err.code, ErrorCode::SubprocessError);
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn check_unix_peer_fails_closed_on_syscall_error_uid_mismatch_or_pid_spoof() {
+        // 1. Unit tests on validate_unix_peer_creds: fail-closed on non-zero rc, UID mismatch,
+        //    truncated sockopt length, non-positive peer_pid, or PID mismatch.
+        assert_eq!(
+            validate_unix_peer_creds(-1, 501, 501, Some((0, 4, 4, 1234)), 1234)
+                .unwrap_err()
+                .code,
+            ErrorCode::SignatureVerificationFailed
+        );
+        assert_eq!(
+            validate_unix_peer_creds(0, 501, 502, Some((0, 4, 4, 1234)), 1234)
+                .unwrap_err()
+                .code,
+            ErrorCode::SignatureVerificationFailed
+        );
+        assert_eq!(
+            validate_unix_peer_creds(0, 501, 501, Some((-1, 4, 4, 1234)), 1234)
+                .unwrap_err()
+                .code,
+            ErrorCode::SignatureVerificationFailed
+        );
+        assert_eq!(
+            validate_unix_peer_creds(0, 501, 501, Some((0, 2, 4, 1234)), 1234)
+                .unwrap_err()
+                .code,
+            ErrorCode::SignatureVerificationFailed
+        );
+        assert_eq!(
+            validate_unix_peer_creds(0, 501, 501, Some((0, 4, 4, 0)), 1234)
+                .unwrap_err()
+                .code,
+            ErrorCode::SignatureVerificationFailed
+        );
+        assert_eq!(
+            validate_unix_peer_creds(0, 501, 501, Some((0, 4, 4, 9999)), 1234)
+                .unwrap_err()
+                .code,
+            ErrorCode::SignatureVerificationFailed
+        );
+        validate_unix_peer_creds(0, 501, 501, Some((0, 4, 4, 1234)), 1234).unwrap();
+
+        // 2. Live UnixStream handshake spoofing PID 1 (alive, valid HMAC, wrong peer PID!) MUST fail closed
+        let dir = tempdir().unwrap();
+        let sock_dir = dir.path().join("ipc");
+        ensure_private_dir_0700(&sock_dir).unwrap();
+        let key = generate_hmac_key();
+        let server = IpcServer::bind(&sock_dir, "spoof.sock", key).unwrap();
+        let sock_path = server.socket_path().to_path_buf();
+
+        let spoof_client = std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(&sock_path).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let hello: ServerHello =
+                serde_json::from_value(read_json_line(&mut reader).unwrap()).unwrap();
+            let spoofed_pid = 1u32; // launchd/init is alive, but NOT our process PID!
+            let client_nonce = random_nonce_hex();
+            let msg =
+                handshake_transcript("client", &client_nonce, &hello.server_nonce, spoofed_pid);
+            let client_mac = compute_hmac_hex(&key, &msg);
+            let _ = write_json_line(
+                &mut stream,
+                &serde_json::to_value(ClientAuth {
+                    client_nonce,
+                    client_pid: spoofed_pid,
+                    client_mac,
+                })
+                .unwrap(),
+            );
+        });
+
+        let res = server.accept_authenticated();
+        spoof_client.join().unwrap();
+        assert_eq!(
+            res.err().unwrap().code,
+            ErrorCode::SignatureVerificationFailed
+        );
+
+        // 3. Oversized line without newline is bounded by Read::take and rejected cleanly
+        let oversized = vec![b'a'; MAX_IPC_LINE_BYTES + 64];
+        let mut cursor = std::io::Cursor::new(oversized);
+        assert_eq!(
+            read_json_line(&mut cursor).unwrap_err().code,
+            ErrorCode::SignatureVerificationFailed
+        );
     }
 }

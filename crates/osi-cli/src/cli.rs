@@ -15,7 +15,9 @@ use osi_core::canonical::{canonical_sha256, uuid_v7};
 use osi_core::handoff::{HandoffEnvelope, accept_handoff, publish_handoff, record_receipt};
 use osi_core::ledger::{generate_methods_summary, verify_chain};
 use osi_core::privacy::PrivacyTier;
-use osi_core::recipe::{Packs, Target as RecipeTarget, parse_recipe};
+use osi_core::recipe::{
+    Packs, RecipeInspectOptions, Target as RecipeTarget, inspect_recipe_with_options, parse_recipe,
+};
 use osi_core::vault::{LogicalRef, MachineRoots, Vault};
 use osi_core::{ErrorCode, OsiError, Result};
 use osi_platform_core::permissions::UpgradeConsentToken;
@@ -301,6 +303,16 @@ pub enum ExportTargetArg {
 
 #[derive(Debug, Subcommand)]
 pub enum RecipeSubcommand {
+    /// Offline preflight DAG validator and inspector for osi.yaml / JSON recipes (topological order, bindings, pins, calibration & design gates).
+    Inspect {
+        path: PathBuf,
+        #[arg(long)]
+        design: Option<PathBuf>,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Validate osi.yaml syntax, DAG, pack capability resolution, and native SHA-256 locks (use --draft to allow sha256: null).
     Check {
         path: PathBuf,
@@ -1351,6 +1363,48 @@ fn handle_recipe(
     let packs = load_packs_map(repo_root, osi_home)?;
 
     match args.action {
+        RecipeSubcommand::Inspect {
+            path,
+            design,
+            project,
+            ..
+        } => {
+            crate::connect::reject_symlinks_in_path(&path)?;
+            let proj_vault = base_vault.project(project.as_deref()).ok();
+            let raw = fs::read_to_string(&path)?;
+
+            let external_design = if let Some(dp) = design.as_deref() {
+                crate::connect::reject_symlinks_in_path(dp)?;
+                let bytes = fs::read(dp)?;
+                let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| {
+                    OsiError::invalid("Supplied --design file is not valid JSON")
+                })?;
+                Some(parsed)
+            } else {
+                None
+            };
+
+            let catalog = PackCatalog::load_with_osi_home(repo_root, osi_home)?;
+            let mut pack_manifest_digests = BTreeMap::new();
+            for (id, loaded) in catalog.iter() {
+                let manifest_path = loaded.pack_dir.join("osi-app.json");
+                if let Ok(bytes) = fs::read(&manifest_path) {
+                    pack_manifest_digests.insert(id.clone(), osi_core::canonical::sha256_hex(&bytes));
+                }
+            }
+
+            let opts = RecipeInspectOptions {
+                project_vault: proj_vault.as_ref(),
+                external_design: external_design.as_ref(),
+                pack_manifest_digests,
+            };
+            let report = inspect_recipe_with_options(&raw, &packs, &opts);
+            let exit_code = if report.ok { 0 } else { 1 };
+            Ok(CliOutput {
+                value: serde_json::to_value(&report)?,
+                exit_code,
+            })
+        }
         RecipeSubcommand::Check {
             path,
             locked,

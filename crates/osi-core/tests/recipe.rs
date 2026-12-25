@@ -533,3 +533,230 @@ mod scripts {
         }
     }
 }
+
+#[test]
+fn inspect_recipe_verifies_dag_order_bindings_pins_calibration_and_design() {
+    let mut test_packs = packs();
+    // Add a spatial imaging pack requiring `um_per_px` calibration and an inferential stats pack reporting pValue
+    let cal_pack = parse_manifest(
+        json!({
+            "schemaVersion": "osi-app.v2",
+            "id": "cytocount",
+            "name": "CytoCount",
+            "version": "2.5.0",
+            "tier": "A",
+            "discipline": "biology",
+            "engineOwner": "cytocount",
+            "runtime": "web-wasm",
+            "entrypoint": { "command": "node", "args": [] },
+            "consumes": [{ "type": "image/tiff", "requires": ["um_per_px"] }],
+            "produces": ["osi.table/1"],
+            "capabilities": [{
+                "id": "cytocount.analyze_slide",
+                "tool": "cytocount_analyze_slide",
+                "description": "Count cells",
+                "effect": "compute",
+                "batchMode": "per_file",
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "image_path": { "type": "string" },
+                        "viability_available": { "type": "boolean" },
+                        "um_per_px": { "type": "number", "exclusiveMinimum": 0 }
+                    }
+                }
+            }],
+            "privacyFloor": "summary_only",
+            "supportedExtensions": [".tif"],
+            "permissions": { "vaultRead": [], "vaultWrite": [], "networkAllowlist": [], "subprocess": false }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    test_packs.insert("cytocount".into(), cal_pack);
+
+    let sig_pack = parse_manifest(
+        json!({
+            "schemaVersion": "osi-app.v2",
+            "id": "sigcurve",
+            "name": "SigCurve",
+            "version": "0.3.2",
+            "tier": "A",
+            "discipline": "analysis",
+            "engineOwner": "sigcurve",
+            "runtime": "mcp-stdio",
+            "entrypoint": { "command": "node", "args": [] },
+            "consumes": [{ "type": "text/csv", "requires": [] }],
+            "produces": ["osi.table/1"],
+            "capabilities": [{
+                "id": "sigcurve.run_hypothesis_test",
+                "tool": "run_hypothesis_test",
+                "description": "Inferential hypothesis test",
+                "effect": "compute",
+                "batchMode": "single",
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "table": { "type": "string" },
+                        "method": { "type": "string" }
+                    }
+                },
+                "outputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "pValue": { "type": "number" }
+                    }
+                }
+            }],
+            "privacyFloor": "summary_only",
+            "supportedExtensions": [".csv"],
+            "permissions": { "vaultRead": [], "vaultWrite": [], "networkAllowlist": [], "subprocess": false }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    test_packs.insert("sigcurve".into(), sig_pack);
+
+    // 1. Valid multi-step recipe (declared out-of-order, with `app@version` + `@sha256:` pin,
+    //    `${step.output}` interpolation, explicit calibration `um_per_px`, and `samples: design.json`)
+    let valid_digest = "a".repeat(64);
+    let valid_yaml = format!(
+        r#"
+osi: 1
+project: {{ id: "assay-dag", title: "Assay Preflight" }}
+samples: "Stats/design.json"
+engines:
+  cytocount: "2.5.0@sha256:{valid_digest}"
+  sigcurve: "sigcurve@0.3.2"
+inputs:
+  slides: {{ type: "image/tiff", refs: "Raw/slides/osi-refs.json" }}
+steps:
+  - id: "stats_step"
+    op: "sigcurve.run_hypothesis_test/1"
+    in: {{ table: "${{count_step.counts}}" }}
+    with: {{ method: "welch_t" }}
+    out: {{ summary: "osi.table/1" }}
+  - id: "count_step"
+    op: "cytocount.analyze_slide/1"
+    foreach: "slides"
+    in: {{ image_path: "inputs.slides" }}
+    with: {{ viability_available: true, um_per_px: 0.325 }}
+    out: {{ counts: "osi.table/1" }}
+outputs: ["stats_step.summary"]
+"#
+    );
+    let ok_report = inspect_recipe(&valid_yaml, &test_packs);
+    assert!(ok_report.ok, "expected ok report, got {:?}", ok_report.findings);
+    assert!(ok_report.acyclic);
+    assert_eq!(ok_report.execution_order, ["count_step", "stats_step"]);
+    assert!(ok_report.steps_missing_calibration.is_empty());
+    assert!(ok_report.steps_missing_design.is_empty());
+    let human = format_recipe_inspection_human(&ok_report);
+    assert!(human.contains("[PASS]") && human.contains("count_step -> stats_step"));
+
+    // Also supports JSON-formatted recipe identically
+    let valid_json = json!({
+        "osi": 1,
+        "project": { "id": "json-dag", "title": "JSON Recipe" },
+        "samples": "Stats/design.json",
+        "engines": { "cytocount": "2.5.0", "sigcurve": "0.3.2" },
+        "inputs": { "slides": { "type": "image/tiff", "refs": "Raw/slides/osi-refs.json" } },
+        "steps": [
+            {
+                "id": "count_step",
+                "op": "cytocount.analyze_slide/1",
+                "in": { "image_path": "inputs.slides" },
+                "with": { "viability_available": true, "um_per_px": 0.5 },
+                "out": { "counts": "osi.table/1" }
+            },
+            {
+                "id": "stats_step",
+                "op": "sigcurve.run_hypothesis_test/1",
+                "in": { "table": "count_step.counts" },
+                "with": { "method": "welch_t" },
+                "out": { "summary": "osi.table/1" }
+            }
+        ],
+        "outputs": ["stats_step.summary"]
+    })
+    .to_string();
+    let json_report = inspect_recipe(&valid_json, &test_packs);
+    assert!(json_report.ok && json_report.format == "json");
+
+    // 2. Defective recipe collecting MULTIPLE findings in a single pass:
+    //    - Duplicate step ID ("dup_step")
+    //    - DAG cycle (cycle_a <-> cycle_b via `${cycle_b.out_b}`)
+    //    - Unresolved `${count_step.missing_port}` variable binding (with didYouMean -> `count_step.counts`)
+    //    - Malformed engine digest pin (`cytocount: "2.5.0@sha256:NOT_HEX"` and `sigcurve: "latest"`)
+    //    - Missing calibration on `cytocount.analyze_slide`
+    //    - Missing study design (`samples` omitted) on `sigcurve.run_hypothesis_test`
+    let bad_yaml = r#"
+osi: 1
+project: { id: "broken-dag", title: "Broken Preflight" }
+engines:
+  cytocount: "2.5.0@sha256:NOT_HEX"
+  sigcurve: "latest"
+inputs:
+  slides: { type: "image/tiff", refs: "Raw/slides/osi-refs.json" }
+steps:
+  - id: "count_step"
+    op: "cytocount.analyze_slide/1"
+    in: { image_path: "inputs.slides" }
+    with: { viability_available: true }
+    out: { counts: "osi.table/1" }
+  - id: "dup_step"
+    op: "imager.batch/1"
+    in: { image: "inputs.slides" }
+    out: { r: "osi.records/1" }
+  - id: "dup_step"
+    op: "imager.batch/1"
+    in: { image: "inputs.slides" }
+    out: { r: "osi.records/1" }
+  - id: "stats_step"
+    op: "sigcurve.run_hypothesis_test/1"
+    in: { table: "${count_step.coutns}" }
+    out: { summary: "osi.table/1" }
+  - id: "cycle_a"
+    op: "imager.batch/1"
+    in: { image: "inputs.slides" }
+    with: { mode: "${cycle_b.out_b}" }
+    out: { out_a: "osi.records/1" }
+  - id: "cycle_b"
+    op: "imager.batch/1"
+    in: { image: "cycle_a.out_a" }
+    out: { out_b: "osi.records/1" }
+outputs: ["stats_step.summary"]
+"#;
+    let bad_report = inspect_recipe(bad_yaml, &test_packs);
+    assert!(!bad_report.ok);
+    assert!(!bad_report.acyclic);
+    assert_eq!(bad_report.duplicate_step_ids, ["dup_step"]);
+    assert_eq!(bad_report.cycle_steps, ["cycle_a", "cycle_b"]);
+    assert_eq!(bad_report.unresolved_bindings, ["${count_step.coutns}"]);
+    assert_eq!(bad_report.steps_missing_calibration, ["count_step"]);
+    assert_eq!(bad_report.steps_missing_design, ["stats_step"]);
+
+    let codes: Vec<&str> = bad_report.findings.iter().map(|f| f.code.as_str()).collect();
+    for expected_code in [
+        "INVALID_ENGINE_PIN",
+        "DUPLICATE_STEP_ID",
+        "UNRESOLVED_VARIABLE_BINDING",
+        "MISSING_CALIBRATION_INPUT",
+        "MISSING_DESIGN_INPUT",
+        "DAG_CYCLE_DETECTED",
+    ] {
+        assert!(
+            codes.contains(&expected_code),
+            "missing finding code {expected_code} in {codes:?}"
+        );
+    }
+    let unresolved_finding = bad_report
+        .findings
+        .iter()
+        .find(|f| f.code == "UNRESOLVED_VARIABLE_BINDING")
+        .unwrap();
+    assert_eq!(unresolved_finding.did_you_mean, Some("count_step.counts".into()));
+}
