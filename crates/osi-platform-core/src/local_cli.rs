@@ -224,8 +224,31 @@ pub fn validate_model_id(raw: Option<&str>) -> Result<Option<String>> {
 
 /// Build safe argv for a headless local CLI prompt with optional `--model <id>`.
 pub fn build_local_cli_args(cli: LocalCliId, model: Option<&str>) -> Result<Vec<String>> {
+    build_local_cli_args_with_streaming(cli, model, false)
+}
+
+/// Build safe argv for a streaming headless local CLI prompt with optional `--model <id>`.
+///
+/// For Claude Code CLI, enables real-time NDJSON partial streaming via
+/// `--output-format stream-json --verbose --include-partial-messages`.
+pub fn build_local_cli_stream_args(cli: LocalCliId, model: Option<&str>) -> Result<Vec<String>> {
+    build_local_cli_args_with_streaming(cli, model, true)
+}
+
+fn build_local_cli_args_with_streaming(
+    cli: LocalCliId,
+    model: Option<&str>,
+    stream_claude_json: bool,
+) -> Result<Vec<String>> {
     let validated = validate_model_id(model)?;
     let mut args = match cli {
+        LocalCliId::Claude if stream_claude_json => vec![
+            "-p".to_string(),
+            "--output-format".to_string(),
+            "stream-json".to_string(),
+            "--verbose".to_string(),
+            "--include-partial-messages".to_string(),
+        ],
         LocalCliId::Claude => vec![
             "-p".to_string(),
             "--output-format".to_string(),
@@ -247,6 +270,140 @@ pub fn build_local_cli_args(cli: LocalCliId, model: Option<&str>) -> Result<Vec<
         }
     }
     Ok(args)
+}
+
+/// Parsed event from a single stdout line emitted by `claude -p --output-format stream-json
+/// --verbose --include-partial-messages` (or a legacy plain-text / single-JSON mock binary).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClaudeStreamLine {
+    /// Incremental assistant text token delta.
+    TextDelta { text: String },
+    /// Incremental extended-thinking / reasoning delta.
+    ThinkingDelta { thinking: String },
+    /// Live tool / MCP invocation started by Claude.
+    ToolUseStart { name: String },
+    /// Completed assistant message snapshot (`type == "assistant"`).
+    AssistantSnapshot { text: String },
+    /// Final result frame (`type == "result"`).
+    Result { text: String, is_error: bool },
+    /// Recognized Claude stream-json protocol frame carrying no user-visible text.
+    Control,
+    /// Non-protocol plain text line (legacy CLI or test mock output).
+    PlainText { line: String },
+}
+
+/// Parse one stdout line from Claude CLI streaming mode without leaking raw JSON control frames.
+pub fn parse_claude_stream_json_line(raw_line: &str) -> ClaudeStreamLine {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+        return ClaudeStreamLine::PlainText {
+            line: String::new(),
+        };
+    }
+    if !trimmed.starts_with('{') {
+        return ClaudeStreamLine::PlainText {
+            line: raw_line.trim_end_matches(['\r', '\n']).to_string(),
+        };
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return ClaudeStreamLine::PlainText {
+            line: raw_line.trim_end_matches(['\r', '\n']).to_string(),
+        };
+    };
+    let Some(frame_type) = val.get("type").and_then(|v| v.as_str()) else {
+        return ClaudeStreamLine::PlainText {
+            line: raw_line.trim_end_matches(['\r', '\n']).to_string(),
+        };
+    };
+
+    match frame_type {
+        "stream_event" => {
+            let Some(event) = val.get("event") else {
+                return ClaudeStreamLine::Control;
+            };
+            match event.get("type").and_then(|v| v.as_str()) {
+                Some("content_block_delta") => {
+                    let Some(delta) = event.get("delta") else {
+                        return ClaudeStreamLine::Control;
+                    };
+                    match delta.get("type").and_then(|v| v.as_str()) {
+                        Some("text_delta") => {
+                            if let Some(text) = delta.get("text").and_then(|v| v.as_str()) {
+                                if !text.is_empty() {
+                                    return ClaudeStreamLine::TextDelta {
+                                        text: text.to_string(),
+                                    };
+                                }
+                            }
+                            ClaudeStreamLine::Control
+                        }
+                        Some("thinking_delta") => {
+                            let thinking = delta
+                                .get("thinking")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            ClaudeStreamLine::ThinkingDelta { thinking }
+                        }
+                        _ => ClaudeStreamLine::Control,
+                    }
+                }
+                Some("content_block_start") => {
+                    let Some(cb) = event.get("content_block") else {
+                        return ClaudeStreamLine::Control;
+                    };
+                    if cb.get("type").and_then(|v| v.as_str()) == Some("tool_use") {
+                        if let Some(name) = cb.get("name").and_then(|v| v.as_str()) {
+                            if !name.is_empty() {
+                                return ClaudeStreamLine::ToolUseStart {
+                                    name: name.to_string(),
+                                };
+                            }
+                        }
+                    }
+                    ClaudeStreamLine::Control
+                }
+                _ => ClaudeStreamLine::Control,
+            }
+        }
+        "assistant" => {
+            if let Some(blocks) = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())
+            {
+                let mut combined = String::new();
+                for block in blocks {
+                    if block.get("type").and_then(|v| v.as_str()) == Some("text") {
+                        if let Some(text) = block.get("text").and_then(|v| v.as_str()) {
+                            combined.push_str(text);
+                        }
+                    }
+                }
+                if !combined.is_empty() {
+                    return ClaudeStreamLine::AssistantSnapshot { text: combined };
+                }
+            }
+            ClaudeStreamLine::Control
+        }
+        "result" => {
+            let text = val
+                .get("result")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let is_error = val
+                .get("is_error")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ClaudeStreamLine::Result { text, is_error }
+        }
+        "system" | "user" | "rate_limit_event" => ClaudeStreamLine::Control,
+        _ => ClaudeStreamLine::PlainText {
+            line: raw_line.trim_end_matches(['\r', '\n']).to_string(),
+        },
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,5 +588,69 @@ mod tests {
 
         let (cleared, _) = clear_preferred_model(dir.path(), LocalCliId::Claude).unwrap();
         assert!(!cleared.models.contains_key("claude"));
+    }
+
+    #[test]
+    fn builds_claude_stream_json_args_and_parses_ndjson_events() {
+        assert_eq!(
+            build_local_cli_stream_args(LocalCliId::Claude, Some("claude-sonnet-5-5")).unwrap(),
+            vec![
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--model",
+                "claude-sonnet-5-5",
+            ]
+        );
+        assert_eq!(
+            build_local_cli_stream_args(LocalCliId::Codex, Some("gpt-5.4")).unwrap(),
+            vec!["exec", "--model", "gpt-5.4", "-"]
+        );
+
+        assert_eq!(
+            parse_claude_stream_json_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}}"#
+            ),
+            ClaudeStreamLine::TextDelta {
+                text: "Hello ".to_string()
+            }
+        );
+        assert_eq!(
+            parse_claude_stream_json_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"step 1"}}}"#
+            ),
+            ClaudeStreamLine::ThinkingDelta {
+                thinking: "step 1".to_string()
+            }
+        );
+        assert_eq!(
+            parse_claude_stream_json_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"mcp__figsmith__create_journal_plate"}}}"#
+            ),
+            ClaudeStreamLine::ToolUseStart {
+                name: "mcp__figsmith__create_journal_plate".to_string()
+            }
+        );
+        assert_eq!(
+            parse_claude_stream_json_line(
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"Done"}"#
+            ),
+            ClaudeStreamLine::Result {
+                text: "Done".to_string(),
+                is_error: false
+            }
+        );
+        assert_eq!(
+            parse_claude_stream_json_line(r#"{"type":"system","subtype":"init"}"#),
+            ClaudeStreamLine::Control
+        );
+        assert_eq!(
+            parse_claude_stream_json_line("plain mock output"),
+            ClaudeStreamLine::PlainText {
+                line: "plain mock output".to_string()
+            }
+        );
     }
 }
