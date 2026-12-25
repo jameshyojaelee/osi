@@ -33,6 +33,8 @@ describe('Loop 14 micro-apps hardening', () => {
     expect(() => createHandoff({ ...base, fileName: ' table.csv ' })).toThrow();
     expect(() => createHandoff({ ...base, fileName: 'evil.svg' })).toThrow();
     expect(() => createHandoff({ ...base, mimeType: 'image/png' })).toThrow();
+    expect(() => createHandoff({ ...base, mimeType: 'image/svg+xml; charset=utf-8' })).toThrow();
+    expect(() => createHandoff({ ...base, mimeType: 'image/png; foo=bar' })).toThrow();
   });
 
   it('blocks hidden .osi path segments and flags corrupt Ct tokens as import_error', () => {
@@ -43,7 +45,7 @@ describe('Loop 14 micro-apps hardening', () => {
     plate.wells[3] = { ...plate.wells[3]!, role: 'sample', replicateGroup: 'grp1', unitId: 'u1', condition: 'ctrl', dilutionFactor: 1 };
 
     expect(() =>
-      prepareQpcr({ plate, outDir: 'Stats/.osi/escape', exportPath: 'Raw/q.csv', singleBead: [] }),
+      prepareQpcr({ plate, outDir: 'Stats/.osi/escape', exportPath: 'Raw/q.csv', melt: null, singleBead: [], bulk: null }),
     ).toThrow(/dot-prefixed/i);
 
     expect(() =>
@@ -57,7 +59,7 @@ describe('Loop 14 micro-apps hardening', () => {
       }),
     ).toThrow(/dot-prefixed/i);
 
-    const prepared = prepareQpcr({ plate, outDir: 'Stats/run1', exportPath: 'Raw/q.csv', singleBead: [] });
+    const prepared = prepareQpcr({ plate, outDir: 'Stats/run1', exportPath: 'Raw/q.csv', melt: null, singleBead: [], bulk: null });
     const mockEngine = {
       quantify: {
         summary: {
