@@ -12,6 +12,8 @@ license = "MIT"
 
 [workspace.dependencies]
 osi-core = { path = "crates/osi-core" }
+osi-memfs = { path = "crates/osi-memfs" }
+osi-ms-core = { path = "crates/osi-ms-core" }
 osi-platform-core = { path = "crates/osi-platform-core", default-features = false }
 osi-supervisor = { path = "crates/osi-supervisor" }
 osi-cli = { path = "crates/osi-cli" }

@@ -1,0 +1,11 @@
+[package]
+name = "osi-memfs"
+description = "Zero-dependency in-memory virtual filesystem and injected clock shim for wasm32-unknown-unknown and native tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Intentionally zero dependencies so browser (wasm32-unknown-unknown) and native builds
+# stay minimal and deterministic.

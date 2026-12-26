@@ -1,0 +1,25 @@
+[package]
+name = "osi-ms-core"
+description = "Pure-Rust, zero-unsafe HUPO-PSI mzML streaming reader, MS-Numpress+zlib codecs, 3D PDA/DAD matrix, analytical chromatography DSP, and LC-HRMS adductomics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1.1"
+serde.workspace = true
+sha2.workspace = true
+thiserror = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+osi-memfs.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
