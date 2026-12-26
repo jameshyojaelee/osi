@@ -26,3 +26,10 @@ time = { version = "=0.3.45", features = ["formatting", "macros", "parsing"] }
 ed25519-dalek = "2.2"
 jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+opt-level = 2
