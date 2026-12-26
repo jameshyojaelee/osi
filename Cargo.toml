@@ -26,3 +26,12 @@ time = { version = "=0.3.45", features = ["formatting", "macros", "parsing"] }
 ed25519-dalek = "2.2"
 jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"
+
+# Keep dev/test target/ bloat lean (~40-60% smaller) and cut link RAM/CPU
+# by stripping DWARF debuginfo for third-party crates while retaining line tables
+# for workspace crates (release profiles remain untouched).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
