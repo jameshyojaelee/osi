@@ -398,7 +398,7 @@ fn connect_writes_the_hosts_command_vault_and_tier() {
     assert!(report.dry_run);
     assert_eq!(
         report.targets.len(),
-        8,
+        9,
         "a client named twice is written once"
     );
     let user = hub.fx.home.path().join("user");
@@ -412,7 +412,7 @@ fn connect_writes_the_hosts_command_vault_and_tier() {
         fs::read_dir(&user).unwrap().next().is_none(),
         "a dry run writes nothing"
     );
-    assert_eq!(hub.backend.inspect_clients(&Caller::Hub).unwrap().len(), 8);
+    assert_eq!(hub.backend.inspect_clients(&Caller::Hub).unwrap().len(), 9);
 
     // A page cannot add its own command or paths.
     let extra = json!({"targets": ["cursor"], "command": "/tmp/evil"});

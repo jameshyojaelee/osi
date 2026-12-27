@@ -17,4 +17,8 @@ permissions = [
   "allow-get-privacy-tier",
   "allow-request-thumbnail-approval",
   "allow-get-job-status",
+  "allow-list-projects",
+  "allow-init-project",
+  "allow-list-runs",
+  "allow-read-ledger-entries",
 ]

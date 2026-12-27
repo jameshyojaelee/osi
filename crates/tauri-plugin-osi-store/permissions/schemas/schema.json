@@ -319,6 +319,66 @@
           "markdownDescription": "Denies the connect_run command without any pre-configured scope."
         },
         {
+          "description": "Enables the hub_broker_act_approve command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hub-broker-act-approve",
+          "markdownDescription": "Enables the hub_broker_act_approve command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_broker_act_approve command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hub-broker-act-approve",
+          "markdownDescription": "Denies the hub_broker_act_approve command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_broker_act_plan command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hub-broker-act-plan",
+          "markdownDescription": "Enables the hub_broker_act_plan command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_broker_act_plan command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hub-broker-act-plan",
+          "markdownDescription": "Denies the hub_broker_act_plan command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_broker_list_packs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hub-broker-list-packs",
+          "markdownDescription": "Enables the hub_broker_list_packs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_broker_list_packs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hub-broker-list-packs",
+          "markdownDescription": "Denies the hub_broker_list_packs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_broker_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hub-broker-run",
+          "markdownDescription": "Enables the hub_broker_run command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_broker_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hub-broker-run",
+          "markdownDescription": "Denies the hub_broker_run command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hub_compile_recipe command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hub-compile-recipe",
+          "markdownDescription": "Enables the hub_compile_recipe command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hub_compile_recipe command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hub-compile-recipe",
+          "markdownDescription": "Denies the hub_compile_recipe command without any pre-configured scope."
+        },
+        {
           "description": "Enables the proxy_eln_request command without any pre-configured scope.",
           "type": "string",
           "const": "allow-proxy-eln-request",
@@ -403,10 +463,10 @@
           "markdownDescription": "Denies the store_rollback_app command without any pre-configured scope."
         },
         {
-          "description": "Commands of `plugin:osi-store|*` for the Hub window. Studio windows do not get this set: the host\ngrants each studio only what its signed `osi-app.json` declares. No command changes the vault root,\nthe privacy tier or the strict-offline switch.\n\n#### This default permission set includes:\n\n- `allow-store-list-installed`\n- `allow-store-preview-permission-diff`\n- `allow-store-install-verified`\n- `allow-store-rollback-app`\n- `allow-store-get-window-isolation-policy`\n- `allow-proxy-eln-request`\n- `allow-proxy-ollama-request`\n- `allow-connect-inspect-clients`\n- `allow-connect-run`",
+          "description": "Commands of `plugin:osi-store|*` for the Hub window. Studio windows do not get this set: the host\ngrants each studio only what its signed `osi-app.json` declares. No command changes the vault root,\nthe privacy tier or the strict-offline switch.\n\n#### This default permission set includes:\n\n- `allow-store-list-installed`\n- `allow-store-preview-permission-diff`\n- `allow-store-install-verified`\n- `allow-store-rollback-app`\n- `allow-store-get-window-isolation-policy`\n- `allow-proxy-eln-request`\n- `allow-proxy-ollama-request`\n- `allow-connect-inspect-clients`\n- `allow-connect-run`\n- `allow-hub-broker-list-packs`\n- `allow-hub-broker-run`\n- `allow-hub-broker-act-plan`\n- `allow-hub-broker-act-approve`\n- `allow-hub-compile-recipe`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Commands of `plugin:osi-store|*` for the Hub window. Studio windows do not get this set: the host\ngrants each studio only what its signed `osi-app.json` declares. No command changes the vault root,\nthe privacy tier or the strict-offline switch.\n\n#### This default permission set includes:\n\n- `allow-store-list-installed`\n- `allow-store-preview-permission-diff`\n- `allow-store-install-verified`\n- `allow-store-rollback-app`\n- `allow-store-get-window-isolation-policy`\n- `allow-proxy-eln-request`\n- `allow-proxy-ollama-request`\n- `allow-connect-inspect-clients`\n- `allow-connect-run`"
+          "markdownDescription": "Commands of `plugin:osi-store|*` for the Hub window. Studio windows do not get this set: the host\ngrants each studio only what its signed `osi-app.json` declares. No command changes the vault root,\nthe privacy tier or the strict-offline switch.\n\n#### This default permission set includes:\n\n- `allow-store-list-installed`\n- `allow-store-preview-permission-diff`\n- `allow-store-install-verified`\n- `allow-store-rollback-app`\n- `allow-store-get-window-isolation-policy`\n- `allow-proxy-eln-request`\n- `allow-proxy-ollama-request`\n- `allow-connect-inspect-clients`\n- `allow-connect-run`\n- `allow-hub-broker-list-packs`\n- `allow-hub-broker-run`\n- `allow-hub-broker-act-plan`\n- `allow-hub-broker-act-approve`\n- `allow-hub-compile-recipe`"
         }
       ]
     }

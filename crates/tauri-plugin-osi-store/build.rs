@@ -10,6 +10,11 @@ const COMMANDS: &[&str] = &[
     "proxy_ollama_request",
     "connect_inspect_clients",
     "connect_run",
+    "hub_broker_list_packs",
+    "hub_broker_run",
+    "hub_broker_act_plan",
+    "hub_broker_act_approve",
+    "hub_compile_recipe",
 ];
 
 fn main() {

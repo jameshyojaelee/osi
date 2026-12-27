@@ -20,8 +20,8 @@ use osi_core::{
         accept_handoff as core_accept_handoff, publish_handoff as core_publish_handoff,
         record_receipt as core_record_receipt,
     },
-    ledger::{Ledger, MethodsSummary},
-    privacy::{Geometry, ImageKind, PrivacyTier},
+    ledger::{AttemptStatus, Ledger, LedgerEntry, MethodsSummary},
+    privacy::{Geometry, ImageKind, PrivacyShield, PrivacyTier},
     vault::{STUDIO_FOLDERS, Vault},
 };
 use serde::{Deserialize, Serialize};
@@ -979,4 +979,418 @@ pub(crate) async fn get_job_status<R: Runtime>(
     Err(PluginError::Unsupported(
         "get_job_status (desktop supervisor only)",
     ))
+}
+
+// ---------------------------------------------------------------------------------------------
+// 11. list_projects
+// ---------------------------------------------------------------------------------------------
+
+const MAX_RUN_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_LIST_PROJECTS: usize = 256;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInfo {
+    pub id: String,
+    pub root: String,
+    pub privacy_tier: PrivacyTier,
+    pub has_recipe: bool,
+    pub run_count: usize,
+    pub ledger_entries: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectListResponse {
+    pub vault_root: String,
+    pub has_flat_v1: bool,
+    pub projects: Vec<ProjectInfo>,
+}
+
+fn count_project_runs(project_root: &Path) -> usize {
+    let mut count = 0usize;
+    for dir in [
+        project_root.join("Runs"),
+        project_root.join("Handoff").join("Runs"),
+    ] {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten().take(500) {
+            if entry.file_type().is_ok_and(|ft| ft.is_dir() && !ft.is_symlink()) {
+                let p = entry.path();
+                if p.join("osi-run.json").is_file() || p.join("osi-refs.json").is_file() {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
+fn summarize_project_dir(dir: &Path, id: String, host_tier: PrivacyTier) -> ProjectInfo {
+    let policy_path = dir.join(".osi").join("privacy.yaml");
+    let proj_tier = if policy_path.is_file() {
+        PrivacyShield::from_policy(&policy_path).tier
+    } else {
+        PrivacyTier::SummaryOnly
+    };
+    let effective_tier = PrivacyShield::effective(&[host_tier, proj_tier], None).tier;
+    let has_recipe = dir.join("osi.yaml").is_file();
+    let run_count = count_project_runs(dir);
+    let ledger_entries = Ledger::new(dir)
+        .verify_chain()
+        .map(|entries| entries.len())
+        .unwrap_or(0);
+    ProjectInfo {
+        id,
+        root: dir.to_string_lossy().into_owned(),
+        privacy_tier: effective_tier,
+        has_recipe,
+        run_count,
+        ledger_entries,
+    }
+}
+
+#[command]
+pub(crate) async fn list_projects<R: Runtime>(
+    _app: AppHandle<R>,
+    state: State<'_, OsiPlugin<R>>,
+) -> PluginResult<ProjectListResponse> {
+    let base = state.vault().clone();
+    let host_tier = state.privacy_tier();
+    blocking(move || {
+        let root = base.root();
+        let has_flat_v1 = STUDIO_FOLDERS
+            .iter()
+            .any(|(_, folder)| root.join(folder).is_dir());
+        let mut projects = Vec::new();
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                if projects.len() >= MAX_LIST_PROJECTS {
+                    break;
+                }
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if !ft.is_dir() || ft.is_symlink() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                if has_project_markers(&path) {
+                    projects.push(summarize_project_dir(&path, name, host_tier));
+                }
+            }
+        }
+        projects.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(ProjectListResponse {
+            vault_root: root.to_string_lossy().into_owned(),
+            has_flat_v1,
+            projects,
+        })
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// 12. init_project (Hub-only)
+// ---------------------------------------------------------------------------------------------
+
+fn is_valid_project_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('.')
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+#[command]
+pub(crate) async fn init_project<R: Runtime>(
+    _app: AppHandle<R>,
+    webview: Webview<R>,
+    state: State<'_, OsiPlugin<R>>,
+    name: String,
+    strict_offline: Option<bool>,
+) -> PluginResult<ProjectInfo> {
+    if webview_caller_studio(&webview)?.is_some() {
+        return Err(OsiError::new(
+            ErrorCode::PrivacyDenied,
+            "Only the Hub can initialize Study Vault projects",
+        )
+        .into());
+    }
+    let clean = name.trim().to_owned();
+    if !is_valid_project_id(&clean) {
+        return Err(OsiError::invalid(
+            "Project name must use 1-64 letters, digits, hyphens, or underscores",
+        )
+        .into());
+    }
+    let base = state.vault().clone();
+    let host_tier = state.privacy_tier();
+    blocking(move || {
+        let project = base.init_project(&clean)?;
+        let effective_strict =
+            strict_offline.unwrap_or(false) || host_tier == PrivacyTier::StrictOffline;
+        crate::write_vault_privacy_policy(project.root(), effective_strict)?;
+        Ok(summarize_project_dir(project.root(), clean, host_tier))
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// 13. list_runs
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRunRecord {
+    pub run_id: String,
+    pub kind: String,
+    pub app: String,
+    pub tool: String,
+    pub status: String,
+    pub study_state: String,
+    pub privacy_tier: PrivacyTier,
+    pub created_at_iso: String,
+    pub relative_path: String,
+    pub payload: Value,
+}
+
+fn read_json_bounded_nofollow(path: &Path) -> Option<Value> {
+    let bytes = osi_core::vault::read_regular_nofollow(path, MAX_RUN_FILE_BYTES)
+        .ok()
+        .flatten()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn read_run_privacy_tier(dir: &Path, fallback: PrivacyTier) -> PrivacyTier {
+    let policy_tier = read_json_bounded_nofollow(&dir.join("osi-run-policy.json"))
+        .and_then(|v| v.get("privacyTier").cloned())
+        .and_then(|v| serde_json::from_value::<PrivacyTier>(v).ok());
+    match policy_tier {
+        Some(t) => PrivacyShield::effective(&[fallback, t], None).tier,
+        None => fallback,
+    }
+}
+
+#[command]
+pub(crate) async fn list_runs<R: Runtime>(
+    _app: AppHandle<R>,
+    state: State<'_, OsiPlugin<R>>,
+    project: Option<String>,
+    limit: Option<usize>,
+) -> PluginResult<Vec<VaultRunRecord>> {
+    let base = state.vault().clone();
+    let base_tier = state.privacy_tier();
+    let cap = limit.unwrap_or(100).clamp(1, 500);
+    blocking(move || {
+        let (vault, _, _, _) = resolve_project_vault(&base, project.as_deref(), None)?;
+        let mut records = Vec::new();
+
+        // 1. Canonical broker/studio runs under Runs/<runId>/osi-run.json
+        let runs_dir = vault.root().join("Runs");
+        if let Ok(entries) = fs::read_dir(&runs_dir) {
+            for entry in entries.flatten() {
+                if !entry
+                    .file_type()
+                    .is_ok_and(|ft| ft.is_dir() && !ft.is_symlink())
+                {
+                    continue;
+                }
+                let dir = entry.path();
+                let run_file = dir.join("osi-run.json");
+                let Some(payload) = read_json_bounded_nofollow(&run_file) else {
+                    continue;
+                };
+                let folder_name = entry.file_name().to_string_lossy().into_owned();
+                let run_id = payload
+                    .get("runId")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&folder_name)
+                    .to_owned();
+                let app = payload
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .unwrap_or("osi")
+                    .to_owned();
+                let tool = payload
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .unwrap_or("run")
+                    .to_owned();
+                let status = payload
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ok")
+                    .to_owned();
+                let study_state = payload
+                    .get("studyState")
+                    .and_then(Value::as_str)
+                    .unwrap_or("EXPLORATORY")
+                    .to_owned();
+                let created_at_iso = payload
+                    .get("timestampIso")
+                    .or_else(|| payload.get("createdAtIso"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let privacy_tier = read_run_privacy_tier(&dir, base_tier);
+                let relative_path =
+                    canonical_vault_relative(&vault, &run_file).unwrap_or_default();
+                records.push(VaultRunRecord {
+                    run_id,
+                    kind: "osi-run".into(),
+                    app,
+                    tool,
+                    status,
+                    study_state,
+                    privacy_tier,
+                    created_at_iso,
+                    relative_path,
+                    payload,
+                });
+            }
+        }
+
+        // 2. Batch import runs under Handoff/Runs/<runId>/osi-refs.json
+        let handoff_runs_dir = vault.root().join("Handoff").join("Runs");
+        if let Ok(entries) = fs::read_dir(&handoff_runs_dir) {
+            for entry in entries.flatten() {
+                if !entry
+                    .file_type()
+                    .is_ok_and(|ft| ft.is_dir() && !ft.is_symlink())
+                {
+                    continue;
+                }
+                let dir = entry.path();
+                let refs_file = dir.join("osi-refs.json");
+                let Some(payload) = read_json_bounded_nofollow(&refs_file) else {
+                    continue;
+                };
+                let folder_name = entry.file_name().to_string_lossy().into_owned();
+                let run_id = payload
+                    .get("runId")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&folder_name)
+                    .to_owned();
+                let app = payload
+                    .get("targetStudio")
+                    .or_else(|| payload.get("studio"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("osi")
+                    .to_owned();
+                let created_at_iso = payload
+                    .get("createdAtIso")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let relative_path =
+                    canonical_vault_relative(&vault, &refs_file).unwrap_or_default();
+                records.push(VaultRunRecord {
+                    run_id,
+                    kind: "osi-refs".into(),
+                    app,
+                    tool: "batch_import".into(),
+                    status: "ok".into(),
+                    study_state: "EXPLORATORY".into(),
+                    privacy_tier: base_tier,
+                    created_at_iso,
+                    relative_path,
+                    payload,
+                });
+            }
+        }
+
+        records.sort_by(|a, b| {
+            b.created_at_iso
+                .cmp(&a.created_at_iso)
+                .then_with(|| b.run_id.cmp(&a.run_id))
+        });
+        records.truncate(cap);
+        Ok(records)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// 14. read_ledger_entries
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerEntriesResponse {
+    pub vault_root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub verified: bool,
+    pub total_entries: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_hash: Option<String>,
+    pub summary: MethodsSummary,
+    pub entries: Vec<LedgerEntry>,
+}
+
+#[command]
+pub(crate) async fn read_ledger_entries<R: Runtime>(
+    _app: AppHandle<R>,
+    state: State<'_, OsiPlugin<R>>,
+    project: Option<String>,
+    limit: Option<usize>,
+) -> PluginResult<LedgerEntriesResponse> {
+    let base = state.vault().clone();
+    let cap = limit.unwrap_or(200).clamp(1, 1000);
+    blocking(move || {
+        let (vault, _, resolved_project, _) =
+            resolve_project_vault(&base, project.as_deref(), None)?;
+        let ledger = Ledger::new(vault.root());
+        match ledger.verify_chain() {
+            Ok(all) => {
+                let total_entries = all.len();
+                let head_hash = all.last().map(|e| e.entry_hash.clone());
+                let mut summary = MethodsSummary {
+                    attempts: total_entries,
+                    ..Default::default()
+                };
+                for e in &all {
+                    match e.attempt.status {
+                        AttemptStatus::Ok => summary.executed_analyses += 1,
+                        AttemptStatus::Flagged => {
+                            summary.executed_analyses += 1;
+                            summary.flagged += 1;
+                        }
+                        AttemptStatus::Refused => summary.refused += 1,
+                        AttemptStatus::Error => summary.errors += 1,
+                    }
+                }
+                let mut entries: Vec<LedgerEntry> = all.into_iter().rev().take(cap).collect();
+                entries.shrink_to_fit();
+                Ok(LedgerEntriesResponse {
+                    vault_root: vault.root().to_string_lossy().into_owned(),
+                    project: resolved_project,
+                    verified: true,
+                    total_entries,
+                    head_hash,
+                    summary,
+                    entries,
+                })
+            }
+            Err(_) => Ok(LedgerEntriesResponse {
+                vault_root: vault.root().to_string_lossy().into_owned(),
+                project: resolved_project,
+                verified: false,
+                total_entries: 0,
+                head_hash: None,
+                summary: MethodsSummary::default(),
+                entries: Vec::new(),
+            }),
+        }
+    })
+    .await
 }

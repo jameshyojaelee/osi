@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-init-project"
+description = "Enables the init_project command without any pre-configured scope."
+commands.allow = ["init_project"]
+
+[[permission]]
+identifier = "deny-init-project"
+description = "Denies the init_project command without any pre-configured scope."
+commands.deny = ["init_project"]

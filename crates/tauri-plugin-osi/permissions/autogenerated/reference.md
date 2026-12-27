@@ -16,6 +16,10 @@ mounted studio webviews cannot escape the OSI Vault or weaken privacy enforcemen
 - `allow-get-privacy-tier`
 - `allow-request-thumbnail-approval`
 - `allow-get-job-status`
+- `allow-list-projects`
+- `allow-init-project`
+- `allow-list-runs`
+- `allow-read-ledger-entries`
 
 ## Permission Table
 
@@ -126,6 +130,110 @@ Enables the get_privacy_tier command without any pre-configured scope.
 <td>
 
 Denies the get_privacy_tier command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:allow-init-project`
+
+</td>
+<td>
+
+Enables the init_project command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:deny-init-project`
+
+</td>
+<td>
+
+Denies the init_project command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:allow-list-projects`
+
+</td>
+<td>
+
+Enables the list_projects command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:deny-list-projects`
+
+</td>
+<td>
+
+Denies the list_projects command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:allow-list-runs`
+
+</td>
+<td>
+
+Enables the list_runs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:deny-list-runs`
+
+</td>
+<td>
+
+Denies the list_runs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:allow-read-ledger-entries`
+
+</td>
+<td>
+
+Enables the read_ledger_entries command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi:deny-read-ledger-entries`
+
+</td>
+<td>
+
+Denies the read_ledger_entries command without any pre-configured scope.
 
 </td>
 </tr>

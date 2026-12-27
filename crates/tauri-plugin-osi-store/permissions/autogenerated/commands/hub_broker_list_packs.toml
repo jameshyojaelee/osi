@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hub-broker-list-packs"
+description = "Enables the hub_broker_list_packs command without any pre-configured scope."
+commands.allow = ["hub_broker_list_packs"]
+
+[[permission]]
+identifier = "deny-hub-broker-list-packs"
+description = "Denies the hub_broker_list_packs command without any pre-configured scope."
+commands.deny = ["hub_broker_list_packs"]

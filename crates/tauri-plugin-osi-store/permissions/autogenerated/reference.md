@@ -15,6 +15,11 @@ the privacy tier or the strict-offline switch.
 - `allow-proxy-ollama-request`
 - `allow-connect-inspect-clients`
 - `allow-connect-run`
+- `allow-hub-broker-list-packs`
+- `allow-hub-broker-run`
+- `allow-hub-broker-act-plan`
+- `allow-hub-broker-act-approve`
+- `allow-hub-compile-recipe`
 
 ## Permission Table
 
@@ -73,6 +78,136 @@ Enables the connect_run command without any pre-configured scope.
 <td>
 
 Denies the connect_run command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:allow-hub-broker-act-approve`
+
+</td>
+<td>
+
+Enables the hub_broker_act_approve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:deny-hub-broker-act-approve`
+
+</td>
+<td>
+
+Denies the hub_broker_act_approve command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:allow-hub-broker-act-plan`
+
+</td>
+<td>
+
+Enables the hub_broker_act_plan command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:deny-hub-broker-act-plan`
+
+</td>
+<td>
+
+Denies the hub_broker_act_plan command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:allow-hub-broker-list-packs`
+
+</td>
+<td>
+
+Enables the hub_broker_list_packs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:deny-hub-broker-list-packs`
+
+</td>
+<td>
+
+Denies the hub_broker_list_packs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:allow-hub-broker-run`
+
+</td>
+<td>
+
+Enables the hub_broker_run command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:deny-hub-broker-run`
+
+</td>
+<td>
+
+Denies the hub_broker_run command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:allow-hub-compile-recipe`
+
+</td>
+<td>
+
+Enables the hub_compile_recipe command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`osi-store:deny-hub-compile-recipe`
+
+</td>
+<td>
+
+Denies the hub_compile_recipe command without any pre-configured scope.
 
 </td>
 </tr>

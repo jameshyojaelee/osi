@@ -171,7 +171,7 @@ fn the_window_decides_what_a_command_does() {
         connect_inspect_clients(main.clone(), app.state())
             .unwrap()
             .len(),
-        8
+        9
     );
 
     assert_eq!(
@@ -210,5 +210,67 @@ fn the_window_decides_what_a_command_does() {
             .to_str()
             .unwrap()
             .contains("connect-src 'none'")
+    );
+}
+
+#[test]
+fn hub_broker_and_recipe_commands_require_hub_and_list_real_packs() {
+    let fx = Fixture::new();
+    let app = app(&fx);
+    let main = window(&app, "main", "tauri://localhost/");
+    let studio = window(&app, "studio-sigcurve", "osiapp://sigcurve/index.html");
+
+    // Studio windows cannot list broker packs, run/approve tools, or compile recipes
+    assert_eq!(
+        code(hub_broker_list_packs(studio.clone(), app.state())),
+        ErrorCode::PrivacyDenied
+    );
+    let run_req = HubBrokerRunRequest {
+        project: None,
+        app: "lab-skills".into(),
+        tool: "qpcr_quant".into(),
+        args: json!({}),
+        design: None,
+        inferential: false,
+        require_calibration: false,
+        dry_run: true,
+        target_path: None,
+    };
+    assert_eq!(
+        code(hub_broker_run(studio.clone(), app.state(), run_req)),
+        ErrorCode::PrivacyDenied
+    );
+    let approve_req = HubBrokerApproveRequest {
+        project: None,
+        plan_id: "plan_1".into(),
+        app: "lab-skills".into(),
+        tool: "qpcr_quant".into(),
+        args: json!({}),
+        args_sha256: "0".repeat(64),
+        target_path: None,
+    };
+    assert_eq!(
+        code(hub_broker_act_approve(studio.clone(), app.state(), approve_req.clone())),
+        ErrorCode::PrivacyDenied
+    );
+    // Hub also refuses approval when args_sha256 mismatches payload
+    assert_eq!(
+        code(hub_broker_act_approve(main.clone(), app.state(), approve_req)),
+        ErrorCode::PrivacyDenied
+    );
+
+    let packs = hub_broker_list_packs(main.clone(), app.state()).unwrap();
+    assert!(!packs.is_empty(), "workspace packs/ should load into Hub catalog");
+    assert!(packs.iter().any(|p| p.id == "lab-skills"));
+
+    // Studio cannot call hub_compile_recipe
+    let compile_req = HubCompileRecipeRequest {
+        project: None,
+        recipe_yaml: "osi: 1".into(),
+        target: osi_core::recipe::Target::Slurm,
+    };
+    assert_eq!(
+        code(hub_compile_recipe(studio, app.state(), compile_req)),
+        ErrorCode::PrivacyDenied
     );
 }

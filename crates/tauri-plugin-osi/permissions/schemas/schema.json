@@ -343,6 +343,54 @@
           "markdownDescription": "Denies the get_privacy_tier command without any pre-configured scope."
         },
         {
+          "description": "Enables the init_project command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-init-project",
+          "markdownDescription": "Enables the init_project command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the init_project command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-init-project",
+          "markdownDescription": "Denies the init_project command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_projects command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-projects",
+          "markdownDescription": "Enables the list_projects command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_projects command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-projects",
+          "markdownDescription": "Denies the list_projects command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_runs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-runs",
+          "markdownDescription": "Enables the list_runs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_runs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-runs",
+          "markdownDescription": "Denies the list_runs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_ledger_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-ledger-entries",
+          "markdownDescription": "Enables the read_ledger_entries command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_ledger_entries command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-ledger-entries",
+          "markdownDescription": "Denies the read_ledger_entries command without any pre-configured scope."
+        },
+        {
           "description": "Enables the read_vault_summary command without any pre-configured scope.",
           "type": "string",
           "const": "allow-read-vault-summary",
@@ -415,10 +463,10 @@
           "markdownDescription": "Denies the write_handoff command without any pre-configured scope."
         },
         {
-          "description": "Least-privilege capability permissions for `plugin:osi|*`.\nIntentionally omits any `vault_set_root` or privacy/strict-offline downgrade commands so\nmounted studio webviews cannot escape the OSI Vault or weaken privacy enforcement.\n\n#### This default permission set includes:\n\n- `allow-get-default-vault-root`\n- `allow-resolve-vault-path`\n- `allow-read-vault-summary`\n- `allow-accept-handoff`\n- `allow-write-handoff`\n- `allow-validate-design`\n- `allow-record-review`\n- `allow-get-privacy-tier`\n- `allow-request-thumbnail-approval`\n- `allow-get-job-status`",
+          "description": "Least-privilege capability permissions for `plugin:osi|*`.\nIntentionally omits any `vault_set_root` or privacy/strict-offline downgrade commands so\nmounted studio webviews cannot escape the OSI Vault or weaken privacy enforcement.\n\n#### This default permission set includes:\n\n- `allow-get-default-vault-root`\n- `allow-resolve-vault-path`\n- `allow-read-vault-summary`\n- `allow-accept-handoff`\n- `allow-write-handoff`\n- `allow-validate-design`\n- `allow-record-review`\n- `allow-get-privacy-tier`\n- `allow-request-thumbnail-approval`\n- `allow-get-job-status`\n- `allow-list-projects`\n- `allow-init-project`\n- `allow-list-runs`\n- `allow-read-ledger-entries`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Least-privilege capability permissions for `plugin:osi|*`.\nIntentionally omits any `vault_set_root` or privacy/strict-offline downgrade commands so\nmounted studio webviews cannot escape the OSI Vault or weaken privacy enforcement.\n\n#### This default permission set includes:\n\n- `allow-get-default-vault-root`\n- `allow-resolve-vault-path`\n- `allow-read-vault-summary`\n- `allow-accept-handoff`\n- `allow-write-handoff`\n- `allow-validate-design`\n- `allow-record-review`\n- `allow-get-privacy-tier`\n- `allow-request-thumbnail-approval`\n- `allow-get-job-status`"
+          "markdownDescription": "Least-privilege capability permissions for `plugin:osi|*`.\nIntentionally omits any `vault_set_root` or privacy/strict-offline downgrade commands so\nmounted studio webviews cannot escape the OSI Vault or weaken privacy enforcement.\n\n#### This default permission set includes:\n\n- `allow-get-default-vault-root`\n- `allow-resolve-vault-path`\n- `allow-read-vault-summary`\n- `allow-accept-handoff`\n- `allow-write-handoff`\n- `allow-validate-design`\n- `allow-record-review`\n- `allow-get-privacy-tier`\n- `allow-request-thumbnail-approval`\n- `allow-get-job-status`\n- `allow-list-projects`\n- `allow-init-project`\n- `allow-list-runs`\n- `allow-read-ledger-entries`"
         }
       ]
     }

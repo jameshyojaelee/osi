@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hub-compile-recipe"
+description = "Enables the hub_compile_recipe command without any pre-configured scope."
+commands.allow = ["hub_compile_recipe"]
+
+[[permission]]
+identifier = "deny-hub-compile-recipe"
+description = "Denies the hub_compile_recipe command without any pre-configured scope."
+commands.deny = ["hub_compile_recipe"]

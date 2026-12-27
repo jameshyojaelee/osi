@@ -5,6 +5,8 @@
 //! and forward the arguments. Errors reach the page as `error.v1` JSON without paths.
 
 use osi_core::Result;
+use osi_core::envelope::OsiRunEnvelope;
+use osi_core::recipe::Compiled;
 use osi_core::vault::default_vault_root;
 use osi_platform_core::agent_installer::{ClientStatus, ConnectReport};
 use osi_platform_core::permissions::UpgradeConsentToken;
@@ -12,9 +14,10 @@ use osi_platform_core::proxy::{
     ElnApiRequest, OllamaApiRequest, ProxyApiResponse, ReqwestTransport,
 };
 use osi_supervisor::{
-    AppResponse, Caller, ConnectRequest, HostPlatform, HubBackend, HubConfig, InstallReceipt,
-    InstalledApps, PackagePaths, PermissionPreview, RollbackReceipt, WindowIsolationPolicy,
-    default_osi_home,
+    ActOutcome, AppResponse, Caller, ConnectRequest, HostPlatform, HubBackend, HubBrokerActRequest,
+    HubBrokerApproveRequest, HubBrokerRunRequest, HubCompileRecipeRequest, HubConfig,
+    HubPackDescriptor, InstallReceipt, InstalledApps, PackagePaths, PermissionPreview,
+    RollbackReceipt, WindowIsolationPolicy, default_osi_home,
 };
 use std::path::PathBuf;
 use tauri::http::{Request, Response};
@@ -118,6 +121,50 @@ fn connect_run<R: Runtime>(
     hub.connect(&caller(&webview)?, &request)
 }
 
+#[command(async)]
+fn hub_broker_list_packs<R: Runtime>(
+    webview: Webview<R>,
+    hub: State<'_, HubBackend>,
+) -> Result<Vec<HubPackDescriptor>> {
+    hub.broker_list_packs(&caller(&webview)?)
+}
+
+#[command(async)]
+fn hub_broker_run<R: Runtime>(
+    webview: Webview<R>,
+    hub: State<'_, HubBackend>,
+    request: HubBrokerRunRequest,
+) -> Result<OsiRunEnvelope> {
+    hub.broker_run(&caller(&webview)?, &request)
+}
+
+#[command(async)]
+fn hub_broker_act_plan<R: Runtime>(
+    webview: Webview<R>,
+    hub: State<'_, HubBackend>,
+    request: HubBrokerActRequest,
+) -> Result<ActOutcome> {
+    hub.broker_act_plan(&caller(&webview)?, &request)
+}
+
+#[command(async)]
+fn hub_broker_act_approve<R: Runtime>(
+    webview: Webview<R>,
+    hub: State<'_, HubBackend>,
+    request: HubBrokerApproveRequest,
+) -> Result<ActOutcome> {
+    hub.broker_act_approve(&caller(&webview)?, &request)
+}
+
+#[command(async)]
+fn hub_compile_recipe<R: Runtime>(
+    webview: Webview<R>,
+    hub: State<'_, HubBackend>,
+    request: HubCompileRecipeRequest,
+) -> Result<Compiled> {
+    hub.compile_recipe(&caller(&webview)?, &request)
+}
+
 fn to_http(response: AppResponse) -> Response<Vec<u8>> {
     let mut builder = Response::builder().status(response.status);
     for (name, value) in response.headers {
@@ -160,6 +207,11 @@ pub fn init<R: Runtime>(config: HubConfig) -> TauriPlugin<R> {
             proxy_ollama_request,
             connect_inspect_clients,
             connect_run,
+            hub_broker_list_packs,
+            hub_broker_run,
+            hub_broker_act_plan,
+            hub_broker_act_approve,
+            hub_compile_recipe,
         ])
         .register_uri_scheme_protocol("osiapp", |context, request: Request<Vec<u8>>| {
             let hub = context.app_handle().state::<HubBackend>();

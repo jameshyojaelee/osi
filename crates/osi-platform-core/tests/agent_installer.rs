@@ -98,7 +98,7 @@ fn a_failed_handshake_puts_every_config_back() {
     server(dir.path(), "", TOOLS);
     let report = run_connect(&options).unwrap();
     assert!(report.targets.iter().all(|t| t.written));
-    assert_eq!(snapshot(&home).len(), 9, "8 configs and 1 backup");
+    assert_eq!(snapshot(&home).len(), 10, "9 configs and 1 backup");
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn an_explicit_home_ignores_the_config_folders_of_the_real_user() {
     options.home_override = Some(home.clone());
     options.dry_run = true;
     let report = run_connect(&options).unwrap();
-    assert_eq!(report.targets.len(), 8);
+    assert_eq!(report.targets.len(), 9);
     for target in &report.targets {
         assert!(
             target.config_path.starts_with(&home),
@@ -334,4 +334,43 @@ fn reconnect_overwrites_stale_osi_env_prunes_pins_and_handles_jsonc_codex_inline
     );
     let cursor_st = statuses.iter().find(|s| s.target == "cursor").unwrap();
     assert!(!cursor_st.configured);
+}
+
+#[test]
+fn t3_code_connect_preserves_existing_settings_with_0600() {
+    use osi_platform_core::agent_installer::inspect_all_clients_with_home;
+    use serde_json::Value;
+
+    let dir = tempdir().unwrap();
+    let (home, mut options) = sandbox(dir.path(), vec![AgentTarget::T3Code], "");
+    let t3_settings = home.join(".t3/userdata/settings.json");
+    fs::create_dir_all(t3_settings.parent().unwrap()).unwrap();
+    fs::write(
+        &t3_settings,
+        r#"{"theme":"dark","mcpServers":{"existing":{"command":"npx","args":["-y","foo"]}}}"#,
+    )
+    .unwrap();
+    options.t3_home_override = Some(home.join(".t3"));
+
+    let report = run_connect(&options).unwrap();
+    assert!(report.ok);
+    assert!(report.handshake.verified);
+    assert_eq!(report.targets.len(), 1);
+    assert_eq!(report.targets[0].target, "t3-code");
+    assert_eq!(report.targets[0].config_path, t3_settings);
+    assert!(report.targets[0].backup_path.as_ref().is_some_and(|p| p.is_file()));
+    assert_eq!(
+        fs::metadata(&t3_settings).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let updated: Value = serde_json::from_str(&fs::read_to_string(&t3_settings).unwrap()).unwrap();
+    assert_eq!(updated["theme"], "dark");
+    assert_eq!(updated["mcpServers"]["existing"]["command"], "npx");
+    assert!(updated["mcpServers"]["openscienceinfra"]["args"].is_array());
+
+    let statuses = inspect_all_clients_with_home(&dir.path().join("vault"), dir.path(), Some(&home));
+    let t3_status = statuses.iter().find(|s| s.target == "t3-code").unwrap();
+    assert!(t3_status.configured);
+    assert!(t3_status.permissions_secure);
 }

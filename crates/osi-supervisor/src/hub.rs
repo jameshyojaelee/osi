@@ -4,13 +4,22 @@
 //! be tested without a webview. The privacy policy is read from the vault before each use. No
 //! call changes the policy, the vault root or the location of any file.
 
+use crate::broker::{
+    ActOutcome, ActRequest, Broker, LiveExecutor, PackCatalog, PreflightReport, RunRequest,
+};
 use crate::installer::InstallReceipt;
+use crate::jobs::JobStore;
 use crate::store::{
     AppResponse, DynamicStore, HostPlatform, InstalledApps, OsiAppProtocolHandler, PackageFiles,
     PackagePaths, PermissionPreview, WindowIsolationPolicy, window_label_for,
 };
 use osi_core::caller::classify_caller_url;
+use osi_core::canonical::canonical_sha256;
+use osi_core::envelope::OsiRunEnvelope;
+use osi_core::manifest::Capability;
 use osi_core::privacy::{PrivacyShield, PrivacyTier};
+use osi_core::recipe::{Compiled, Packs, Target as RecipeTarget, parse_recipe};
+use osi_core::vault::Vault;
 use osi_core::{ErrorCode, OsiError, Result};
 use osi_platform_core::agent_installer::{
     AgentTarget, ClientStatus, ConnectOptions, ConnectReport, inspect_all_clients_with_home,
@@ -23,7 +32,9 @@ use osi_platform_core::proxy::{
 };
 use osi_platform_core::vault_facade::VaultFacade;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Label Tauri gives to the main window.
 pub const HUB_WINDOW: &str = "main";
@@ -165,6 +176,66 @@ pub struct ConnectRequest {
 pub struct RollbackReceipt {
     pub app_id: String,
     pub active_version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubPackDescriptor {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub discipline: String,
+    pub runtime: String,
+    pub privacy_floor: PrivacyTier,
+    pub preflight: PreflightReport,
+    pub capabilities: Vec<Capability>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubBrokerRunRequest {
+    pub project: Option<String>,
+    pub app: String,
+    pub tool: String,
+    pub args: Value,
+    pub design: Option<Value>,
+    #[serde(default)]
+    pub inferential: bool,
+    #[serde(default)]
+    pub require_calibration: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+    pub target_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubBrokerActRequest {
+    pub project: Option<String>,
+    pub app: String,
+    pub tool: String,
+    pub args: Value,
+    pub target_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubBrokerApproveRequest {
+    pub project: Option<String>,
+    pub plan_id: String,
+    pub app: String,
+    pub tool: String,
+    pub args: Value,
+    pub args_sha256: String,
+    pub target_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubCompileRecipeRequest {
+    pub project: Option<String>,
+    pub recipe_yaml: String,
+    pub target: RecipeTarget,
 }
 
 #[derive(Debug)]
@@ -352,6 +423,169 @@ impl HubBackend {
             options.command = command.to_string_lossy().into_owned();
         }
         run_connect(&options)
+    }
+
+    pub fn broker_list_packs(&self, caller: &Caller) -> Result<Vec<HubPackDescriptor>> {
+        caller.require_hub()?;
+        let catalog = PackCatalog::load_with_osi_home(
+            &self.config.repo_root,
+            Some(&self.config.osi_home),
+        )?;
+        let mut out: Vec<HubPackDescriptor> = catalog
+            .iter()
+            .map(|(_, pack)| HubPackDescriptor {
+                id: pack.manifest.id.clone(),
+                name: pack.manifest.name.clone(),
+                version: pack.manifest.version.clone(),
+                discipline: pack.manifest.discipline.clone(),
+                runtime: pack.manifest.runtime.clone(),
+                privacy_floor: pack.privacy_floor,
+                preflight: catalog.preflight_pack(pack),
+                capabilities: pack.manifest.capabilities.clone(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
+    pub fn broker_run(
+        &self,
+        caller: &Caller,
+        request: &HubBrokerRunRequest,
+    ) -> Result<OsiRunEnvelope> {
+        caller.require_hub()?;
+        let (vault, effective_tier) = self.open_project_vault(request.project.as_deref())?;
+        let mut broker = self.open_broker(&vault, effective_tier)?;
+        let env = broker.run(RunRequest {
+            session_id: "hub-desktop".into(),
+            app: request.app.clone(),
+            tool: request.tool.clone(),
+            args: request.args.clone(),
+            input_id: None,
+            design: request.design.clone(),
+            inferential: request.inferential,
+            require_calibration: request.require_calibration,
+            dry_run: request.dry_run,
+            host_launched: true,
+            attested_local_model: true,
+            target_path: request.target_path.as_deref().map(PathBuf::from),
+        })?;
+        if !request.dry_run {
+            let run_policy_rel = format!("Runs/{}/osi-run-policy.json", env.run_id);
+            let run_policy_bytes = serde_json::to_vec_pretty(&json!({
+                "schemaVersion": "osi-run-policy.v1",
+                "runId": env.run_id,
+                "privacyTier": effective_tier,
+            }))?;
+            vault.write_atomic(&run_policy_rel, &run_policy_bytes)?;
+            let run_rel = format!("Runs/{}/osi-run.json", env.run_id);
+            let run_bytes = serde_json::to_vec_pretty(&env)?;
+            vault.write_atomic(&run_rel, &run_bytes)?;
+        }
+        Ok(env)
+    }
+
+    pub fn broker_act_plan(
+        &self,
+        caller: &Caller,
+        request: &HubBrokerActRequest,
+    ) -> Result<ActOutcome> {
+        caller.require_hub()?;
+        let (vault, effective_tier) = self.open_project_vault(request.project.as_deref())?;
+        let mut broker = self.open_broker(&vault, effective_tier)?;
+        broker.act(ActRequest {
+            session_id: "hub-desktop".into(),
+            app: request.app.clone(),
+            tool: request.tool.clone(),
+            args: request.args.clone(),
+            plan_id: None,
+            approval_token: None,
+            host_launched: true,
+            attested_local_model: true,
+            target_path: request.target_path.as_deref().map(PathBuf::from),
+        })
+    }
+
+    pub fn broker_act_approve(
+        &self,
+        caller: &Caller,
+        request: &HubBrokerApproveRequest,
+    ) -> Result<ActOutcome> {
+        caller.require_hub()?;
+        let computed = canonical_sha256(&request.args)?;
+        if computed != request.args_sha256 {
+            return Err(OsiError::new(
+                ErrorCode::PrivacyDenied,
+                "Approved arguments digest does not match request payload",
+            ));
+        }
+        let (vault, effective_tier) = self.open_project_vault(request.project.as_deref())?;
+        let mut broker = self.open_broker(&vault, effective_tier)?;
+        let token = broker.jobs().issue_app_approval(
+            &request.app,
+            &request.tool,
+            &computed,
+            None,
+            60,
+        )?;
+        broker.act(ActRequest {
+            session_id: "hub-desktop".into(),
+            app: request.app.clone(),
+            tool: request.tool.clone(),
+            args: request.args.clone(),
+            plan_id: Some(request.plan_id.clone()),
+            approval_token: Some(token),
+            host_launched: true,
+            attested_local_model: true,
+            target_path: request.target_path.as_deref().map(PathBuf::from),
+        })
+    }
+
+    pub fn compile_recipe(
+        &self,
+        caller: &Caller,
+        request: &HubCompileRecipeRequest,
+    ) -> Result<Compiled> {
+        caller.require_hub()?;
+        let (vault, _) = self.open_project_vault(request.project.as_deref())?;
+        let catalog = PackCatalog::load_with_osi_home(
+            &self.config.repo_root,
+            Some(&self.config.osi_home),
+        )?;
+        let packs: Packs = catalog
+            .iter()
+            .map(|(slug, loaded)| (slug.clone(), loaded.manifest.clone()))
+            .collect();
+        let recipe = parse_recipe(&request.recipe_yaml)?;
+        recipe.compile(request.target, &packs, &vault)
+    }
+
+    fn open_project_vault(&self, project: Option<&str>) -> Result<(Vault, PrivacyTier)> {
+        let base = Vault::new(&self.config.vault_root)?;
+        let clean = project.map(str::trim).filter(|s| !s.is_empty());
+        let vault = base.project(clean)?;
+        let proj_policy = vault.root().join(".osi").join("privacy.yaml");
+        let proj_tier = if proj_policy.is_file() {
+            PrivacyShield::from_policy(&proj_policy).tier
+        } else {
+            PrivacyTier::SummaryOnly
+        };
+        let effective = PrivacyShield::effective(&[self.tier(), proj_tier], None).tier;
+        Ok((vault, effective))
+    }
+
+    fn open_broker(&self, vault: &Vault, effective_tier: PrivacyTier) -> Result<Broker<LiveExecutor>> {
+        let catalog = PackCatalog::load_with_osi_home(
+            &self.config.repo_root,
+            Some(&self.config.osi_home),
+        )?;
+        let jobs = JobStore::open(vault.root())?;
+        let executor = LiveExecutor::new(catalog.clone(), Duration::from_secs(60));
+        let mut broker = Broker::with_executor(vault.clone(), catalog, jobs, executor, effective_tier);
+        if effective_tier == PrivacyTier::StrictOffline {
+            broker.set_force_offline_worker_env(true);
+        }
+        Ok(broker)
     }
 
     fn package(&self, app_id: &str, version: Option<&str>) -> Result<PackageFiles> {

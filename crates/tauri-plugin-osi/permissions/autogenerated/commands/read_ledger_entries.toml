@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-read-ledger-entries"
+description = "Enables the read_ledger_entries command without any pre-configured scope."
+commands.allow = ["read_ledger_entries"]
+
+[[permission]]
+identifier = "deny-read-ledger-entries"
+description = "Denies the read_ledger_entries command without any pre-configured scope."
+commands.deny = ["read_ledger_entries"]

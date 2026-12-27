@@ -310,6 +310,10 @@ fn build_plugin<R: Runtime>(scanner: Option<PreviewScanner>) -> TauriPlugin<R> {
             commands::get_privacy_tier,
             commands::request_thumbnail_approval,
             commands::get_job_status,
+            commands::list_projects,
+            commands::init_project,
+            commands::list_runs,
+            commands::read_ledger_entries,
         ])
         .setup(move |app, _api| {
             let vault_root = resolve_default_vault_root(Some(app))?;
@@ -415,7 +419,7 @@ mod tests {
     fn build_rs_commands_match_lib_handler_and_least_privilege_permissions() {
         let build_rs = fs::read_to_string(manifest_dir().join("build.rs")).unwrap();
         let build_cmds = quoted_in(&build_rs, "const COMMANDS: &[&str] = &[", "];");
-        assert_eq!(build_cmds.len(), 10);
+        assert_eq!(build_cmds.len(), 14);
 
         let lib_rs = fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
         let start = lib_rs.find("generate_handler![").unwrap();
@@ -1343,5 +1347,117 @@ mod tests {
         ))
         .unwrap_err();
         assert_eq!(err.as_osi_error().code, ErrorCode::PrivacyDenied);
+    }
+
+    #[test]
+    fn projects_runs_and_ledger_commands_enforce_hub_only_and_chain_integrity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = test_app(tmp.path(), PrivacyTier::SummaryOnly, None);
+        let state = app.state::<OsiPlugin<MockRuntime>>();
+        let main_wv = test_webview(&app, "main", "tauri://localhost/index.html");
+        let studio_wv = test_webview(&app, "studio-flowcyto", "osiapp://flowcyto/index.html");
+
+        // Studio cannot initialize a Study Vault project
+        let err = tauri::async_runtime::block_on(commands::init_project(
+            app.handle().clone(),
+            studio_wv,
+            state.clone(),
+            "liver-study".into(),
+            None,
+        ))
+        .unwrap_err();
+        assert_eq!(err.as_osi_error().code, ErrorCode::PrivacyDenied);
+
+        // Hub initializes a project cleanly
+        let proj = tauri::async_runtime::block_on(commands::init_project(
+            app.handle().clone(),
+            main_wv.clone(),
+            state.clone(),
+            "liver-study".into(),
+            Some(false),
+        ))
+        .unwrap();
+        assert_eq!(proj.id, "liver-study");
+        assert_eq!(proj.privacy_tier, PrivacyTier::SummaryOnly);
+
+        // Host StrictOffline enforces StrictOffline floor on newly initialized projects
+        state.sync_strict_offline(true).unwrap();
+        let clinical_proj = tauri::async_runtime::block_on(commands::init_project(
+            app.handle().clone(),
+            main_wv,
+            state.clone(),
+            "clinical-wsi".into(),
+            Some(false),
+        ))
+        .unwrap();
+        assert_eq!(clinical_proj.privacy_tier, PrivacyTier::StrictOffline);
+        state.sync_strict_offline(false).unwrap();
+
+        let listed = tauri::async_runtime::block_on(commands::list_projects(
+            app.handle().clone(),
+            state.clone(),
+        ))
+        .unwrap();
+        assert_eq!(listed.projects.len(), 2);
+        assert_eq!(listed.projects[0].id, "clinical-wsi");
+        assert_eq!(listed.projects[1].id, "liver-study");
+
+        // Persist a synthetic run + ledger attempt inside liver-study and verify hydration
+        let study_vault = state.vault().project(Some("liver-study")).unwrap();
+        study_vault
+            .write_atomic(
+                "Runs/run_test_01/osi-run.json",
+                br#"{"runId":"run_test_01","app":"sigcurve","tool":"fit_curve","status":"ok","studyState":"EXPLORATORY","timestampIso":"2026-12-27T10:00:00Z"}"#,
+            )
+            .unwrap();
+        let ledger = Ledger::new(study_vault.root());
+        ledger
+            .append(&Attempt::new("sigcurve", "fit_curve", &json!({"x": 1}), AttemptStatus::Ok).unwrap())
+            .unwrap();
+        ledger
+            .append(&Attempt::new("pixelogy", "quantify", &json!({}), AttemptStatus::Refused).unwrap())
+            .unwrap();
+
+        let runs = tauri::async_runtime::block_on(commands::list_runs(
+            app.handle().clone(),
+            state.clone(),
+            Some("liver-study".into()),
+            Some(10),
+        ))
+        .unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].run_id, "run_test_01");
+        assert_eq!(runs[0].app, "sigcurve");
+
+        let ledger_res = tauri::async_runtime::block_on(commands::read_ledger_entries(
+            app.handle().clone(),
+            state.clone(),
+            Some("liver-study".into()),
+            Some(50),
+        ))
+        .unwrap();
+        assert!(ledger_res.verified);
+        assert_eq!(ledger_res.total_entries, 2);
+        assert_eq!(ledger_res.summary.executed_analyses, 1);
+        assert_eq!(ledger_res.summary.refused, 1);
+        assert_eq!(ledger_res.entries.len(), 2);
+        assert_eq!(ledger_res.entries[0].seq, 2); // newest first
+
+        // Tampering with attempts.jsonl fails closed (verified = false, empty entries)
+        let attempts_path = study_vault.root().join("Ledger").join("attempts.jsonl");
+        let corrupted = fs::read_to_string(&attempts_path)
+            .unwrap()
+            .replace("fit_curve", "tampered_tool");
+        fs::write(&attempts_path, corrupted).unwrap();
+        let tampered = tauri::async_runtime::block_on(commands::read_ledger_entries(
+            app.handle().clone(),
+            state.clone(),
+            Some("liver-study".into()),
+            Some(50),
+        ))
+        .unwrap();
+        assert!(!tampered.verified);
+        assert!(tampered.entries.is_empty());
+        assert!(tampered.head_hash.is_none());
     }
 }

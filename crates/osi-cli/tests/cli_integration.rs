@@ -92,7 +92,7 @@ fn verify_all_packs_and_doctor_json_report_cleanly() {
     )
     .unwrap();
     assert_eq!(doc.packs.len(), 8);
-    assert_eq!(doc.clients.len(), 8);
+    assert_eq!(doc.clients.len(), 9);
     assert!(doc.vault_is_desktop_safe);
     let doc_json = serde_json::to_value(&doc).unwrap();
     assert!(doc_json["runtimes"].is_array());
@@ -626,7 +626,7 @@ CUSTOM_CODEX_VAR = "preserve-toml"
     assert!(dry_report.ok);
     assert!(dry_report.dry_run);
     assert!(!dry_report.handshake.executed);
-    assert_eq!(dry_report.targets.len(), 8);
+    assert_eq!(dry_report.targets.len(), 9);
     assert!(!fake_home.join(".cursor/mcp.json").exists());
 
     // Write a tiny mock MCP stdio python script so live handshake proof runs deterministically

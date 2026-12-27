@@ -20,7 +20,10 @@ pub use broker::{
     pixelogy_privacy_arg, ActOutcome, ActRequest, Broker, FindMatch, LiveExecutor, LoadedPack,
     PackCatalog, PreflightReport, PreflightStatus, RunRequest, ToolExecutor, WorkerExecutionResult,
 };
-pub use hub::{Caller, ConnectRequest, HUB_WINDOW, HubBackend, HubConfig, RollbackReceipt};
+pub use hub::{
+    Caller, ConnectRequest, HUB_WINDOW, HubBackend, HubBrokerActRequest, HubBrokerApproveRequest,
+    HubBrokerRunRequest, HubCompileRecipeRequest, HubConfig, HubPackDescriptor, RollbackReceipt,
+};
 pub use installer::{current_platform_key, default_osi_home, BundleInstaller, InstallReceipt};
 #[cfg(unix)]
 pub use ipc::{FramedIpcConnection, IpcConnection, IpcServer};

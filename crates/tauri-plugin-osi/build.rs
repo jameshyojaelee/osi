@@ -1,6 +1,6 @@
 //! Build script for `tauri-plugin-osi`.
 //!
-//! Generates ACL permissions (`allow-*` / `deny-*`) for the 10 `plugin:osi|*`
+//! Generates ACL permissions (`allow-*` / `deny-*`) for the 14 `plugin:osi|*`
 //! commands without conflicting with `plugin:osi-platform|*`.
 
 const COMMANDS: &[&str] = &[
@@ -14,6 +14,10 @@ const COMMANDS: &[&str] = &[
     "get_privacy_tier",
     "request_thumbnail_approval",
     "get_job_status",
+    "list_projects",
+    "init_project",
+    "list_runs",
+    "read_ledger_entries",
 ];
 
 fn main() {

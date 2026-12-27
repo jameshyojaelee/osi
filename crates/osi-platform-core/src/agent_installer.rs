@@ -52,10 +52,11 @@ pub enum AgentTarget {
     Vscode,
     Antigravity,
     GeminiCli,
+    T3Code,
 }
 
 impl AgentTarget {
-    pub fn all() -> [AgentTarget; 8] {
+    pub fn all() -> [AgentTarget; 9] {
         [
             AgentTarget::ClaudeDesktop,
             AgentTarget::ClaudeCode,
@@ -65,6 +66,7 @@ impl AgentTarget {
             AgentTarget::Vscode,
             AgentTarget::Antigravity,
             AgentTarget::GeminiCli,
+            AgentTarget::T3Code,
         ]
     }
 
@@ -78,6 +80,7 @@ impl AgentTarget {
             AgentTarget::Vscode => "vscode",
             AgentTarget::Antigravity => "antigravity",
             AgentTarget::GeminiCli => "gemini-cli",
+            AgentTarget::T3Code => "t3-code",
         }
     }
 
@@ -95,10 +98,11 @@ impl AgentTarget {
             "vscode" => AgentTarget::Vscode,
             "antigravity" => AgentTarget::Antigravity,
             "gemini-cli" => AgentTarget::GeminiCli,
+            "t3-code" | "t3code" => AgentTarget::T3Code,
             _ => {
                 return Err(OsiError::new(
                     ErrorCode::InvalidArgument,
-                    "Unknown connect target; expected all, claude-desktop, claude-code, chatgpt, codex, cursor, vscode, antigravity, or gemini-cli",
+                    "Unknown connect target; expected all, claude-desktop, claude-code, chatgpt, codex, cursor, vscode, antigravity, gemini-cli, or t3-code",
                 ));
             }
         };
@@ -177,6 +181,7 @@ pub struct ConnectOptions {
     pub claude_config_dir_override: Option<PathBuf>,
     pub codex_home_override: Option<PathBuf>,
     pub gemini_cli_home_override: Option<PathBuf>,
+    pub t3_home_override: Option<PathBuf>,
     pub target_path_overrides: BTreeMap<String, PathBuf>,
 }
 
@@ -202,6 +207,7 @@ impl ConnectOptions {
             claude_config_dir_override: None,
             codex_home_override: None,
             gemini_cli_home_override: None,
+            t3_home_override: None,
             target_path_overrides: BTreeMap::new(),
         }
     }
@@ -307,6 +313,14 @@ impl ConnectOptions {
                     .unwrap_or(home);
                 gemini_home.join(".gemini/settings.json")
             }
+            AgentTarget::T3Code => {
+                let t3_home = self
+                    .t3_home_override
+                    .clone()
+                    .or_else(|| self.env_dir("T3_HOME"))
+                    .unwrap_or_else(|| home.join(".t3"));
+                t3_home.join("userdata/settings.json")
+            }
         };
         Ok(path)
     }
@@ -382,7 +396,7 @@ pub fn parse_pinned_slugs(raw: Option<&str>) -> Vec<String> {
     slugs.into_iter().map(str::to_owned).collect()
 }
 
-/// Inspect all 8 AI client config locations, optionally below another home directory.
+/// Inspect all 9 AI client config locations, optionally below another home directory.
 pub fn inspect_all_clients_with_home(
     vault_root: &Path,
     repo_root: &Path,
@@ -398,6 +412,7 @@ pub fn inspect_all_clients_with_home(
         opts.claude_config_dir_override = Some(home.to_path_buf());
         opts.codex_home_override = Some(home.join(".codex"));
         opts.gemini_cli_home_override = Some(home.to_path_buf());
+        opts.t3_home_override = Some(home.join(".t3"));
     }
     AgentTarget::all()
         .into_iter()

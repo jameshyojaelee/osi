@@ -16,4 +16,9 @@ permissions = [
   "allow-proxy-ollama-request",
   "allow-connect-inspect-clients",
   "allow-connect-run",
+  "allow-hub-broker-list-packs",
+  "allow-hub-broker-run",
+  "allow-hub-broker-act-plan",
+  "allow-hub-broker-act-approve",
+  "allow-hub-compile-recipe",
 ]
