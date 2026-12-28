@@ -17,6 +17,8 @@ sha2.workspace = true
 hex.workspace = true
 uuid.workspace = true
 time.workspace = true
+ed25519-dalek.workspace = true
+rand = "0.8"
 rusqlite = { version = "0.44", features = ["bundled"] }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 libc = "0.2"

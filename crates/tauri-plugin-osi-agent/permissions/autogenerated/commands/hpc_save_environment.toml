@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hpc-save-environment"
+description = "Enables the hpc_save_environment command without any pre-configured scope."
+commands.allow = ["hpc_save_environment"]
+
+[[permission]]
+identifier = "deny-hpc-save-environment"
+description = "Denies the hpc_save_environment command without any pre-configured scope."
+commands.deny = ["hpc_save_environment"]

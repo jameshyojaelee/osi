@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the agent_cancel_turn command without any pre-configured scope."
         },
         {
+          "description": "Enables the agent_cleanup_thread_isolation command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-agent-cleanup-thread-isolation",
+          "markdownDescription": "Enables the agent_cleanup_thread_isolation command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the agent_cleanup_thread_isolation command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-agent-cleanup-thread-isolation",
+          "markdownDescription": "Denies the agent_cleanup_thread_isolation command without any pre-configured scope."
+        },
+        {
           "description": "Enables the agent_create_thread command without any pre-configured scope.",
           "type": "string",
           "const": "allow-agent-create-thread",
@@ -353,6 +365,18 @@
           "type": "string",
           "const": "deny-agent-fork-thread-to-ollama",
           "markdownDescription": "Denies the agent_fork_thread_to_ollama command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the agent_get_dual_diff command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-agent-get-dual-diff",
+          "markdownDescription": "Enables the agent_get_dual_diff command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the agent_get_dual_diff command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-agent-get-dual-diff",
+          "markdownDescription": "Denies the agent_get_dual_diff command without any pre-configured scope."
         },
         {
           "description": "Enables the agent_get_thread command without any pre-configured scope.",
@@ -415,6 +439,18 @@
           "markdownDescription": "Denies the agent_send_prompt command without any pre-configured scope."
         },
         {
+          "description": "Enables the agent_spawn_isolated_thread command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-agent-spawn-isolated-thread",
+          "markdownDescription": "Enables the agent_spawn_isolated_thread command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the agent_spawn_isolated_thread command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-agent-spawn-isolated-thread",
+          "markdownDescription": "Denies the agent_spawn_isolated_thread command without any pre-configured scope."
+        },
+        {
           "description": "Enables the agent_submit_widget_proposal command without any pre-configured scope.",
           "type": "string",
           "const": "allow-agent-submit-widget-proposal",
@@ -427,10 +463,166 @@
           "markdownDescription": "Denies the agent_submit_widget_proposal command without any pre-configured scope."
         },
         {
-          "description": "Hub-only permissions for `plugin:osi-agent|*` (AI Lab Partner, Mission Control, approvals,\nand sandboxed MCP-Apps widget proposals). Never granted to isolated studio windows.\n\n#### This default permission set includes:\n\n- `allow-agent-discover-providers`\n- `allow-agent-list-threads`\n- `allow-agent-create-thread`\n- `allow-agent-get-thread`\n- `allow-agent-delete-thread`\n- `allow-agent-fork-thread-to-ollama`\n- `allow-agent-send-prompt`\n- `allow-agent-cancel-turn`\n- `allow-agent-list-approvals`\n- `allow-agent-resolve-approval`\n- `allow-agent-submit-widget-proposal`",
+          "description": "Enables the companion_complete_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-complete-pairing",
+          "markdownDescription": "Enables the companion_complete_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_complete_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-complete-pairing",
+          "markdownDescription": "Denies the companion_complete_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_create_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-create-pairing",
+          "markdownDescription": "Enables the companion_create_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_create_pairing command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-create-pairing",
+          "markdownDescription": "Denies the companion_create_pairing command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_revoke_device command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-revoke-device",
+          "markdownDescription": "Enables the companion_revoke_device command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_revoke_device command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-revoke-device",
+          "markdownDescription": "Denies the companion_revoke_device command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-status",
+          "markdownDescription": "Enables the companion_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-status",
+          "markdownDescription": "Denies the companion_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_verify_remote_approval command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-verify-remote-approval",
+          "markdownDescription": "Enables the companion_verify_remote_approval command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_verify_remote_approval command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-verify-remote-approval",
+          "markdownDescription": "Denies the companion_verify_remote_approval command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_cancel_job command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-cancel-job",
+          "markdownDescription": "Enables the hpc_cancel_job command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_cancel_job command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-cancel-job",
+          "markdownDescription": "Denies the hpc_cancel_job command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_delete_environment command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-delete-environment",
+          "markdownDescription": "Enables the hpc_delete_environment command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_delete_environment command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-delete-environment",
+          "markdownDescription": "Denies the hpc_delete_environment command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_list_environments command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-list-environments",
+          "markdownDescription": "Enables the hpc_list_environments command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_list_environments command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-list-environments",
+          "markdownDescription": "Denies the hpc_list_environments command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_list_jobs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-list-jobs",
+          "markdownDescription": "Enables the hpc_list_jobs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_list_jobs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-list-jobs",
+          "markdownDescription": "Denies the hpc_list_jobs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_pull_outputs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-pull-outputs",
+          "markdownDescription": "Enables the hpc_pull_outputs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_pull_outputs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-pull-outputs",
+          "markdownDescription": "Denies the hpc_pull_outputs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_refresh_job command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-refresh-job",
+          "markdownDescription": "Enables the hpc_refresh_job command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_refresh_job command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-refresh-job",
+          "markdownDescription": "Denies the hpc_refresh_job command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_save_environment command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-save-environment",
+          "markdownDescription": "Enables the hpc_save_environment command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_save_environment command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-save-environment",
+          "markdownDescription": "Denies the hpc_save_environment command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hpc_submit_slurm_recipe command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hpc-submit-slurm-recipe",
+          "markdownDescription": "Enables the hpc_submit_slurm_recipe command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hpc_submit_slurm_recipe command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hpc-submit-slurm-recipe",
+          "markdownDescription": "Denies the hpc_submit_slurm_recipe command without any pre-configured scope."
+        },
+        {
+          "description": "Hub-only permissions for `plugin:osi-agent|*` (AI Lab Partner, Mission Control, approvals,\nand sandboxed MCP-Apps widget proposals). Never granted to isolated studio windows.\n\n#### This default permission set includes:\n\n- `allow-agent-discover-providers`\n- `allow-agent-list-threads`\n- `allow-agent-create-thread`\n- `allow-agent-get-thread`\n- `allow-agent-delete-thread`\n- `allow-agent-fork-thread-to-ollama`\n- `allow-agent-send-prompt`\n- `allow-agent-cancel-turn`\n- `allow-agent-list-approvals`\n- `allow-agent-resolve-approval`\n- `allow-agent-submit-widget-proposal`\n- `allow-agent-spawn-isolated-thread`\n- `allow-agent-cleanup-thread-isolation`\n- `allow-agent-get-dual-diff`\n- `allow-hpc-list-environments`\n- `allow-hpc-save-environment`\n- `allow-hpc-delete-environment`\n- `allow-hpc-submit-slurm-recipe`\n- `allow-hpc-list-jobs`\n- `allow-hpc-refresh-job`\n- `allow-hpc-cancel-job`\n- `allow-hpc-pull-outputs`\n- `allow-companion-status`\n- `allow-companion-create-pairing`\n- `allow-companion-complete-pairing`\n- `allow-companion-verify-remote-approval`\n- `allow-companion-revoke-device`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Hub-only permissions for `plugin:osi-agent|*` (AI Lab Partner, Mission Control, approvals,\nand sandboxed MCP-Apps widget proposals). Never granted to isolated studio windows.\n\n#### This default permission set includes:\n\n- `allow-agent-discover-providers`\n- `allow-agent-list-threads`\n- `allow-agent-create-thread`\n- `allow-agent-get-thread`\n- `allow-agent-delete-thread`\n- `allow-agent-fork-thread-to-ollama`\n- `allow-agent-send-prompt`\n- `allow-agent-cancel-turn`\n- `allow-agent-list-approvals`\n- `allow-agent-resolve-approval`\n- `allow-agent-submit-widget-proposal`"
+          "markdownDescription": "Hub-only permissions for `plugin:osi-agent|*` (AI Lab Partner, Mission Control, approvals,\nand sandboxed MCP-Apps widget proposals). Never granted to isolated studio windows.\n\n#### This default permission set includes:\n\n- `allow-agent-discover-providers`\n- `allow-agent-list-threads`\n- `allow-agent-create-thread`\n- `allow-agent-get-thread`\n- `allow-agent-delete-thread`\n- `allow-agent-fork-thread-to-ollama`\n- `allow-agent-send-prompt`\n- `allow-agent-cancel-turn`\n- `allow-agent-list-approvals`\n- `allow-agent-resolve-approval`\n- `allow-agent-submit-widget-proposal`\n- `allow-agent-spawn-isolated-thread`\n- `allow-agent-cleanup-thread-isolation`\n- `allow-agent-get-dual-diff`\n- `allow-hpc-list-environments`\n- `allow-hpc-save-environment`\n- `allow-hpc-delete-environment`\n- `allow-hpc-submit-slurm-recipe`\n- `allow-hpc-list-jobs`\n- `allow-hpc-refresh-job`\n- `allow-hpc-cancel-job`\n- `allow-hpc-pull-outputs`\n- `allow-companion-status`\n- `allow-companion-create-pairing`\n- `allow-companion-complete-pairing`\n- `allow-companion-verify-remote-approval`\n- `allow-companion-revoke-device`"
         }
       ]
     }

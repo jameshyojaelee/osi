@@ -6,7 +6,11 @@
 
 pub mod acp_client;
 pub mod approvals;
+pub mod companion;
+pub mod diff;
 pub mod events;
+pub mod hpc;
+pub mod isolation;
 pub mod ollama_agent;
 pub mod policy_guard;
 pub mod providers;
@@ -15,7 +19,26 @@ pub mod widgets;
 
 pub use acp_client::{AcpTurnOutcome, AcpTurnRequest, run_acp_turn};
 pub use approvals::{ApprovalBroker, ApprovalDecision};
+pub use companion::{
+    CompanionStatus, PairedDevice, PairingChallenge, SignedRemoteApproval, companion_status,
+    complete_pairing, create_pairing_challenge, revoke_device, sign_remote_approval_for_key,
+    verify_remote_approval,
+};
+pub use diff::{
+    ArtifactDigestDelta, CalibrationDiff, CodeDiffBundle, CodeDiffFile, DualDiffBundle,
+    MeasurementDelta, ParameterDelta, ScienceDiffBundle, compute_code_diff, compute_science_diff,
+};
 pub use events::{AgentStreamEvent, EventSink, PlanStep, noop_sink};
+pub use hpc::{
+    BlindedPullReceipt, HpcEnvironment, RemoteJobRecord, SlurmSubmitPlan, SshExecOutput,
+    SshTransport, SystemSshTransport, approve_and_submit_slurm, build_remote_acp_spec,
+    cancel_slurm_job, delete_environment, load_environments, plan_slurm_recipe_submission,
+    poll_slurm_job, pull_outputs_blinded, save_environment,
+};
+pub use isolation::{
+    IsolationHandle, IsolationKind, cleanup_git_worktree, prepare_git_worktree_isolation,
+    prepare_vault_run_isolation,
+};
 pub use ollama_agent::{OllamaTurnOutcome, OllamaTurnRequest, run_ollama_turn};
 pub use policy_guard::{
     ActiveProcessRegistry, check_path_allowed_for_provider, check_provider_allowed,
@@ -86,6 +109,51 @@ pub struct WidgetProposalRequest {
     pub widget_uri: String,
     pub text: String,
     pub structured_content: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpawnIsolatedThreadRequest {
+    pub project_id: Option<String>,
+    pub title: Option<String>,
+    pub provider: AgentProviderKind,
+    pub model: Option<String>,
+    pub parent_thread_id: Option<String>,
+    pub isolation_kind: IsolationKind,
+    pub environment_id: Option<String>,
+    /// For `VaultRun`: raw relative paths referenced read-only.
+    #[serde(default)]
+    pub raw_refs: Vec<String>,
+    /// For `GitWorktree`: source git repo path and optional base ref.
+    pub repo_path: Option<String>,
+    pub base_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DualDiffRequest {
+    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
+    pub base_ref: Option<String>,
+    pub baseline_run_id: Option<String>,
+    pub candidate_run_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubmitSlurmRecipeRequest {
+    pub environment_id: String,
+    pub thread_id: String,
+    pub project_id: Option<String>,
+    pub recipe_yaml: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompletePairingRequest {
+    pub pairing_code: String,
+    pub device_name: String,
+    pub device_public_key_hex: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -410,14 +478,31 @@ impl AgentManager {
                 outcome.map(|o| (o.final_text, "end_turn".to_owned()))
             }
             acp_kind => {
-                let Some(cmd_spec) = resolve_acp_command(acp_kind, &self.config.provider_overrides)
-                else {
-                    let err = OsiError::new(
-                        ErrorCode::NotFound,
-                        "ACP adapter command not found on this machine",
-                    );
-                    let _ = self.store.update_thread_status(&thread.thread_id, "error");
-                    return Err(err);
+                let cmd_spec = if thread.environment_id != "local" {
+                    let envs = hpc::load_environments(&self.config.osi_home)?;
+                    let env = envs
+                        .into_iter()
+                        .find(|e| e.id == thread.environment_id)
+                        .ok_or_else(|| {
+                            OsiError::new(ErrorCode::NotFound, "Linked HPC environment not found")
+                        })?;
+                    let remote_dir = thread
+                        .isolation_path
+                        .as_deref()
+                        .unwrap_or(&env.remote_scratch_root);
+                    hpc::build_remote_acp_spec(&env, remote_dir, self.is_strict_offline())?
+                } else {
+                    match resolve_acp_command(acp_kind, &self.config.provider_overrides) {
+                        Some(spec) => spec,
+                        None => {
+                            let err = OsiError::new(
+                                ErrorCode::NotFound,
+                                "ACP adapter command not found on this machine",
+                            );
+                            let _ = self.store.update_thread_status(&thread.thread_id, "error");
+                            return Err(err);
+                        }
+                    }
                 };
                 let osi_cli = self
                     .config
@@ -517,6 +602,298 @@ impl AgentManager {
             thread_id: tid,
             status: "working".into(),
         })
+    }
+
+    // ---- Layer 3: Mission Control (Dual Isolation, Dual Diff, HPC/Slurm, Companion) ----
+
+    pub fn spawn_isolated_thread(
+        &self,
+        req: SpawnIsolatedThreadRequest,
+    ) -> Result<ThreadRecord> {
+        let project_id = req
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default")
+            .to_owned();
+        let (vault, _tier) = self.resolve_project_vault(Some(&project_id))?;
+
+        let mut thread = self.create_thread(CreateThreadRequest {
+            project_id: Some(project_id.clone()),
+            title: req.title,
+            mode: Some("mission_control".into()),
+            provider: req.provider,
+            model: req.model,
+            parent_thread_id: req.parent_thread_id,
+            isolation_kind: Some(req.isolation_kind.as_str().into()),
+            environment_id: req.environment_id,
+        })?;
+
+        let iso_path = match req.isolation_kind {
+            IsolationKind::VaultRun => {
+                let handle =
+                    prepare_vault_run_isolation(&vault, &thread.thread_id, &req.raw_refs)?;
+                Some(handle.path.to_string_lossy().into_owned())
+            }
+            IsolationKind::GitWorktree => {
+                let repo = req
+                    .repo_path
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| vault.root().join("Code"));
+                let handle = prepare_git_worktree_isolation(
+                    &self.config.osi_home,
+                    &project_id,
+                    &thread.thread_id,
+                    &repo,
+                    req.base_ref.as_deref(),
+                )?;
+                Some(handle.path.to_string_lossy().into_owned())
+            }
+            IsolationKind::VaultShared => None,
+        };
+
+        if let Some(ref p) = iso_path {
+            self.store.update_isolation_path(
+                &thread.thread_id,
+                req.isolation_kind.as_str(),
+                Some(p),
+            )?;
+            thread.isolation_path = iso_path;
+        }
+        Ok(thread)
+    }
+
+    pub fn cleanup_thread_isolation(&self, thread_id: &str) -> Result<()> {
+        let thread = self.store.get_thread(thread_id)?;
+        if thread.isolation_kind == "git_worktree" {
+            if let Some(ref wt_path) = thread.isolation_path {
+                cleanup_git_worktree(&self.config.osi_home, Path::new(wt_path))?;
+                self.store
+                    .update_isolation_path(thread_id, "vault_shared", None)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_dual_diff(&self, req: DualDiffRequest) -> Result<DualDiffBundle> {
+        let mut code = None;
+        let mut project_id = req.project_id.clone();
+
+        if let Some(tid) = req.thread_id.as_deref() {
+            let thread = self.store.get_thread(tid)?;
+            if project_id.is_none() {
+                project_id = Some(thread.project_id.clone());
+            }
+            if thread.isolation_kind == "git_worktree" {
+                if let Some(ref p) = thread.isolation_path {
+                    code = Some(compute_code_diff(Path::new(p), req.base_ref.as_deref())?);
+                }
+            }
+        }
+
+        let mut science = None;
+        if let (Some(base_id), Some(cand_id)) =
+            (req.baseline_run_id.as_deref(), req.candidate_run_id.as_deref())
+        {
+            let (vault, _) = self.resolve_project_vault(project_id.as_deref())?;
+            let read_run = |id: &str| -> Result<Value> {
+                let p = vault.resolve_existing(&format!("Runs/{id}/osi-run.json"))?;
+                let bytes = osi_core::vault::read_regular_nofollow(&p, 8 * 1024 * 1024)?
+                    .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Run envelope not found"))?;
+                Ok(serde_json::from_slice(&bytes)?)
+            };
+            let b_doc = read_run(base_id)?;
+            let c_doc = read_run(cand_id)?;
+            science = Some(compute_science_diff(&b_doc, &c_doc));
+        }
+
+        Ok(DualDiffBundle { code, science })
+    }
+
+    pub fn hpc_list_environments(&self) -> Result<Vec<HpcEnvironment>> {
+        hpc::load_environments(&self.config.osi_home)
+    }
+
+    pub fn hpc_save_environment(&self, env: HpcEnvironment) -> Result<Vec<HpcEnvironment>> {
+        hpc::save_environment(&self.config.osi_home, env)
+    }
+
+    pub fn hpc_delete_environment(&self, env_id: &str) -> Result<Vec<HpcEnvironment>> {
+        hpc::delete_environment(&self.config.osi_home, env_id)
+    }
+
+    pub fn hpc_list_jobs(&self, project_id: Option<&str>) -> Result<Vec<RemoteJobRecord>> {
+        self.store.list_remote_jobs(project_id)
+    }
+
+    pub async fn hpc_submit_slurm_recipe_with_transport<T: SshTransport>(
+        &self,
+        req: SubmitSlurmRecipeRequest,
+        transport: &T,
+    ) -> Result<RemoteJobRecord> {
+        let envs = hpc::load_environments(&self.config.osi_home)?;
+        let env = envs
+            .into_iter()
+            .find(|e| e.id == req.environment_id)
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "HPC environment not found"))?;
+        let project_id = req
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default")
+            .to_owned();
+        let (vault, _) = self.resolve_project_vault(Some(&project_id))?;
+        let strict = self.is_strict_offline();
+
+        let plan = hpc::plan_slurm_recipe_submission(
+            &env,
+            &vault,
+            &self.config.repo_root,
+            &self.config.osi_home,
+            &req.recipe_yaml,
+            strict,
+        )?;
+        let job = hpc::approve_and_submit_slurm(
+            transport,
+            &self.approvals,
+            &req.thread_id,
+            &project_id,
+            &plan,
+            &req.recipe_yaml,
+            strict,
+        )
+        .await?;
+        self.store.save_remote_job(&job)?;
+        let _ = self
+            .store
+            .update_thread_status(&req.thread_id, "slurm_running");
+        Ok(job)
+    }
+
+    pub async fn hpc_submit_slurm_recipe(
+        &self,
+        req: SubmitSlurmRecipeRequest,
+    ) -> Result<RemoteJobRecord> {
+        self.hpc_submit_slurm_recipe_with_transport(req, &SystemSshTransport)
+            .await
+    }
+
+    pub async fn hpc_refresh_job_with_transport<T: SshTransport>(
+        &self,
+        remote_job_id: &str,
+        transport: &T,
+    ) -> Result<RemoteJobRecord> {
+        let job = self.store.get_remote_job(remote_job_id)?;
+        let env = hpc::load_environments(&self.config.osi_home)?
+            .into_iter()
+            .find(|e| e.id == job.environment_id)
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "HPC environment not found"))?;
+        let (status, tail) =
+            hpc::poll_slurm_job(transport, &env, &job, self.is_strict_offline()).await?;
+        self.store
+            .update_remote_job_status(remote_job_id, &status, Some(&tail))
+    }
+
+    pub async fn hpc_refresh_job(&self, remote_job_id: &str) -> Result<RemoteJobRecord> {
+        self.hpc_refresh_job_with_transport(remote_job_id, &SystemSshTransport)
+            .await
+    }
+
+    pub async fn hpc_cancel_job_with_transport<T: SshTransport>(
+        &self,
+        remote_job_id: &str,
+        transport: &T,
+    ) -> Result<RemoteJobRecord> {
+        let job = self.store.get_remote_job(remote_job_id)?;
+        let env = hpc::load_environments(&self.config.osi_home)?
+            .into_iter()
+            .find(|e| e.id == job.environment_id)
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "HPC environment not found"))?;
+        hpc::cancel_slurm_job(transport, &env, &job.slurm_job_id, self.is_strict_offline()).await?;
+        self.store
+            .update_remote_job_status(remote_job_id, "CANCELLED", None)
+    }
+
+    pub async fn hpc_cancel_job(&self, remote_job_id: &str) -> Result<RemoteJobRecord> {
+        self.hpc_cancel_job_with_transport(remote_job_id, &SystemSshTransport)
+            .await
+    }
+
+    pub async fn hpc_pull_outputs_with_transport<T: SshTransport>(
+        &self,
+        remote_job_id: &str,
+        transport: &T,
+    ) -> Result<BlindedPullReceipt> {
+        let job = self.store.get_remote_job(remote_job_id)?;
+        let env = hpc::load_environments(&self.config.osi_home)?
+            .into_iter()
+            .find(|e| e.id == job.environment_id)
+            .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "HPC environment not found"))?;
+        let (vault, _) = self.resolve_project_vault(Some(&job.project_id))?;
+        let receipt = hpc::pull_outputs_blinded(
+            transport,
+            &env,
+            &vault,
+            &job,
+            self.is_strict_offline(),
+        )
+        .await?;
+        let _ = self
+            .store
+            .update_remote_job_status(remote_job_id, "PULLED_BLINDED", None);
+        Ok(receipt)
+    }
+
+    pub async fn hpc_pull_outputs(&self, remote_job_id: &str) -> Result<BlindedPullReceipt> {
+        self.hpc_pull_outputs_with_transport(remote_job_id, &SystemSshTransport)
+            .await
+    }
+
+    pub fn companion_status(&self) -> Result<CompanionStatus> {
+        companion::companion_status(&self.config.osi_home, self.is_strict_offline())
+    }
+
+    pub fn companion_create_pairing(&self, endpoint_hint: &str) -> Result<PairingChallenge> {
+        companion::create_pairing_challenge(
+            &self.config.osi_home,
+            endpoint_hint,
+            self.is_strict_offline(),
+        )
+    }
+
+    pub fn companion_complete_pairing(&self, req: CompletePairingRequest) -> Result<PairedDevice> {
+        companion::complete_pairing(
+            &self.config.osi_home,
+            &req.pairing_code,
+            &req.device_name,
+            &req.device_public_key_hex,
+            self.is_strict_offline(),
+        )
+    }
+
+    pub fn companion_revoke_device(&self, device_id: &str) -> Result<CompanionStatus> {
+        companion::revoke_device(&self.config.osi_home, device_id)
+    }
+
+    pub fn companion_verify_and_resolve_approval(
+        &self,
+        signed: SignedRemoteApproval,
+    ) -> Result<PendingApprovalRecord> {
+        // Verify pending approval exists and payload digest matches before checking signature
+        let pending = self.approvals.ensure_pending(&signed.approval_id)?;
+        let expected_sha = osi_core::canonical::canonical_sha256(&pending.payload)?;
+        if expected_sha != signed.payload_sha256 {
+            return Err(OsiError::new(
+                ErrorCode::PrivacyDenied,
+                "Companion approval payload digest does not match pending approval",
+            ));
+        }
+        companion::verify_remote_approval(&self.config.osi_home, &signed, self.is_strict_offline())?;
+        self.approvals
+            .resolve(&signed.approval_id, signed.approved, None)
     }
 }
 
@@ -991,5 +1368,395 @@ for _ in iter(int, 1):
             .unwrap();
         assert_eq!(forked.provider, AgentProviderKind::OllamaLocal);
         assert_eq!(forked.privacy_tier, PrivacyTier::StrictOffline);
+    }
+
+    #[test]
+    fn dual_isolation_vault_run_and_git_worktree_plus_dual_diff_work() {
+        let dir = tempdir().unwrap();
+        let (mgr, _events) = make_manager(dir.path(), PrivacyTier::SummaryOnly, ProviderOverrides::default());
+
+        // 1. VaultRun isolation creates Runs/<id>/isolation-manifest.json without copying raw files
+        let assay = mgr
+            .spawn_isolated_thread(SpawnIsolatedThreadRequest {
+                project_id: Some("liver-study".into()),
+                title: Some("FlowCyto panel".into()),
+                provider: AgentProviderKind::OllamaLocal,
+                model: Some("qwen2.5:14b".into()),
+                parent_thread_id: None,
+                isolation_kind: IsolationKind::VaultRun,
+                environment_id: None,
+                raw_refs: vec!["Cytometry/tube_01.fcs".into()],
+                repo_path: None,
+                base_ref: None,
+            })
+            .unwrap();
+        let iso_dir = PathBuf::from(assay.isolation_path.as_deref().unwrap());
+        assert!(iso_dir.join("isolation-manifest.json").is_file());
+
+        // 2. GitWorktree isolation creates a real isolated branch & computes unified git diff
+        let repo = dir.path().join("bio-pipeline");
+        fs::create_dir_all(&repo).unwrap();
+        let run_git = |args: &[&str]| {
+            let st = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(st.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "sci@example.org"]);
+        run_git(&["config", "user.name", "Scientist"]);
+        fs::write(repo.join("analyze.py"), "def score(x):\n    return x * 1.0\n").unwrap();
+        run_git(&["add", "analyze.py"]);
+        run_git(&["commit", "-m", "initial"]);
+
+        let code_thread = mgr
+            .spawn_isolated_thread(SpawnIsolatedThreadRequest {
+                project_id: Some("liver-study".into()),
+                title: Some("DESeq2 script".into()),
+                provider: AgentProviderKind::OllamaLocal,
+                model: None,
+                parent_thread_id: Some(assay.thread_id.clone()),
+                isolation_kind: IsolationKind::GitWorktree,
+                environment_id: None,
+                raw_refs: vec![],
+                repo_path: Some(repo.to_string_lossy().into_owned()),
+                base_ref: Some("HEAD".into()),
+            })
+            .unwrap();
+        let wt_dir = PathBuf::from(code_thread.isolation_path.as_deref().unwrap());
+        assert!(wt_dir.join("analyze.py").is_file());
+        fs::write(wt_dir.join("analyze.py"), "def score(x):\n    return x * 2.5\n").unwrap();
+
+        // Seed two scientific runs for science diff (catching fold change & calibration loss!)
+        let study_vault = Vault::new(dir.path().join("OSI-Vault"))
+            .unwrap()
+            .project(Some("liver-study"))
+            .unwrap();
+        study_vault
+            .write_atomic(
+                "Runs/base_1/osi-run.json",
+                &serde_json::to_vec(&json!({
+                    "runId": "base_1",
+                    "studyState": "EXPLORATORY",
+                    "calibration": { "status": "measured", "umPerPx": 0.5 },
+                    "measurements": [{ "key": "ic50", "label": "IC50", "value": 10.0, "unit": "nM", "status": "pass" }],
+                    "data": { "params": { "hillSlope": 1.2 } },
+                    "artifacts": [{ "path": "Figures/curve.svg", "sha256": "aaaa" }]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        study_vault
+            .write_atomic(
+                "Runs/cand_2/osi-run.json",
+                &serde_json::to_vec(&json!({
+                    "runId": "cand_2",
+                    "studyState": "LOCKED",
+                    "calibration": { "status": "refused", "umPerPx": null },
+                    "measurements": [{ "key": "ic50", "label": "IC50", "value": 25.0, "unit": "nM", "status": "pass" }],
+                    "data": { "params": { "hillSlope": 1.8 } },
+                    "artifacts": [{ "path": "Figures/curve.svg", "sha256": "bbbb" }]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+        let dual = mgr
+            .get_dual_diff(DualDiffRequest {
+                thread_id: Some(code_thread.thread_id.clone()),
+                project_id: Some("liver-study".into()),
+                base_ref: Some("HEAD".into()),
+                baseline_run_id: Some("base_1".into()),
+                candidate_run_id: Some("cand_2".into()),
+            })
+            .unwrap();
+
+        let code_diff = dual.code.unwrap();
+        assert_eq!(code_diff.total_additions, 1);
+        assert_eq!(code_diff.total_deletions, 1);
+        assert_eq!(code_diff.files[0].path, "analyze.py");
+
+        let sci_diff = dual.science.unwrap();
+        assert!(sci_diff.calibration.unwrap().calibration_lost);
+        assert_eq!(sci_diff.measurements[0].fold_change, Some(2.5));
+        assert_eq!(sci_diff.parameters[0].name, "hillSlope");
+        assert_eq!(sci_diff.artifacts[0].change, "changed");
+
+        mgr.cleanup_thread_isolation(&code_thread.thread_id).unwrap();
+        assert!(!wt_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn hpc_slurm_lifecycle_enforces_approval_blinded_pull_and_strict_offline_block() {
+        struct MockSsh {
+            uploaded: Mutex<BTreeMap<String, String>>,
+        }
+        impl SshTransport for MockSsh {
+            async fn exec(&self, _alias: &str, cmd: &str) -> Result<SshExecOutput> {
+                if cmd.contains("submit.sh") || cmd.contains("sbatch") {
+                    Ok(SshExecOutput {
+                        exit_code: 0,
+                        stdout: "Submitted batch job 987654\n".into(),
+                        stderr: String::new(),
+                    })
+                } else if cmd.contains("squeue") {
+                    Ok(SshExecOutput {
+                        exit_code: 0,
+                        stdout: "RUNNING\n".into(),
+                        stderr: String::new(),
+                    })
+                } else if cmd.contains("tail") {
+                    Ok(SshExecOutput {
+                        exit_code: 0,
+                        stdout: "Epoch 1 complete\n".into(),
+                        stderr: String::new(),
+                    })
+                } else if cmd.contains("scancel") {
+                    Ok(SshExecOutput {
+                        exit_code: 0,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    })
+                } else {
+                    Ok(SshExecOutput {
+                        exit_code: 0,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    })
+                }
+            }
+            async fn upload_text_files(
+                &self,
+                _alias: &str,
+                _remote_dir: &str,
+                files: &BTreeMap<String, String>,
+            ) -> Result<()> {
+                let mut guard = self.uploaded.lock().unwrap();
+                for (k, v) in files {
+                    guard.insert(k.clone(), v.clone());
+                }
+                Ok(())
+            }
+            async fn download_directory_files(
+                &self,
+                _alias: &str,
+                _remote_dir: &str,
+            ) -> Result<BTreeMap<String, Vec<u8>>> {
+                Ok(BTreeMap::from([(
+                    "slide_01_metrics.json".into(),
+                    br#"{"cells":412}"#.to_vec(),
+                )]))
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let (mgr, _events) = make_manager(dir.path(), PrivacyTier::SummaryOnly, ProviderOverrides::default());
+
+        let ne1 = HpcEnvironment {
+            id: "ne1-node0".into(),
+            name: "NYGC HPC (ne1-node0)".into(),
+            ssh_alias: "ne1-node0".into(),
+            remote_scratch_root: "/scratch/jameslee/osi-runs".into(),
+            default_partition: Some("pe2".into()),
+            default_account: None,
+            remote_osi_bin: "openscienceinfra".into(),
+            remote_acp_cmd: Some("claude-agent-acp".into()),
+        };
+        let saved = mgr.hpc_save_environment(ne1.clone()).unwrap();
+        assert_eq!(saved.len(), 1);
+
+        let thread = mgr
+            .create_thread(CreateThreadRequest {
+                project_id: Some("liver-study".into()),
+                title: Some("HPC batch".into()),
+                mode: Some("mission_control".into()),
+                provider: AgentProviderKind::OllamaLocal,
+                model: None,
+                parent_thread_id: None,
+                isolation_kind: None,
+                environment_id: Some("ne1-node0".into()),
+            })
+            .unwrap();
+
+        let recipe_yaml = r#"osi: 1
+project:
+  id: liver-study
+  title: Liver Study
+engines:
+  lab-skills: 0.1.0
+inputs:
+  plate:
+    type: osi.refs/1
+    refs: osi-refs.json
+steps:
+  - id: step_qpcr
+    op: lab-skills.qpcr_quant/1
+    in:
+      config: inputs.plate
+    out:
+      table: Stats/qpcr.json
+    resources:
+      cpus: 4
+      mem_gb: 16.0
+      time_min: 45
+outputs:
+  - step_qpcr.table
+"#;
+
+        let approver = mgr.clone();
+        let tid = thread.thread_id.clone();
+        let approve_task = tokio::spawn(async move {
+            for _ in 0..100 {
+                let pending = approver.list_approvals(Some(&tid), true).unwrap();
+                if let Some(first) = pending.first() {
+                    assert_eq!(first.kind, "slurm_submit");
+                    approver
+                        .resolve_approval(ResolveApprovalRequest {
+                            approval_id: first.approval_id.clone(),
+                            approved: true,
+                            option_id: None,
+                        })
+                        .unwrap();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("Timed out waiting for slurm_submit approval");
+        });
+
+        let ssh = MockSsh {
+            uploaded: Mutex::new(BTreeMap::new()),
+        };
+        let job = mgr
+            .hpc_submit_slurm_recipe_with_transport(
+                SubmitSlurmRecipeRequest {
+                    environment_id: "ne1-node0".into(),
+                    thread_id: thread.thread_id.clone(),
+                    project_id: Some("liver-study".into()),
+                    recipe_yaml: recipe_yaml.into(),
+                },
+                &ssh,
+            )
+            .await
+            .unwrap();
+        approve_task.await.unwrap();
+
+        assert_eq!(job.slurm_job_id, "987654");
+        assert!(ssh.uploaded.lock().unwrap().contains_key("osi.yaml"));
+
+        let polled = mgr
+            .hpc_refresh_job_with_transport(&job.remote_job_id, &ssh)
+            .await
+            .unwrap();
+        assert_eq!(polled.status, "RUNNING");
+
+        let pulled = mgr
+            .hpc_pull_outputs_with_transport(&job.remote_job_id, &ssh)
+            .await
+            .unwrap();
+        assert!(pulled.blinded);
+        assert!(!pulled.calibrated);
+        assert_eq!(pulled.file_count, 1);
+
+        // StrictOffline must block all HPC commands
+        mgr.on_strict_offline_changed(true).unwrap();
+        assert_eq!(
+            mgr.hpc_refresh_job_with_transport(&job.remote_job_id, &ssh)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::StrictOfflineBlocked
+        );
+    }
+
+    #[test]
+    fn ed25519_companion_pairing_approvals_reject_replay_and_strict_offline() {
+        use ed25519_dalek::SigningKey;
+        use rand::RngCore;
+
+        let dir = tempdir().unwrap();
+        let (mgr, _events) = make_manager(dir.path(), PrivacyTier::SummaryOnly, ProviderOverrides::default());
+
+        let challenge = mgr.companion_create_pairing("https://mac.tailnet.ts.net:9443").unwrap();
+        assert!(challenge.pairing_uri.starts_with("osi-pair://v1?"));
+
+        let mut dev_secret = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut dev_secret);
+        let dev_sk = SigningKey::from_bytes(&dev_secret);
+        let dev_pub_hex = hex::encode(dev_sk.verifying_key().to_bytes());
+
+        let device = mgr
+            .companion_complete_pairing(CompletePairingRequest {
+                pairing_code: challenge.pairing_code.clone(),
+                device_name: "James iPhone".into(),
+                device_public_key_hex: dev_pub_hex,
+            })
+            .unwrap();
+        assert_eq!(device.device_name, "James iPhone");
+
+        // Create a pending approval and resolve it with a valid Ed25519 signature from the paired device
+        let thread = mgr
+            .create_thread(CreateThreadRequest {
+                project_id: Some("liver-study".into()),
+                title: Some("Remote check".into()),
+                mode: None,
+                provider: AgentProviderKind::OllamaLocal,
+                model: None,
+                parent_thread_id: None,
+                isolation_kind: None,
+                environment_id: None,
+            })
+            .unwrap();
+        let payload = json!({ "app": "sigcurve", "tool": "export" });
+        let pending = mgr
+            .store()
+            .create_approval(&thread.thread_id, "osi_act_plan", "Export graph", &payload)
+            .unwrap();
+        let payload_sha = osi_core::canonical::canonical_sha256(&payload).unwrap();
+
+        let signed = sign_remote_approval_for_key(
+            &dev_sk,
+            &device.device_id,
+            &pending.approval_id,
+            true,
+            &payload_sha,
+            "nonce_unique_0001",
+        );
+        let resolved = mgr
+            .companion_verify_and_resolve_approval(signed.clone())
+            .unwrap();
+        assert_eq!(resolved.status, "approved");
+
+        // Replay attempt fails closed!
+        let pending2 = mgr
+            .store()
+            .create_approval(&thread.thread_id, "osi_act_plan", "Second", &payload)
+            .unwrap();
+        let replayed = sign_remote_approval_for_key(
+            &dev_sk,
+            &device.device_id,
+            &pending2.approval_id,
+            true,
+            &payload_sha,
+            "nonce_unique_0001",
+        );
+        assert_eq!(
+            mgr.companion_verify_and_resolve_approval(replayed)
+                .unwrap_err()
+                .code,
+            ErrorCode::PrivacyDenied
+        );
+
+        // StrictOffline blocks companion pairing & verification
+        mgr.on_strict_offline_changed(true).unwrap();
+        assert_eq!(
+            mgr.companion_create_pairing("https://mac.tailnet.ts.net:9443")
+                .unwrap_err()
+                .code,
+            ErrorCode::StrictOfflineBlocked
+        );
     }
 }

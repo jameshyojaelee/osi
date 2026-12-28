@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-companion-create-pairing"
+description = "Enables the companion_create_pairing command without any pre-configured scope."
+commands.allow = ["companion_create_pairing"]
+
+[[permission]]
+identifier = "deny-companion-create-pairing"
+description = "Denies the companion_create_pairing command without any pre-configured scope."
+commands.deny = ["companion_create_pairing"]

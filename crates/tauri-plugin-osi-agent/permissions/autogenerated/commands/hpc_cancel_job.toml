@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hpc-cancel-job"
+description = "Enables the hpc_cancel_job command without any pre-configured scope."
+commands.allow = ["hpc_cancel_job"]
+
+[[permission]]
+identifier = "deny-hpc-cancel-job"
+description = "Denies the hpc_cancel_job command without any pre-configured scope."
+commands.deny = ["hpc_cancel_job"]

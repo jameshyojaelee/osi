@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-companion-revoke-device"
+description = "Enables the companion_revoke_device command without any pre-configured scope."
+commands.allow = ["companion_revoke_device"]
+
+[[permission]]
+identifier = "deny-companion-revoke-device"
+description = "Denies the companion_revoke_device command without any pre-configured scope."
+commands.deny = ["companion_revoke_device"]

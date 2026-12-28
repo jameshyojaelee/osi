@@ -8,10 +8,12 @@
 //! - `osiwidget://` serves only the 6 compile-time bundled HTML widgets with `connect-src 'none'`.
 
 use osi_agent::{
-    AgentConfig, AgentManager, CreateThreadRequest, DiscoveredProvider, PendingApprovalRecord,
-    ProviderOverrides, ResolveApprovalRequest, SendPromptRequest, ThreadDetail,
-    ThreadMessageRecord, ThreadRecord, TurnDispatchReceipt, WIDGET_SCHEME, WidgetProposalRequest,
-    default_cli_command, serve_widget_request,
+    AgentConfig, AgentManager, BlindedPullReceipt, CompanionStatus, CompletePairingRequest,
+    CreateThreadRequest, DiscoveredProvider, DualDiffBundle, DualDiffRequest, HpcEnvironment,
+    PairedDevice, PairingChallenge, PendingApprovalRecord, ProviderOverrides, RemoteJobRecord,
+    ResolveApprovalRequest, SendPromptRequest, SignedRemoteApproval, SpawnIsolatedThreadRequest,
+    SubmitSlurmRecipeRequest, ThreadDetail, ThreadMessageRecord, ThreadRecord, TurnDispatchReceipt,
+    WIDGET_SCHEME, WidgetProposalRequest, default_cli_command, serve_widget_request,
 };
 use osi_core::Result;
 use osi_core::vault::default_vault_root;
@@ -139,6 +141,164 @@ fn agent_submit_widget_proposal<R: Runtime>(
     manager.submit_widget_proposal(request)
 }
 
+#[command(async)]
+fn agent_spawn_isolated_thread<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    request: SpawnIsolatedThreadRequest,
+) -> Result<ThreadRecord> {
+    require_hub(&webview)?;
+    manager.spawn_isolated_thread(request)
+}
+
+#[command(async)]
+fn agent_cleanup_thread_isolation<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    thread_id: String,
+) -> Result<()> {
+    require_hub(&webview)?;
+    manager.cleanup_thread_isolation(&thread_id)
+}
+
+#[command(async)]
+fn agent_get_dual_diff<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    request: DualDiffRequest,
+) -> Result<DualDiffBundle> {
+    require_hub(&webview)?;
+    manager.get_dual_diff(request)
+}
+
+#[command(async)]
+fn hpc_list_environments<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+) -> Result<Vec<HpcEnvironment>> {
+    require_hub(&webview)?;
+    manager.hpc_list_environments()
+}
+
+#[command(async)]
+fn hpc_save_environment<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    environment: HpcEnvironment,
+) -> Result<Vec<HpcEnvironment>> {
+    require_hub(&webview)?;
+    manager.hpc_save_environment(environment)
+}
+
+#[command(async)]
+fn hpc_delete_environment<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    environment_id: String,
+) -> Result<Vec<HpcEnvironment>> {
+    require_hub(&webview)?;
+    manager.hpc_delete_environment(&environment_id)
+}
+
+#[command]
+async fn hpc_submit_slurm_recipe<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    request: SubmitSlurmRecipeRequest,
+) -> Result<RemoteJobRecord> {
+    require_hub(&webview)?;
+    manager.hpc_submit_slurm_recipe(request).await
+}
+
+#[command(async)]
+fn hpc_list_jobs<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    project_id: Option<String>,
+) -> Result<Vec<RemoteJobRecord>> {
+    require_hub(&webview)?;
+    manager.hpc_list_jobs(project_id.as_deref())
+}
+
+#[command]
+async fn hpc_refresh_job<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    remote_job_id: String,
+) -> Result<RemoteJobRecord> {
+    require_hub(&webview)?;
+    manager.hpc_refresh_job(&remote_job_id).await
+}
+
+#[command]
+async fn hpc_cancel_job<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    remote_job_id: String,
+) -> Result<RemoteJobRecord> {
+    require_hub(&webview)?;
+    manager.hpc_cancel_job(&remote_job_id).await
+}
+
+#[command]
+async fn hpc_pull_outputs<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    remote_job_id: String,
+) -> Result<BlindedPullReceipt> {
+    require_hub(&webview)?;
+    manager.hpc_pull_outputs(&remote_job_id).await
+}
+
+#[command(async)]
+fn companion_status<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+) -> Result<CompanionStatus> {
+    require_hub(&webview)?;
+    manager.companion_status()
+}
+
+#[command(async)]
+fn companion_create_pairing<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    endpoint_hint: String,
+) -> Result<PairingChallenge> {
+    require_hub(&webview)?;
+    manager.companion_create_pairing(&endpoint_hint)
+}
+
+#[command(async)]
+fn companion_complete_pairing<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    request: CompletePairingRequest,
+) -> Result<PairedDevice> {
+    require_hub(&webview)?;
+    manager.companion_complete_pairing(request)
+}
+
+#[command(async)]
+fn companion_verify_remote_approval<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    signed: SignedRemoteApproval,
+) -> Result<PendingApprovalRecord> {
+    require_hub(&webview)?;
+    manager.companion_verify_and_resolve_approval(signed)
+}
+
+#[command(async)]
+fn companion_revoke_device<R: Runtime>(
+    webview: Webview<R>,
+    manager: State<'_, AgentManager>,
+    device_id: String,
+) -> Result<CompanionStatus> {
+    require_hub(&webview)?;
+    manager.companion_revoke_device(&device_id)
+}
+
 fn to_http(response: AppResponse) -> Response<Vec<u8>> {
     let mut builder = Response::builder().status(response.status);
     for (name, value) in response.headers {
@@ -178,6 +338,22 @@ pub fn init<R: Runtime>(config: AgentConfig) -> TauriPlugin<R> {
             agent_list_approvals,
             agent_resolve_approval,
             agent_submit_widget_proposal,
+            agent_spawn_isolated_thread,
+            agent_cleanup_thread_isolation,
+            agent_get_dual_diff,
+            hpc_list_environments,
+            hpc_save_environment,
+            hpc_delete_environment,
+            hpc_submit_slurm_recipe,
+            hpc_list_jobs,
+            hpc_refresh_job,
+            hpc_cancel_job,
+            hpc_pull_outputs,
+            companion_status,
+            companion_create_pairing,
+            companion_complete_pairing,
+            companion_verify_remote_approval,
+            companion_revoke_device,
         ])
         .register_uri_scheme_protocol(WIDGET_SCHEME, |_context, request: Request<Vec<u8>>| {
             to_http(serve_widget_request(
@@ -258,7 +434,7 @@ mod tests {
     fn commands_match_in_build_handler_and_default_permissions() {
         let build = fs::read_to_string(manifest_dir().join("build.rs")).unwrap();
         let declared = quoted(&build, "const COMMANDS: &[&str] = &[", "];");
-        assert_eq!(declared.len(), 11);
+        assert_eq!(declared.len(), 27);
 
         let src = fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
         let handler = src
@@ -347,10 +523,10 @@ mod tests {
         .unwrap();
         assert_eq!(proposal.role, "widget");
 
-        // Studio cannot submit widget proposals either
+        // Studio cannot submit widget proposals or invoke Mission Control / HPC / Companion commands either
         assert_eq!(
             agent_submit_widget_proposal(
-                studio,
+                studio.clone(),
                 app.state(),
                 WidgetProposalRequest {
                     thread_id: created.thread_id,
@@ -361,6 +537,56 @@ mod tests {
             )
             .unwrap_err()
             .code,
+            ErrorCode::PrivacyDenied
+        );
+        assert_eq!(
+            agent_spawn_isolated_thread(
+                studio.clone(),
+                app.state(),
+                SpawnIsolatedThreadRequest {
+                    project_id: None,
+                    title: Some("spoof".into()),
+                    provider: AgentProviderKind::OllamaLocal,
+                    model: None,
+                    parent_thread_id: None,
+                    isolation_kind: osi_agent::IsolationKind::VaultRun,
+                    environment_id: None,
+                    raw_refs: Vec::new(),
+                    repo_path: None,
+                    base_ref: None,
+                },
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::PrivacyDenied
+        );
+        assert_eq!(
+            hpc_list_environments(studio.clone(), app.state())
+                .unwrap_err()
+                .code,
+            ErrorCode::PrivacyDenied
+        );
+        assert_eq!(
+            hpc_save_environment(
+                studio.clone(),
+                app.state(),
+                HpcEnvironment {
+                    id: "ne1-node0".into(),
+                    name: "NYGC HPC".into(),
+                    ssh_alias: "ne1-node0".into(),
+                    remote_scratch_root: "/scratch/jameslee/projects".into(),
+                    default_partition: Some("pe2".into()),
+                    default_account: None,
+                    remote_osi_bin: "openscienceinfra".into(),
+                    remote_acp_cmd: None,
+                },
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::PrivacyDenied
+        );
+        assert_eq!(
+            companion_status(studio, app.state()).unwrap_err().code,
             ErrorCode::PrivacyDenied
         );
 

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-hpc-delete-environment"
+description = "Enables the hpc_delete_environment command without any pre-configured scope."
+commands.allow = ["hpc_delete_environment"]
+
+[[permission]]
+identifier = "deny-hpc-delete-environment"
+description = "Denies the hpc_delete_environment command without any pre-configured scope."
+commands.deny = ["hpc_delete_environment"]

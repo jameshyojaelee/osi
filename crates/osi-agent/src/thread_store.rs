@@ -1,5 +1,6 @@
 //! Persistent WAL SQLite store (`~/.osi/agent-threads.sqlite`) for threads, messages, and approvals.
 
+use crate::hpc::RemoteJobRecord;
 use crate::providers::AgentProviderKind;
 use fs2::FileExt;
 use osi_core::canonical::{now_iso, uuid_v7};
@@ -189,7 +190,22 @@ impl ThreadStore {
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_pending_approvals_status
-                    ON pending_approvals(status, created_at);",
+                    ON pending_approvals(status, created_at);
+                CREATE TABLE IF NOT EXISTS remote_jobs (
+                    remote_job_id TEXT PRIMARY KEY,
+                    environment_id TEXT NOT NULL,
+                    thread_id TEXT,
+                    project_id TEXT NOT NULL,
+                    slurm_job_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    remote_work_dir TEXT NOT NULL,
+                    resources_json TEXT NOT NULL,
+                    last_log_tail TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_remote_jobs_project
+                    ON remote_jobs(project_id, updated_at);",
             )
             .map_err(db_err)?;
             #[cfg(unix)]
@@ -308,6 +324,119 @@ impl ThreadStore {
         )
         .map_err(db_err)?;
         Ok(())
+    }
+
+    pub fn update_isolation_path(
+        &self,
+        thread_id: &str,
+        isolation_kind: &str,
+        isolation_path: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.connect()?;
+        let now = now_iso();
+        conn.execute(
+            "UPDATE threads SET isolation_kind = ?1, isolation_path = ?2, updated_at = ?3 WHERE thread_id = ?4",
+            params![isolation_kind, isolation_path, now, thread_id],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn save_remote_job(&self, job: &RemoteJobRecord) -> Result<()> {
+        let conn = self.connect()?;
+        let res_json = serde_json::to_string(&job.resources_summary)?;
+        conn.execute(
+            "INSERT INTO remote_jobs (
+                remote_job_id, environment_id, thread_id, project_id, slurm_job_id,
+                status, remote_work_dir, resources_json, last_log_tail, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(remote_job_id) DO UPDATE SET
+                status = excluded.status,
+                last_log_tail = excluded.last_log_tail,
+                updated_at = excluded.updated_at",
+            params![
+                job.remote_job_id,
+                job.environment_id,
+                job.thread_id,
+                job.project_id,
+                job.slurm_job_id,
+                job.status,
+                job.remote_work_dir,
+                res_json,
+                job.last_log_tail,
+                job.created_at,
+                job.updated_at,
+            ],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn get_remote_job(&self, remote_job_id: &str) -> Result<RemoteJobRecord> {
+        let conn = self.connect()?;
+        conn.query_row(
+            "SELECT remote_job_id, environment_id, thread_id, project_id, slurm_job_id,
+                    status, remote_work_dir, resources_json, last_log_tail, created_at, updated_at
+             FROM remote_jobs WHERE remote_job_id = ?1",
+            params![remote_job_id],
+            map_remote_job_row,
+        )
+        .optional()
+        .map_err(db_err)?
+        .ok_or_else(|| OsiError::new(ErrorCode::NotFound, "Remote HPC job not found"))
+    }
+
+    pub fn list_remote_jobs(&self, project_id: Option<&str>) -> Result<Vec<RemoteJobRecord>> {
+        let conn = self.connect()?;
+        let mut out = Vec::new();
+        if let Some(proj) = project_id.filter(|s| !s.trim().is_empty()) {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT remote_job_id, environment_id, thread_id, project_id, slurm_job_id,
+                            status, remote_work_dir, resources_json, last_log_tail, created_at, updated_at
+                     FROM remote_jobs WHERE project_id = ?1 ORDER BY updated_at DESC LIMIT 100",
+                )
+                .map_err(db_err)?;
+            for row in stmt
+                .query_map(params![proj], map_remote_job_row)
+                .map_err(db_err)?
+            {
+                out.push(row.map_err(db_err)?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT remote_job_id, environment_id, thread_id, project_id, slurm_job_id,
+                            status, remote_work_dir, resources_json, last_log_tail, created_at, updated_at
+                     FROM remote_jobs ORDER BY updated_at DESC LIMIT 100",
+                )
+                .map_err(db_err)?;
+            for row in stmt.query_map([], map_remote_job_row).map_err(db_err)? {
+                out.push(row.map_err(db_err)?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn update_remote_job_status(
+        &self,
+        remote_job_id: &str,
+        status: &str,
+        last_log_tail: Option<&str>,
+    ) -> Result<RemoteJobRecord> {
+        let conn = self.connect()?;
+        let now = now_iso();
+        let n = conn
+            .execute(
+                "UPDATE remote_jobs SET status = ?1, last_log_tail = COALESCE(?2, last_log_tail), updated_at = ?3
+                 WHERE remote_job_id = ?4",
+                params![status, last_log_tail, now, remote_job_id],
+            )
+            .map_err(db_err)?;
+        if n == 0 {
+            return Err(OsiError::new(ErrorCode::NotFound, "Remote HPC job not found"));
+        }
+        self.get_remote_job(remote_job_id)
     }
 
     /// Marks every non-local (cloud ACP) thread as `locked_offline` and returns their IDs.
@@ -575,5 +704,22 @@ fn map_approval_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PendingApprovalRe
         status: r.get(5)?,
         decided_at: r.get(6)?,
         created_at: r.get(7)?,
+    })
+}
+
+fn map_remote_job_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RemoteJobRecord> {
+    let raw_res: String = r.get(7)?;
+    Ok(RemoteJobRecord {
+        remote_job_id: r.get(0)?,
+        environment_id: r.get(1)?,
+        thread_id: r.get(2)?,
+        project_id: r.get(3)?,
+        slurm_job_id: r.get(4)?,
+        status: r.get(5)?,
+        remote_work_dir: r.get(6)?,
+        resources_summary: serde_json::from_str(&raw_res).unwrap_or(Value::Null),
+        last_log_tail: r.get(8)?,
+        created_at: r.get(9)?,
+        updated_at: r.get(10)?,
     })
 }

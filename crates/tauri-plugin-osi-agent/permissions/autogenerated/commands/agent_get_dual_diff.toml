@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-get-dual-diff"
+description = "Enables the agent_get_dual_diff command without any pre-configured scope."
+commands.allow = ["agent_get_dual_diff"]
+
+[[permission]]
+identifier = "deny-agent-get-dual-diff"
+description = "Denies the agent_get_dual_diff command without any pre-configured scope."
+commands.deny = ["agent_get_dual_diff"]
