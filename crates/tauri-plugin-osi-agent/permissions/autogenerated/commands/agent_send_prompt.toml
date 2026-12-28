@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-send-prompt"
+description = "Enables the agent_send_prompt command without any pre-configured scope."
+commands.allow = ["agent_send_prompt"]
+
+[[permission]]
+identifier = "deny-agent-send-prompt"
+description = "Denies the agent_send_prompt command without any pre-configured scope."
+commands.deny = ["agent_send_prompt"]

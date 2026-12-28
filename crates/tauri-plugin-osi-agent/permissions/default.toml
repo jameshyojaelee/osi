@@ -1,0 +1,20 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Hub-only permissions for `plugin:osi-agent|*` (AI Lab Partner, Mission Control, approvals,
+and sandboxed MCP-Apps widget proposals). Never granted to isolated studio windows.
+"""
+permissions = [
+  "allow-agent-discover-providers",
+  "allow-agent-list-threads",
+  "allow-agent-create-thread",
+  "allow-agent-get-thread",
+  "allow-agent-delete-thread",
+  "allow-agent-fork-thread-to-ollama",
+  "allow-agent-send-prompt",
+  "allow-agent-cancel-turn",
+  "allow-agent-list-approvals",
+  "allow-agent-resolve-approval",
+  "allow-agent-submit-widget-proposal",
+]

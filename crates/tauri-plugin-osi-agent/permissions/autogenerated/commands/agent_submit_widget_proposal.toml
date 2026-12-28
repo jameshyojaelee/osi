@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-submit-widget-proposal"
+description = "Enables the agent_submit_widget_proposal command without any pre-configured scope."
+commands.allow = ["agent_submit_widget_proposal"]
+
+[[permission]]
+identifier = "deny-agent-submit-widget-proposal"
+description = "Denies the agent_submit_widget_proposal command without any pre-configured scope."
+commands.deny = ["agent_submit_widget_proposal"]

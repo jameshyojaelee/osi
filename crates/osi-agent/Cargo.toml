@@ -1,0 +1,26 @@
+[package]
+name = "osi-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Desktop AI Lab Partner & Mission Control runtime: ACP v1 client, local StrictOffline Ollama loop, thread/approval SQLite store, and sandboxed MCP-Apps widget server"
+
+[dependencies]
+osi-core.workspace = true
+osi-platform-core = { workspace = true, features = ["http"] }
+osi-supervisor.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+time.workspace = true
+rusqlite = { version = "0.44", features = ["bundled"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+libc = "0.2"
+fs2 = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true

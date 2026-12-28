@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-delete-thread"
+description = "Enables the agent_delete_thread command without any pre-configured scope."
+commands.allow = ["agent_delete_thread"]
+
+[[permission]]
+identifier = "deny-agent-delete-thread"
+description = "Denies the agent_delete_thread command without any pre-configured scope."
+commands.deny = ["agent_delete_thread"]

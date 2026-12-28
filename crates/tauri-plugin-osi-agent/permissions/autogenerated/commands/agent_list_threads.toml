@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-list-threads"
+description = "Enables the agent_list_threads command without any pre-configured scope."
+commands.allow = ["agent_list_threads"]
+
+[[permission]]
+identifier = "deny-agent-list-threads"
+description = "Denies the agent_list_threads command without any pre-configured scope."
+commands.deny = ["agent_list_threads"]

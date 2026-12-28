@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-list-approvals"
+description = "Enables the agent_list_approvals command without any pre-configured scope."
+commands.allow = ["agent_list_approvals"]
+
+[[permission]]
+identifier = "deny-agent-list-approvals"
+description = "Denies the agent_list_approvals command without any pre-configured scope."
+commands.deny = ["agent_list_approvals"]

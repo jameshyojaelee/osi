@@ -2165,6 +2165,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "osi-agent"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "hex",
+ "libc",
+ "osi-core",
+ "osi-platform-core",
+ "osi-supervisor",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "osi-cli"
 version = "0.1.0"
 dependencies = [
@@ -3254,6 +3274,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "signature"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3655,6 +3685,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-osi-agent"
+version = "0.1.0"
+dependencies = [
+ "osi-agent",
+ "osi-core",
+ "osi-supervisor",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "tempfile",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "tauri-plugin-osi-store"
 version = "0.1.0"
 dependencies = [
@@ -3863,6 +3908,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

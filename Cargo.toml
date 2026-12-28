@@ -16,6 +16,7 @@ osi-memfs = { path = "crates/osi-memfs" }
 osi-ms-core = { path = "crates/osi-ms-core" }
 osi-platform-core = { path = "crates/osi-platform-core", default-features = false }
 osi-supervisor = { path = "crates/osi-supervisor" }
+osi-agent = { path = "crates/osi-agent" }
 osi-cli = { path = "crates/osi-cli" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

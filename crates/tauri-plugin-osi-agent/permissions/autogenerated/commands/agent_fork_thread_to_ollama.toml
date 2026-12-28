@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-agent-fork-thread-to-ollama"
+description = "Enables the agent_fork_thread_to_ollama command without any pre-configured scope."
+commands.allow = ["agent_fork_thread_to_ollama"]
+
+[[permission]]
+identifier = "deny-agent-fork-thread-to-ollama"
+description = "Denies the agent_fork_thread_to_ollama command without any pre-configured scope."
+commands.deny = ["agent_fork_thread_to_ollama"]

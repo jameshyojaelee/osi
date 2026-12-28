@@ -1,0 +1,29 @@
+[package]
+name = "tauri-plugin-osi-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Desktop-only Tauri v2 bridge (plugin:osi-agent|*) for the AI Lab Partner, Mission Control, and read-only osiwidget:// MCP-Apps protocol"
+links = "tauri-plugin-osi-agent"
+
+[lib]
+name = "tauri_plugin_osi_agent"
+path = "src/lib.rs"
+
+[dependencies]
+osi-core.workspace = true
+osi-agent.workspace = true
+osi-supervisor.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+tauri = { version = "2", default-features = false, features = ["test"] }
+tempfile.workspace = true
+toml = "0.8"
