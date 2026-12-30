@@ -213,18 +213,28 @@ def bar_labels(ax, bars, fmt: str = "{:.0f}", prefix: Sequence[str] | None = Non
     scale = axis.get_transform()
     low, high = scale.transform(axis.get_view_interval())
     span = high - low
+    if not (math.isfinite(span) and span != 0):
+        return
+    lo_bound, hi_bound = (low, high) if low <= high else (high, low)
     for i, b in enumerate(bars):
         v = b.get_width() if horizontal else b.get_height()
-        if not math.isfinite(v):
+        base = b.get_x() if horizontal else b.get_y()
+        if not (math.isfinite(v) and math.isfinite(base)):
             continue
         txt = (prefix[i] if prefix else "") + fmt.format(v)
-        base = b.get_x() if horizontal else b.get_y()
         start, end = scale.transform([base, base + v])
-        # Measure the segment and padding in axis fractions, including on inverted axes.
+        if not math.isfinite(end):
+            continue
+        # Clamp start to the visible axis range (e.g., base=0 on log or cropped axes).
+        start = low if not math.isfinite(start) else min(max(start, lo_bound), hi_bound)
+        # Measure the visible segment and padding in axis fractions, including on inverted axes.
         length = (end - start) / span
         inset = inside and abs(length) > 0.12
-        offset = (-0.02 if inset else 0.01) * (-1 if length < 0 else 1)
+        direction = -1 if (length < 0 or (length == 0 and span < 0)) else 1
+        offset = (-0.02 if inset else 0.01) * direction
         pos = scale.inverted().transform(end + offset * span)
+        if not math.isfinite(pos):
+            continue
         if horizontal:
             x, y = pos, b.get_y() + b.get_height() / 2
             ha, va = ("left" if offset > 0 else "right"), "center"

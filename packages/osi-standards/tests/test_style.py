@@ -181,3 +181,35 @@ def test_strict_catches_oversized_canvas(tmp_path):
     ax.plot([0, 1], [0, 1])
     with pytest.raises(ValueError, match="max 7.2 x 9.0"):
         style.save(fig, tmp_path / "too_wide", caption="Oversized canvas test.", strict=True)
+
+
+def test_bar_labels_clamp_log_cropped_nonfinite_and_zero_inverted():
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    bars = ax.bar([0, 1], [1.05, 100.0])
+    ax.set_yscale("log")
+    ax.set_ylim(1.0, 1000.0)
+    style.bar_labels(ax, bars, fmt="{:.2f}")
+    texts = ax.texts
+    assert [t.get_text() for t in texts] == ["1.05", "100.00"]
+    assert 1.05 < texts[0].get_position()[1] < 1000.0
+    assert texts[0].get_fontweight() != "bold"
+    assert 1.0 < texts[1].get_position()[1] < 100.0
+    assert texts[1].get_fontweight() == "bold"
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    bars = ax.bar([0, 1, 2], [10.0, float("nan"), 20.0], bottom=[0.0, 0.0, float("nan")])
+    ax.set_ylim(0.0, 50.0)
+    style.bar_labels(ax, bars)
+    assert [t.get_text() for t in ax.texts] == ["10"]
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    bars = ax.bar([0], [0.0])
+    ax.set_ylim(70.0, 0.0)
+    style.bar_labels(ax, bars)
+    assert len(ax.texts) == 1
+    assert 0.0 < ax.texts[0].get_position()[1] < 70.0
+    plt.close(fig)
