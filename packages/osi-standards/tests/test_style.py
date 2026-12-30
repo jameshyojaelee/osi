@@ -68,6 +68,38 @@ def test_synthetic_clean_figures_pass_strict(tmp_path):
     assert len(style.saved(tmp_path)) == 2
 
 
+@pytest.mark.parametrize("horizontal", [False, True])
+@pytest.mark.parametrize("inverted", [False, True])
+@pytest.mark.parametrize("inside", [False, True])
+def test_bar_labels_follow_signed_segments(horizontal, inverted, inside):
+    fig, ax = style.figure()
+    values = [18, -42]
+    starts = [30, 55]
+    if horizontal:
+        bars = ax.barh([0, 1], values, left=starts)
+        ax.set_xlim((70, 0) if inverted else (0, 70))
+    else:
+        bars = ax.bar([0, 1], values, bottom=starts)
+        ax.set_ylim((70, 0) if inverted else (0, 70))
+
+    try:
+        style.bar_labels(ax, bars, fmt="{:.1f}", prefix=["A ", "B "], inside=inside)
+        fig.canvas.draw()
+        assert [t.get_text() for t in ax.texts] == ["A 18.0", "B -42.0"]
+        for i, (label, start, value) in enumerate(zip(ax.texts, starts, values)):
+            center = label.get_window_extent().get_points().mean(axis=0)
+            x, y = ax.transData.inverted().transform(center)
+            along, across = (x, y) if horizontal else (y, x)
+            assert across == pytest.approx(i)
+            fraction = (along - start) / value
+            if inside:
+                assert 0 < fraction < 1
+            else:
+                assert fraction > 1
+    finally:
+        style.plt.close(fig)
+
+
 def test_strict_catches_font_floor_violation(tmp_path):
     fig, ax = style.figure("single")
     ax.plot([0, 1], [0, 1])

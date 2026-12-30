@@ -207,28 +207,44 @@ def target_line(ax, y: float, label: str | None = None) -> None:
 
 
 def bar_labels(ax, bars, fmt: str = "{:.0f}", prefix: Sequence[str] | None = None, inside: bool = True) -> None:
-    """Value labels on bars: inside the top when tall enough, else just above."""
-    ymax = ax.get_ylim()[1]
+    """Label each bar's signed value near its end, inside the segment when it fits."""
+    horizontal = getattr(bars, "orientation", None) == "horizontal"
+    axis = ax.xaxis if horizontal else ax.yaxis
+    scale = axis.get_transform()
+    low, high = scale.transform(axis.get_view_interval())
+    span = high - low
     for i, b in enumerate(bars):
-        v = b.get_height()
-        if v != v:
+        v = b.get_width() if horizontal else b.get_height()
+        if not math.isfinite(v):
             continue
         txt = (prefix[i] if prefix else "") + fmt.format(v)
-        x = b.get_x() + b.get_width() / 2
-        if inside and v > 0.12 * ymax:
+        base = b.get_x() if horizontal else b.get_y()
+        start, end = scale.transform([base, base + v])
+        # Measure the segment and padding in axis fractions, including on inverted axes.
+        length = (end - start) / span
+        inset = inside and abs(length) > 0.12
+        offset = (-0.02 if inset else 0.01) * (-1 if length < 0 else 1)
+        pos = scale.inverted().transform(end + offset * span)
+        if horizontal:
+            x, y = pos, b.get_y() + b.get_height() / 2
+            ha, va = ("left" if offset > 0 else "right"), "center"
+        else:
+            x, y = b.get_x() + b.get_width() / 2, pos
+            ha, va = "center", ("bottom" if offset > 0 else "top")
+        if inset:
             lum = float(np.dot(mcolors.to_rgb(b.get_facecolor()), (0.3, 0.59, 0.11)))
             ax.text(
                 x,
-                v - 0.02 * ymax,
+                y,
                 txt,
-                ha="center",
-                va="top",
+                ha=ha,
+                va=va,
                 fontsize=7,
                 fontweight="bold",
                 color="white" if lum < 0.6 else INK,
             )
         else:
-            ax.text(x, v + 0.01 * ymax, txt, ha="center", va="bottom", fontsize=7, color=INK)
+            ax.text(x, y, txt, ha=ha, va=va, fontsize=7, color=INK)
 
 
 def group_axis(
