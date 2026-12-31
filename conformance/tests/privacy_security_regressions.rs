@@ -1,4 +1,4 @@
-//! Gate 2 adversarial regression tests (Shard 1: Privacy, Security, Bundle Integrity & Isolation).
+//! Adversarial regression tests for privacy, security, bundle integrity, and isolation.
 use osi_conformance::{Host, Mcp, Sandbox, capability, fixture, manifest};
 use serde_json::json;
 use std::fs;

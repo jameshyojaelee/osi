@@ -59,7 +59,7 @@ test('generateTufKeyset --keygen is deterministic with seed and writes keyset fi
       assert.equal(bytes.length, 32);
     }
 
-    // Ed25519 round-trip & unique content-addressed keyIds across distinct seeds/rotations (P1-TUF-1)
+    // Ed25519 round-trip & unique content-addressed keyIds across distinct seeds/rotations
     const msg = Buffer.from('hello-osi-tuf');
     const targetsKeyId = k1.roles.targets.keyIds[0];
     assert.match(targetsKeyId, /^osi-targets-1-[0-9a-f]{12}$/);
@@ -372,7 +372,7 @@ test('CLI --upload refuses missing --keys-dir, nonexistent dir, deterministic ke
     assert.notEqual(spoofRun.status, 0);
     assert.match(spoofRun.stderr, /hardcoded dev seed/i);
 
-    // 5. World-readable (0644) non-deterministic private keyset MUST be rejected for --upload (P0-TUF-4)
+    // 5. World-readable (0644) non-deterministic private keyset MUST be rejected for --upload
     const looseDir = path.join(tmp, 'loose-keys');
     generateTufKeyset({ outDir: looseDir });
     fs.chmodSync(path.join(looseDir, 'keyset.private.json'), 0o644);
@@ -589,15 +589,15 @@ test('stable root reuse, --rotate-root, and --refresh-timestamp lifecycle', () =
   }
 });
 
-test('P0-TUF-1 & P0-TUF-2: strict RFC3339 expiry, threshold >= 1, duplicate/omitted snapshot delegation, and target hygiene', () => {
+test('TUF hardening: strict RFC3339 expiry, threshold >= 1, duplicate/omitted snapshot delegation, and target hygiene', () => {
   assert.throws(() => parseStrictRfc3339Ms('NEVER-EXPIRES-INVALID'), /Invalid RFC 3339/);
   assert.throws(() => parseStrictRfc3339Ms('2026-02-30T00:00:00Z'), /Out-of-range/);
   assert.throws(() => parseStrictRfc3339Ms(''), /Invalid RFC 3339/);
 
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-p0-12-'));
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-reg-12-'));
   try {
-    const keyset = generateTufKeyset({ seed: 'p0-12-seed' });
-    const pubKeyset = generateTufKeyset({ seed: 'p0-12-pub-seed' });
+    const keyset = generateTufKeyset({ seed: 'tuf-reg-12-seed' });
+    const pubKeyset = generateTufKeyset({ seed: 'tuf-reg-12-pub-seed' });
     const pubSigner = pubKeyset.keys[pubKeyset.roles.targets.keyIds[0]];
     const nowIso = '2026-12-25T12:00:00Z';
 
@@ -741,7 +741,7 @@ test('P0-TUF-1 & P0-TUF-2: strict RFC3339 expiry, threshold >= 1, duplicate/omit
       /Duplicate delegated role entry/,
     );
 
-    // 4. Omitting declared delegated role from snapshot.meta MUST throw (P0-TUF-2)
+    // 4. Omitting declared delegated role from snapshot.meta MUST throw
     const strippedSnapSigned = JSON.parse(base.snapshotBytes.toString('utf8')).signed;
     strippedSnapSigned.version = 2;
     delete strippedSnapSigned.meta['delegations/publisher-a.json'];
@@ -760,11 +760,11 @@ test('P0-TUF-1 & P0-TUF-2: strict RFC3339 expiry, threshold >= 1, duplicate/omit
   }
 });
 
-test('P0-TUF-3 & P0-TUF-4: anti-rollback, corrupt timestamp fail-closed, 24h TTL cap, and symlink overwrite protection', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-p0-34-'));
+test('TUF hardening: anti-rollback, corrupt timestamp fail-closed, 24h TTL cap, and symlink overwrite protection', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-tuf-reg-34-'));
   try {
     const outDir = path.join(tmp, 'out');
-    const keyset = generateTufKeyset({ seed: 'p0-34-seed' });
+    const keyset = generateTufKeyset({ seed: 'tuf-reg-34-seed' });
     const nowIso = '2026-12-25T12:00:00Z';
 
     // 1. > 24h timestamp TTL rejected by default
@@ -810,7 +810,7 @@ test('P0-TUF-3 & P0-TUF-4: anti-rollback, corrupt timestamp fail-closed, 24h TTL
       5,
     );
 
-    // 3. Symlink victim inside outDir MUST be refused without overwriting victim file (P0-TUF-4)
+    // 3. Symlink victim inside outDir MUST be refused without overwriting victim file
     const victimPath = path.join(tmp, 'victim.txt');
     fs.writeFileSync(victimPath, 'SACRED-OUTSIDE-FILE');
     const regPath = path.join(outDir, 'registry.json');
@@ -850,7 +850,7 @@ test('P0-TUF-3 & P0-TUF-4: anti-rollback, corrupt timestamp fail-closed, 24h TTL
   }
 });
 
-test('P1-TUF-2/3, P2-TUF-1/2 & --check-expiry-days preflight audit CLI and API', () => {
+test('TUF preflight audit CLI and API (--check-expiry-days)', () => {
   // Delimited non-slash prefix enforcement
   assert.equal(delegationPrefixAllowsAppIdNode('pub', 'pub'), true);
   assert.equal(delegationPrefixAllowsAppIdNode('pub', 'pub-tool'), true);

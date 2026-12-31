@@ -133,7 +133,7 @@ fn p0_1_and_p0_4_block_lineage_and_zarr_symlinks_outside_vault() {
     })
     .unwrap();
 
-    // P0-1: osi_vault lineage on directory containing symlinked osi-run.json must fail closed with PATH_TRAVERSAL
+    // osi_vault lineage on directory containing symlinked osi-run.json must fail closed with PATH_TRAVERSAL
     let lineage_resp = srv
         .handle_request(json!({
             "jsonrpc": "2.0",
@@ -152,7 +152,7 @@ fn p0_1_and_p0_4_block_lineage_and_zarr_symlinks_outside_vault() {
     );
     assert!(!lineage_resp.to_string().contains(CANARY));
 
-    // P0-4: osi_inspect on directory containing symlinked .zattrs must fail closed with PATH_TRAVERSAL
+    // osi_inspect on directory containing symlinked .zattrs must fail closed with PATH_TRAVERSAL
     let outside_sha = sha256_hex(fs::read(&outside_secret).unwrap());
     let inspect_resp = srv
         .handle_request(json!({
@@ -680,7 +680,7 @@ fn p0_3_svg_firewall_blocks_metadata_decoy_use_bomb_style_erasure_and_raster_met
     );
     assert!(clean_meta_style.clean.contains(r##"fill="#ff0000""##));
 
-    // 3. Valid local gradient href / xlink:href inheritance is preserved (Loop 13 P2-1),
+    // 3. Valid local gradient href / xlink:href inheritance is preserved,
     // while external/dangling gradient hrefs are dropped and reported in dropped_visuals
     let grad_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient id="g1"/><linearGradient id="g2" href="#g1"/><radialGradient id="g3" xlink:href="#g1"/></defs></svg>"##;
     let clean_grad = sanitize_svg(grad_svg).unwrap();
@@ -1015,7 +1015,7 @@ print(json.dumps({{
     })
     .unwrap();
 
-    // P1-2: Aperio .tif and extensionless DICOM IM0001 escalate osi_run to STRICT_OFFLINE_BLOCKED
+    // Aperio .tif and extensionless DICOM IM0001 escalate osi_run to STRICT_OFFLINE_BLOCKED
     for clinical_path in ["Raw/slides/aperio_biopsy.tif", "Raw/slides/IM0001"] {
         let resp = srv
             .handle_request(json!({
@@ -1039,7 +1039,7 @@ print(json.dumps({{
         );
     }
 
-    // P1-3 & P1-5: Normal file executes with protected env vars isolated & mediaType parameter scrubbed
+    // Normal file executes with protected env vars isolated & mediaType parameter scrubbed
     let ok_resp = srv
         .handle_request(json!({
             "jsonrpc": "2.0",
@@ -1066,12 +1066,12 @@ print(json.dumps({{
     );
     assert!(!ok_resp.to_string().contains(CANARY));
 
-    // P1-3 schema check: envelope.v1 rejects parameter-stuffed mediaType directly
+    // Schema check: envelope.v1 rejects parameter-stuffed mediaType directly
     let mut forged_env = ok_resp["result"]["structuredContent"].clone();
     forged_env["artifacts"][0]["mediaType"] = json!(format!("image/png; leak={CANARY}"));
     assert!(OsiRunEnvelope::parse(&forged_env).is_err());
 
-    // P1-1: Clinical job is hidden from unattested `list`, blocked on `result`/`resume`, and sidecar cannot grant attestation
+    // Clinical job is hidden from unattested `list`, blocked on `result`/`resume`, and sidecar cannot grant attestation
     let clin_job = srv
         .broker()
         .jobs()
@@ -1182,7 +1182,7 @@ print(json.dumps({{
             .is_some_and(|e| e.contains("STRICT_OFFLINE_BLOCKED"))
     );
 
-    // P1-4: 3-strike STOP_AND_ASK on cytocount missing calibration CANNOT be reset by dryRun: true
+    // 3-strike STOP_AND_ASK on cytocount missing calibration CANNOT be reset by dryRun: true
     let mut real_srv = McpServer::open(McpServerOptions {
         vault_root: vault_dir,
         repo_root: repo_root(),
@@ -1223,7 +1223,7 @@ print(json.dumps({{
     assert_eq!(s5["result"]["structuredContent"]["code"], "STOP_AND_ASK");
     assert_eq!(s5["result"]["structuredContent"]["strikeCount"], 3);
 
-    // P1-6: closed_schema rejects untyped wildcard {}, patternProperties-only, and required-only sub-schemas
+    // closed_schema rejects untyped wildcard {}, patternProperties-only, and required-only sub-schemas
     for open_sub in [
         json!({}),
         json!({"description": "untyped"}),
@@ -1238,7 +1238,7 @@ print(json.dumps({{
         assert!(closed_schema(&schema).is_err(), "failed to reject {schema}");
     }
 
-    // P1-6: SemVer traversal rejected across osi-app.v2, registry.v2, and osi-yaml.v1
+    // SemVer traversal rejected across osi-app.v2, registry.v2, and osi-yaml.v1
     let bad_ver = "1.0.0+../../../../etc/passwd";
     let bad_app = json!({
         "schemaVersion": "osi-app.v2",

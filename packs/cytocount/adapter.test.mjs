@@ -328,9 +328,9 @@ test('OSI_CYTOCOUNT_ENGINE_PATH optional runtime delegation works cleanly with e
   }
 });
 
-test('Loop 10 regressions: real SHA-256 image digest, /tmp absolute-path handling, omitted viability_percent flagging, and full-series OLS growth R^2', async () => {
+test('regressions: real SHA-256 image digest, /tmp absolute-path handling, omitted viability_percent flagging, and full-series OLS growth R^2', async () => {
   const crypto = await import('node:crypto');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-cytocount-l10-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'osi-cytocount-reg-'));
   try {
     const imgBuf = makeMinimalPng(64, 64);
     const expectedSha = crypto.createHash('sha256').update(imgBuf).digest('hex');

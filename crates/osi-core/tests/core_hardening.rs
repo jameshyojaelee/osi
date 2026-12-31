@@ -1,4 +1,4 @@
-//! Loops 12-14 adversarial regression tests for `osi-core` (`loop_13_rev-platform.md`).
+//! Adversarial regression tests for `osi-core` hardening.
 
 use osi_core::canonical::{canonical_json, sha256_hex};
 use osi_core::design::validate_design;

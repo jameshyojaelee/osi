@@ -2187,7 +2187,7 @@ fn online_snapshot_cannot_omit_declared_delegation_or_equivocate_same_delegated_
         Some(sha256_hex(&revoking_pub_a).as_str())
     );
 
-    // Attack 1 (P0-TUF-2.1): Compromised online 1-of-1 `snapshot` + `timestamp` keys mint
+    // Attack 1: Compromised online 1-of-1 `snapshot` + `timestamp` keys mint
     // snapshot v2 omitting `"delegations/publisher-a.json"` while keeping 2-of-3 `targets.json` v1!
     // Must be REJECTED both for cold-start clients (`None`) and stateful clients (`Some(&checkpoint_v1)`).
     let stripped_snap = sign_meta(
@@ -2240,7 +2240,7 @@ fn online_snapshot_cannot_omit_declared_delegation_or_equivocate_same_delegated_
         );
     }
 
-    // Attack 2 (P0-TUF-2.2): Delegated publisher equivocates at SAME delegated version=1
+    // Attack 2: Delegated publisher equivocates at SAME delegated version=1
     // (dropping the revocation without bumping version 1 -> 2), re-pinned in snapshot v2.
     let equivocating_pub_a = sign_meta(
         TargetsMetadata {

@@ -56,8 +56,8 @@ const microAppsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const repoRoot = path.resolve(microAppsRoot, '..');
 const jsHostPath = path.join(repoRoot, 'shims/js-host.mjs');
 
-describe('Loop 5 adversarial hardening & UX regression suite', () => {
-  it('P0-1 & P1-5: qpcr-abs-quant accepts engine bound field, refuses NaN copies with valid Ct, requires 3 distinct concentrations, and blocks path traversal', () => {
+describe('adversarial hardening & UX regression suite', () => {
+  it('qpcr-abs-quant accepts engine bound field, refuses NaN copies with valid Ct, requires 3 distinct concentrations, and blocks path traversal', () => {
     let plate = createPlate('QPCR_ADV', 'Adversarial qPCR', 96);
     plate = assignStandards(plate, {
       levels: [['A1'], ['B1'], ['C1']],
@@ -171,8 +171,8 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(() => finishQpcr(prepared, badSlope, wellsCsv)).toThrow(/slope must be negative/);
   });
 
-  it('P0-2 & P1-6: export_handoff writes payload/<fileName> + RFC 8785 JCS envelope.json and createHandoff enforces closed schema', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'osi-loop5-handoff-'));
+  it('export_handoff writes payload/<fileName> + RFC 8785 JCS envelope.json and createHandoff enforces closed schema', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'osi-adv-handoff-'));
     try {
       let plate = createPlate('HANDOFF_P1', 'Canonical Handoff', 24);
       plate = assignWells(plate, ['A1'], {
@@ -262,7 +262,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     });
   });
 
-  it('P0-3: refused/meanOf/scale/cvPercent/overallQc never fabricate finite numbers or empty pass', () => {
+  it('refused/meanOf/scale/cvPercent/overallQc never fabricate finite numbers or empty pass', () => {
     const emptyRefused = refused('pg/mL');
     expect(emptyRefused.status).toBe('refused');
     if (emptyRefused.status === 'refused') {
@@ -275,7 +275,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(overallQc([])).toBe('flagged');
   });
 
-  it('P0-4 & CSV/TSV + well diagnostics: neutralizes tab/CR/leading-space formulas, imports TSV, and explains well errors', () => {
+  it('CSV/TSV + well diagnostics: neutralizes tab/CR/leading-space formulas, imports TSV, and explains well errors', () => {
     const csvText = toCsv([
       ['label', 'delta'],
       ['\t=1+1', -3.5],
@@ -338,7 +338,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(() => assignWells(plate, ['Z99'], { role: 'blank', unitId: null, condition: null, dilutionFactor: null, replicateGroup: null, concentration: null, concentrationUnit: null })).toThrow(PlateError);
   });
 
-  it('P0-5: plateToDesign links multi-dilution wells of one biological unit via technicalRepOf without inflating biological n', () => {
+  it('plateToDesign links multi-dilution wells of one biological unit via technicalRepOf without inflating biological n', () => {
     let plate = createPlate('DIL_DESIGN', 'Multi-dilution ELISA', 96);
     plate = assignWells(plate, ['A1', 'A2'], {
       role: 'sample',
@@ -374,12 +374,12 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     ).toThrow(PlateError);
   });
 
-  it('P0-6: worker helpers and engine-session refuse symlinks, and shims/js-host.mjs enforces manifest schemas', async () => {
+  it('worker helpers and engine-session refuse symlinks, and shims/js-host.mjs enforces manifest schemas', async () => {
     const engineSessionMod = (await import(
       pathToFileURL(path.join(microAppsRoot, 'scripts/lib/engine-session.mjs')).href
     )) as { resolveSafeSessionFile: (workspaceRoot: string, relPath: string) => string };
     const { resolveSafeSessionFile } = engineSessionMod;
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'osi-loop5-host-'));
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'osi-adv-host-'));
     try {
       const outside = path.join(dir, 'outside.txt');
       writeFileSync(outside, 'secret');
@@ -504,8 +504,8 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     }
   });
 
-  it('P1-1..P1-4: oligo-cloning-calc, western-blot-quant, elisalab, and resultsFor adversarial edge cases', async () => {
-    // P1-1: incomplete pStash thermo output marks missing fields as missing_evidence (flagged), never fabricated pass
+  it('oligo-cloning-calc, western-blot-quant, elisalab, and resultsFor adversarial edge cases', async () => {
+    // Incomplete pStash thermo output marks missing fields as missing_evidence (flagged), never fabricated pass
     const prepThermo = preparePrimerThermo({
       sequence: 'ATGCGATCGATCGATCGATCGC',
       pairSequence: 'GCTAGCTAGCGATCGATCGATG',
@@ -522,7 +522,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
       expect.arrayContaining(['gc_clamp', 'homopolymer', 'hairpin', 'homodimer', 'tm_match', 'heterodimer', 'pair_ta']),
     );
 
-    // P1-1b: planDilutions rejects steps < 2 or workingStockUm > targetStockUm
+    // planDilutions rejects steps < 2 or workingStockUm > targetStockUm
     expect(() =>
       planDilutions({ serial: { startConcentration: 100, dilutionFactor: 10, steps: 1, finalVolumePerStepUl: 50 } }),
     ).toThrow(AppError);
@@ -530,7 +530,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
       planDilutions({ resuspension: { yieldNmol: 10, targetStockUm: 50, workingStockUm: 100, workingTotalUl: 100 } }),
     ).toThrow(AppError);
 
-    // P1-1c: computeAssembly refuses waterPerRxnUl when DNA + master mix exceed totalReactionVolumeUl
+    // computeAssembly refuses waterPerRxnUl when DNA + master mix exceed totalReactionVolumeUl
     const overloaded = computeAssembly({
       method: 'gibson',
       vectorName: 'pUC19',
@@ -543,7 +543,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(overloaded.waterPerRxnUl.status).toBe('refused');
     expect(overloaded.qc).toBe('refused');
 
-    // P1-2: western-blot-quant rejects negative channelIndex / non-finite window & deduplicates crossed unitId
+    // western-blot-quant rejects negative channelIndex / non-finite window & deduplicates crossed unitId
     const baseBlot: BlotInput = {
       imagePath: 'Raw/blot.tif',
       laneCount: 2,
@@ -560,7 +560,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
       prepareBands({ ...baseBlot, target: { channelIndex: 0, window: { fromPx: 10, toPx: Number.POSITIVE_INFINITY } } }),
     ).toThrow(AppError);
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'osi-loop5-wb-'));
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'osi-adv-wb-'));
     try {
       const bPlan = prepareBands(baseBlot);
       const bandRes = {
@@ -617,7 +617,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
       rmSync(dir, { recursive: true, force: true });
     }
 
-    // P1-3: elisalab computes blanked-OD CV, guards ci95 overflow to null, and refuses flat standard curves
+    // elisalab computes blanked-OD CV, guards ci95 overflow to null, and refuses flat standard curves
     let ePlate = createPlate('ELISA_ADV', 'Adversarial ELISA', 96);
     ePlate = assignStandards(ePlate, {
       levels: [['A1', 'A2'], ['B1', 'B2'], ['C1', 'C2'], ['D1', 'D2'], ['E1', 'E2']],
@@ -716,7 +716,7 @@ describe('Loop 5 adversarial hardening & UX regression suite', () => {
     expect(flatReport.qc).toBe('refused');
     expect(flatReport.samples[0]?.inSample.status).toBe('refused');
 
-    // P1-4: resultsFor rejects results: null or results: [] with AppError instead of TypeError
+    // resultsFor rejects results: null or results: [] with AppError instead of TypeError
     expect(() =>
       resultsFor(prepThermo.plan, {
         schemaVersion: 'osi-engine-results.v1',

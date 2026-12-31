@@ -1970,7 +1970,7 @@ outputs: ["infer.stats"]
 }
 
 #[test]
-fn loop10_recipe_offline_attestation_vault_confinement_and_slurm_mem_bounds() {
+fn recipe_offline_attestation_vault_confinement_and_slurm_mem_bounds() {
     let repo = repo_root();
     let tmp = tempdir().unwrap();
     let osi_home = tmp.path().join("osi_home");

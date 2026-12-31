@@ -186,7 +186,7 @@ fn unlocked_requirements_are_refused() {
             format!("--index-url https://example.org/simple\nattrs==26.1.0 --hash={HASH}"),
             InvalidArgument,
         ),
-        // Loop 9 [P1-8] regressions: tab/marker/control-char pip-flag injections MUST fail closed
+        // Security regressions: tab/marker/control-char pip-flag injections MUST fail closed
         (
             format!(
                 "numpy==1.26.4 ; python_version > '0'\t--extra-index-url=https://evil.example --hash={HASH}"
@@ -270,7 +270,7 @@ fn project_plan_is_frozen_offline_and_never_builds() {
             locked("{ registry = \"/tmp/wheels\" }", &wheel),
             InvalidArgument,
         ),
-        // Loop 9 [P1-8] regressions: TOML array-of-tables `[[package.wheels]]` without hash,
+        // Security regressions: TOML array-of-tables `[[package.wheels]]` without hash,
         // non-HTTPS wheel/sdist URLs, and local path wheels MUST fail closed!
         (
             format!(

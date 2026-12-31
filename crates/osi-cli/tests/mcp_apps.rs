@@ -998,7 +998,7 @@ fn saved_clinical_slide_run_stays_strict_offline_for_unattested_clients() {
 }
 
 #[test]
-fn loop6_strict_offline_fails_closed_on_many_siblings_corrupt_json_multi_ext_and_collision_oracle() {
+fn strict_offline_fails_closed_on_many_siblings_corrupt_json_multi_ext_and_collision_oracle() {
     // 1. Folder with >32 JSON siblings where sibling #34 references a clinical .svs slide
     let mut f = fixture_with(PrivacyTier::SummaryOnly, false);
     f.write("Runs/big_folder/osi-run.json", &json!({"runId": RUN_ID}));
@@ -1046,7 +1046,7 @@ fn loop6_strict_offline_fails_closed_on_many_siblings_corrupt_json_multi_ext_and
 }
 
 #[test]
-fn loop6_sibling_fallback_preserves_simulated_calibration_and_membrane_refusal_and_filters_camelcase_spatial_metrics() {
+fn sibling_fallback_preserves_simulated_calibration_and_membrane_refusal_and_filters_camelcase_spatial_metrics() {
     let mut f = fixture();
 
     // 1. Sibling fallback keeps main's SIMULATED_STUB_OUTPUT and explicit calibration refusal
@@ -1076,7 +1076,7 @@ fn loop6_sibling_fallback_preserves_simulated_calibration_and_membrane_refusal_a
     assert_eq!(her2_fb["data"], Value::Null);
     assert_eq!(her2_fb["metrics"], Value::Null);
 
-    // 3. All P0-5 membrane-stain bypasses fail closed to unsupported
+    // 3. All membrane-stain bypasses fail closed to unsupported
     for (rel, doc) in [
         (
             "Imaging/HER2_slide.json",
@@ -1152,7 +1152,7 @@ fn loop6_sibling_fallback_preserves_simulated_calibration_and_membrane_refusal_a
     // Only total_cells and dimensionless quality_index -> metric_01 survive; spatial camelCase metrics are dropped!
     assert_eq!(uncal_w["metrics"], json!({"total_cells": 1, "metric_01": 0.98}));
 
-    // 5. P1-2..5 & P2-3: non-binary viability, bad 5PL s<=0 / zero hillSlope, negative OD, and bad contact sheet items rejected
+    // 5. Non-binary viability, bad 5PL s<=0 / zero hillSlope, negative OD, and bad contact sheet items rejected
     f.write(
         "CellCounts/non_binary.json",
         &run_doc(json!({"width": 10, "height": 10, "viabilityAvailable": true, "markers": [[1, 2, 99]]})),

@@ -1,4 +1,4 @@
-//! Loop 11 adversarial regression tests for `OpenScienceInfra` (`osi-cli`, `osi-supervisor`, `osi-platform-core`).
+//! Platform hardening regression tests for `OpenScienceInfra` (`osi-cli`, `osi-supervisor`, `osi-platform-core`).
 
 use ed25519_dalek::{Signer, SigningKey};
 use osi_cli::mcp_server::{McpServer, McpServerOptions, estimate_json_tokens};
@@ -755,7 +755,7 @@ fn p1_p11_1_p1_p11_2_p1_p11_4_pinned_write_stdio_validation_and_token_budget() {
         }),
     );
 
-    // P1-P11-4: Default 8-tool tools/list budget has ample headroom (< 1050 tokens at bytes/3)
+    // Default 8-tool tools/list budget has ample headroom (< 1050 tokens at bytes/3)
     let srv_default = McpServer::open(McpServerOptions {
         vault_root: dir.path().join("vault_default"),
         repo_root: repo_root(),
@@ -770,7 +770,7 @@ fn p1_p11_1_p1_p11_2_p1_p11_4_pinned_write_stdio_validation_and_token_budget() {
         "tools/list budget headroom too tight: {tok_est} tokens"
     );
 
-    // P1-P11-1: Pinned write tool exposes planId/approvalToken and executes two-step flow
+    // Pinned write tool exposes planId/approvalToken and executes two-step flow
     let mut srv = McpServer::open(McpServerOptions {
         vault_root: dir.path().join("vault"),
         repo_root: fake_repo,
@@ -817,7 +817,7 @@ fn p1_p11_1_p1_p11_2_p1_p11_4_pinned_write_stdio_validation_and_token_budget() {
     assert_eq!(step2["result"]["isError"], false, "step2 failed: {step2}");
     assert_eq!(step2["result"]["structuredContent"]["data"]["metrics"]["count"], 1);
 
-    // P1-P11-2: Reject bad jsonrpc version, unknown params key, duplicate JSON keys, and >4 MiB line
+    // Reject bad jsonrpc version, unknown params key, duplicate JSON keys, and >4 MiB line
     let bad_ver = srv
         .handle_line(r#"{"jsonrpc":"1.0","id":10,"method":"ping","params":{}}"#)
         .unwrap();

@@ -6,7 +6,7 @@ import { finishQpcr, prepareQpcr } from '../../../apps/qpcr-abs-quant/src/adapte
 import { prepareBands } from '../../../apps/western-blot-quant/src/adapter.ts';
 import { createPlate } from '../../plate-kit/src/schema.ts';
 
-describe('Loop 14 micro-apps hardening', () => {
+describe('micro-apps hardening', () => {
   it('neutralizes newline/BOM/pipe/control CSV formulas and rejects lone surrogates in canonicalJson', () => {
     const csv = toCsv([['\n=CMD()', '\uFEFF=1+1', '|calc', '\x01+1', '-42.5']]);
     expect(csv).toContain("'\n=CMD()");

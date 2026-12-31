@@ -4079,7 +4079,7 @@ mod tests {
 
     #[test]
     fn nested_metric_extraction_preserves_primary_oligo_tm_and_array_paths_without_phi_leak() {
-        // Reproduces P0-P10-1 (`pstash oligo_thermodynamics` + `sigcurve` `checks[]` + PHI dict):
+        // Regression (`pstash oligo_thermodynamics` + `sigcurve` `checks[]` + PHI dict):
         // Alphabetically, `checks` and `secondary` precede `tm` and `totalElapsedMs`.
         let raw = json!({
             "Patient_JaneDoe_MRN8821": { "secretScore": 99.0 },
@@ -4195,7 +4195,7 @@ mod tests {
         let outside_secret = dir.path().join("secret.json");
         fs::write(&outside_secret, br#"{"leaked":true}"#).unwrap();
 
-        // 1. P0-L9-6: LoadedPack refuses `../secret.json`, `/etc/passwd`, and cross-pack `packs/other/...`
+        // 1. LoadedPack refuses `../secret.json`, `/etc/passwd`, and cross-pack `packs/other/...`
         let bad_pack_dir = dir.path().join("packs/evil");
         fs::create_dir_all(&bad_pack_dir).unwrap();
         for bad_skill in [
@@ -4236,7 +4236,7 @@ mod tests {
             assert_eq!(err.code, ErrorCode::PathTraversal, "skillPath={bad_skill}");
         }
 
-        // 2. P0-L9-5: Clinical WSI at array index 70 (>64) escalates to StrictOffline!
+        // 2. Clinical WSI at array index 70 (>64) escalates to StrictOffline!
         let vault = Vault::new(dir.path().join("vault")).unwrap();
         let mut pack = test_pack("web-wasm", "node", None);
         let batch_cap = Capability {
@@ -4303,7 +4303,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(wsi_err.code, ErrorCode::StrictOfflineBlocked);
 
-        // 3. P0-L9-1: Corrupt ledger blocks `broker.run` BEFORE executing tool or writing `Runs/`
+        // 3. Corrupt ledger blocks `broker.run` BEFORE executing tool or writing `Runs/`
         let ok_env = broker
             .run(RunRequest {
                 session_id: "s-ok".into(),

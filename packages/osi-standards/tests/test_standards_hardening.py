@@ -1,4 +1,4 @@
-"""Loop 11 regression tests for osi_standards P0/P1/P2 remediations and journal presets."""
+"""Hardening regression tests for osi_standards and journal presets."""
 
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ def test_style_save_forces_type42_accepts_true_strict_env_and_journal_presets(tm
     assert b"/Type3" not in pdf_bytes
 
 
-def test_loop14_design_n1_exclusion_reason_study_state_and_fifo_run_osi(tmp_path):
+def test_design_n1_exclusion_reason_study_state_and_fifo_run_osi(tmp_path):
     # N=1 per condition (with exclusionReason on second ctrl mouse) must fail require_inferential=True
     n1_with_excl = {
         "schemaVersion": "design.v1",

@@ -1555,17 +1555,17 @@ for _ in iter(int, 1):
         let dir = tempdir().unwrap();
         let (mgr, _events) = make_manager(dir.path(), PrivacyTier::SummaryOnly, ProviderOverrides::default());
 
-        let ne1 = HpcEnvironment {
-            id: "ne1-node0".into(),
-            name: "NYGC HPC (ne1-node0)".into(),
-            ssh_alias: "ne1-node0".into(),
-            remote_scratch_root: "/scratch/jameslee/osi-runs".into(),
-            default_partition: Some("pe2".into()),
+        let cluster = HpcEnvironment {
+            id: "hpc-cluster".into(),
+            name: "HPC Cluster (Slurm)".into(),
+            ssh_alias: "hpc-cluster".into(),
+            remote_scratch_root: "/scratch/user/osi-runs".into(),
+            default_partition: Some("cpu".into()),
             default_account: None,
             remote_osi_bin: "openscienceinfra".into(),
             remote_acp_cmd: Some("claude-agent-acp".into()),
         };
-        let saved = mgr.hpc_save_environment(ne1.clone()).unwrap();
+        let saved = mgr.hpc_save_environment(cluster.clone()).unwrap();
         assert_eq!(saved.len(), 1);
 
         let thread = mgr
@@ -1577,7 +1577,7 @@ for _ in iter(int, 1):
                 model: None,
                 parent_thread_id: None,
                 isolation_kind: None,
-                environment_id: Some("ne1-node0".into()),
+                environment_id: Some("hpc-cluster".into()),
             })
             .unwrap();
 
@@ -1633,7 +1633,7 @@ outputs:
         let job = mgr
             .hpc_submit_slurm_recipe_with_transport(
                 SubmitSlurmRecipeRequest {
-                    environment_id: "ne1-node0".into(),
+                    environment_id: "hpc-cluster".into(),
                     thread_id: thread.thread_id.clone(),
                     project_id: Some("liver-study".into()),
                     recipe_yaml: recipe_yaml.into(),
@@ -1691,11 +1691,11 @@ outputs:
         let device = mgr
             .companion_complete_pairing(CompletePairingRequest {
                 pairing_code: challenge.pairing_code.clone(),
-                device_name: "James iPhone".into(),
+                device_name: "Lab Companion Phone".into(),
                 device_public_key_hex: dev_pub_hex,
             })
             .unwrap();
-        assert_eq!(device.device_name, "James iPhone");
+        assert_eq!(device.device_name, "Lab Companion Phone");
 
         // Create a pending approval and resolve it with a valid Ed25519 signature from the paired device
         let thread = mgr

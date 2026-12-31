@@ -625,9 +625,9 @@ test('contact sheet: technical QC and value outliers are separate', async () => 
   assert.equal(page.logic.readItems([SHEET[0], SHEET[0]]), null);
 });
 
-// ---- Loop 6 Adversarial Security & Accessibility Regression Suite ----
+// ---- Adversarial Security & Accessibility Regression Suite ----
 
-test('security P0-1: pins event.origin on ui/initialize, rejects pre-init & cross-origin messages, and clears stale/extra Refresh args', async () => {
+test('security: pins event.origin on ui/initialize, rejects pre-init & cross-origin messages, and clears stale/extra Refresh args', async () => {
   // Pre-init notifications must be ignored until ui/initialize resolves
   const pre = await openWidget(ROUTER, { autoInitialize: false });
   const initMsg = pre.sent[0];
@@ -677,7 +677,7 @@ test('security P0-1: pins event.origin on ui/initialize, rejects pre-init & cros
   assert.equal(pre.find('button', 'Refresh')[0].disabled, true);
 });
 
-test('security P0-2 & P2-1: CSS variable filter blocks image-set(), url(), and recursive var() while allowing safe colors/fonts', async () => {
+test('security: CSS variable filter blocks image-set(), url(), and recursive var() while allowing safe colors/fonts', async () => {
   const page = await openWidget(ROUTER);
   page.deliver({
     jsonrpc: '2.0',
@@ -707,7 +707,7 @@ test('security P0-2 & P2-1: CSS variable filter blocks image-set(), url(), and r
   assert.equal(htmlStyle['--color-evil-url'], undefined);
 });
 
-test('security P0-4: omitted/non-boolean simulated and too_large simulated payloads always show SIMULATED warning', async () => {
+test('security: omitted/non-boolean simulated and too_large simulated payloads always show SIMULATED warning', async () => {
   const page = await openWidget(ROUTER);
   const [uri, app, data] = SAMPLES['slide-reviewer'];
   for (const sim of [undefined, 'true', 1, true]) {
@@ -728,7 +728,7 @@ test('security P0-4: omitted/non-boolean simulated and too_large simulated paylo
   assert.ok(page.text().includes('SIMULATED:'), 'too_large + simulated=true + metrics=null missed notice');
 });
 
-test('security P0-6 & P1-4: contact-sheet blocks Object.prototype id collision and fl-gating-studio blocks singular/ill-conditioned spillover', async () => {
+test('security: contact-sheet blocks Object.prototype id collision and fl-gating-studio blocks singular/ill-conditioned spillover', async () => {
   const sheetPage = await openWidget('batch-contact-sheet');
   sheetPage.show(URI.sheet, 'pixelogy', {
     items: [
@@ -776,15 +776,15 @@ test('security P0-6 & P1-4: contact-sheet blocks Object.prototype id collision a
   assert.match(gatePage.text(), /From 32 bins/);
 });
 
-test('security P1-1..P1-5: cross-app deep link blocked, binary viability & explicit dilution required, extreme canvas capped, bad OD rejected', async () => {
-  // P1-1: cross-app deep link on batch-contact-sheet & studio-viewer is blocked
+test('security: cross-app deep link blocked, binary viability & explicit dilution required, extreme canvas capped, bad OD rejected', async () => {
+  // Cross-app deep link on batch-contact-sheet & studio-viewer is blocked
   const viewer = await openWidget(ROUTER);
   viewer.show(URI.sheet, 'pixelogy', SAMPLES['batch-contact-sheet'][2], {
     uri: 'openscienceinfra://open/bondsmith?studio=other&evil=1',
   });
   assert.equal(viewer.find('button', 'Open in')[0].disabled, true);
 
-  // P1-2: non-binary viability markers rejected; missing dilutionFactor withholds cells/mL
+  // Non-binary viability markers rejected; missing dilutionFactor withholds cells/mL
   const slide = await openWidget('slide-reviewer');
   slide.show(URI.slide, 'cytocount', { width: 100, height: 100, viabilityAvailable: true, chamberDepthMm: 0.1, markers: [[10, 10, 99], [20, 20, -5]] });
   assert.match(slide.text(), /malformed/);
@@ -794,7 +794,7 @@ test('security P1-1..P1-5: cross-app deep link blocked, binary viability & expli
   slide.show(URI.slide, 'cytocount', { width: 1000, height: 1000, viabilityAvailable: true, chamberDepthMm: 0.1, dilutionFactor: 2, markers: [[10, 10, 1]] });
   assert.ok(!slide.text().includes('needs dilution factor'));
 
-  // P1-3: non-binary curve exclusion flag rejected; pointRefs forwarded in exclusion proposal
+  // Non-binary curve exclusion flag rejected; pointRefs forwarded in exclusion proposal
   const curve = await openWidget('curve-inspector');
   const [, , curveData] = SAMPLES['curve-inspector'];
   curve.show(URI.curve, 'sigcurve', { ...curveData, points: [[-9, 1, 2], [-8, 9, 0]] });
@@ -813,7 +813,7 @@ test('security P1-1..P1-5: cross-app deep link blocked, binary viability & expli
     { point: 2, rowIndex: 2, subcolumnIndex: 0, exclude: true },
   ]);
 
-  // P1-5: extreme aspect-ratio canvas capped and negative/huge OD rejected
+  // Extreme aspect-ratio canvas capped and negative/huge OD rejected
   const hist = await openWidget('histology-inspector');
   hist.show(URI.histology, 'pixelogy', { compartment: 'nuclear', width: 1, height: 1e7, cells: [[0.5, 500, 0.2]] });
   const c = hist.find('canvas')[0];
@@ -824,7 +824,7 @@ test('security P1-1..P1-5: cross-app deep link blocked, binary viability & expli
   assert.match(hist.text(), /malformed/);
 });
 
-test('Loop 6 UX: keyboard Arrow/Enter/Escape navigation, CVD shapes, and sanitized Copy JSON summary export', async () => {
+test('UX: keyboard Arrow/Enter/Escape navigation, CVD shapes, and sanitized Copy JSON summary export', async () => {
   const page = await openWidget(ROUTER);
   // Blinded contact sheet export must never leak blinded conditions or hostile runId
   page.show(URI.sheet, 'pixelogy', { items: SHEET }, { runId: EVIL });

@@ -797,7 +797,7 @@ fn app_factory_blocks_ancestor_and_intermediate_symlinks_everywhere() {
 }
 
 #[test]
-fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_remediation_hints() {
+fn adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_remediation_hints() {
     let repo = repo_root();
     let tmp = tempdir().unwrap();
 
@@ -824,7 +824,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
         PathBuf::from(res.value["packDir"].as_str().unwrap())
     };
 
-    // 1. P0-6: Simultaneous substitution prevents engine_owner = "tier-b-microapp" collision,
+    // 1. Simultaneous substitution prevents engine_owner = "tier-b-microapp" collision,
     //    and mismatched --tier / --runtime combinations fail closed.
     {
         let dir = scaffold_tier_b("sub_collision", "custom-assay", "tier-b-microapp");
@@ -862,7 +862,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
         }
     }
 
-    // 2. P0-1: Arbitrary entrypoint.command ("sh") and dangerous entrypoint.env ("NODE_OPTIONS",
+    // 2. Arbitrary entrypoint.command ("sh") and dangerous entrypoint.env ("NODE_OPTIONS",
     //    "LABSTYLE_STRICT=0") are blocked BEFORE execution, with actionable remediationHint.
     {
         let marker = tmp.path().join("rce_pwned_marker");
@@ -905,7 +905,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
         assert!(errs.contains("NODE_OPTIONS"), "expected NODE_OPTIONS rejection: {errs}");
     }
 
-    // 3. P0-1.3: Unbounded stdout flood from malicious adapter is capped at 1 MiB without OOM
+    // 3. Unbounded stdout flood from malicious adapter is capped at 1 MiB without OOM
     {
         let dir = scaffold_tier_b("stdout_flood", "flood-check", "sigcurve");
         // Overwrite adapter.mjs with a script that tries to flood real fd 1 / stderr or giant tool description
@@ -919,7 +919,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
         assert_eq!(out.value["adapterSmokeOk"], false);
     }
 
-    // 4. P0-2: Live adapter returning open inputSchema, osi-app.json vs schemas.json drift,
+    // 4. Live adapter returning open inputSchema, osi-app.json vs schemas.json drift,
     //    fake SKILL.digest.json, empty non-test files in tests/, and calibration-fabrication adapter all fail.
     {
         // 4a. Live adapter open schema / schema drift
@@ -1002,7 +1002,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
         assert!(errs.contains("calibration refusal probe"), "expected calibration probe failure: {errs}");
     }
 
-    // 5. P1-1: validate_auto_ui_schema catches bad widget / calibration const inside if/then/dependentSchemas,
+    // 5. validate_auto_ui_schema catches bad widget / calibration const inside if/then/dependentSchemas,
     //    and non-object-literal outputSchema (`type: ["object", "null"]`) without additionalProperties: false fails!
     {
         let dir = scaffold_tier_b("nested_schema_gaps", "schema-gap", "sigcurve");
@@ -1025,7 +1025,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
         assert_eq!(out.value["closedSchemas"], false);
     }
 
-    // 6. P0-4.5: shims/py_host.py recursively rejects invalid nested patternProperties / enum (e.g. plate_map)
+    // 6. shims/py_host.py recursively rejects invalid nested patternProperties / enum (e.g. plate_map)
     //    and dangling symlinks in workspace paths.
     {
         let out_parent = tmp.path().join("py_host_check");
@@ -1116,7 +1116,7 @@ fn loop7_adversarial_verify_gates_rce_env_drift_digest_tests_substitution_and_re
 
 #[cfg(unix)]
 #[test]
-fn loop7_dangling_symlinks_nested_test_symlinks_hardlink_clobber_and_forbidden_roots_blocked() {
+fn dangling_symlinks_nested_test_symlinks_hardlink_clobber_and_forbidden_roots_blocked() {
     use std::os::unix::fs::symlink;
 
     let repo = repo_root();

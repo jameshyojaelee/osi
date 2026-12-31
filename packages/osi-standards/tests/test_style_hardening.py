@@ -1,4 +1,4 @@
-"""Loop 5 adversarial hardening tests for osi-standards (P0-6, P1-3, P2-1)."""
+"""Adversarial hardening tests for osi-standards."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def test_strict_env_is_non_overridable_and_closes_all_style_bypasses(tmp_path, m
     with pytest.raises(ValueError, match="colour-blind"):
         style.save(fig, tmp_path / "direct_cvd", caption="Caption.")
 
-    # P2-1: -45 degree colliding rotated labels of different lengths
+    # -45 degree colliding rotated labels of different lengths
     fig, ax = style.figure("single")
     ax.plot([0, 1], [0, 1])
     ax.text(0.5, 0.5, "VeryLongRotatedLabelAlpha", transform=ax.transAxes, rotation=-45, ha="center", va="center")
